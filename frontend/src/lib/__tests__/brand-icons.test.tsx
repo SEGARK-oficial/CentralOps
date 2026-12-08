@@ -93,6 +93,8 @@ const REQUIRED_IDS = [
   "microsoft365",
   // Cloudflare via Simple Icons (laranja oficial #F38020).
   "cloudflare",
+  // Kaspersky (XDR Expert e Security Center) via Simple Icons (#006D5C).
+  "kaspersky",
 ] as const
 
 describe("BRAND_IDS", () => {

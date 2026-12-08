@@ -1,0 +1,571 @@
+{
+  "_comment": "Kaspersky Next XDR Expert - incidente/caso (GET /xdr/api/v1/incidents) -> OCSF 1.8 Incident Finding (2005). Uma emissao por versao do incidente. Opcionais so via when.exists (sem null).",
+  "rules": [
+    {
+      "target": "normalized.class_uid",
+      "const": 2005,
+      "required": true
+    },
+    {
+      "target": "normalized.class_name",
+      "const": "Incident Finding"
+    },
+    {
+      "target": "normalized.category_uid",
+      "const": 2,
+      "required": true
+    },
+    {
+      "target": "normalized.category_name",
+      "const": "Findings"
+    },
+    {
+      "_comment": "Fechado -> Close; ainda na 1a versao -> Create; o resto (status, responsavel, alertas) -> Update.",
+      "target": "normalized.activity_id",
+      "source": "((Status == 'closed') && 'close') || (CreatedAt == UpdatedAt && 'create') || 'update'",
+      "value_map": {
+        "create": 1,
+        "update": 2,
+        "close": 3
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.activity_name",
+      "source": "((Status == 'closed') && 'close') || (CreatedAt == UpdatedAt && 'create') || 'update'",
+      "value_map": {
+        "create": "Create",
+        "update": "Update",
+        "close": "Close"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.type_uid",
+      "source": "((Status == 'closed') && 'close') || (CreatedAt == UpdatedAt && 'create') || 'update'",
+      "value_map": {
+        "create": 200501,
+        "update": 200502,
+        "close": 200503
+      },
+      "default": 200500,
+      "required": true
+    },
+    {
+      "target": "normalized.type_name",
+      "source": "((Status == 'closed') && 'close') || (CreatedAt == UpdatedAt && 'create') || 'update'",
+      "value_map": {
+        "create": "Incident Finding: Create",
+        "update": "Incident Finding: Update",
+        "close": "Incident Finding: Close"
+      },
+      "default": "Incident Finding: Unknown"
+    },
+    {
+      "_comment": "Severity e opcional no incidente; sem ela, a prioridade (mesma escala).",
+      "target": "normalized.severity_id",
+      "source": "Severity || Priority",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "critical": 5,
+        "high": 4,
+        "medium": 3,
+        "low": 2,
+        "info": 1,
+        "informational": 1
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.severity",
+      "source": "Severity || Priority",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "info": "Informational",
+        "informational": "Informational"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.priority_id",
+      "source": "Priority",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "low": 1,
+        "medium": 2,
+        "high": 3,
+        "critical": 4
+      },
+      "default": 0,
+      "when": {
+        "exists": "Priority"
+      }
+    },
+    {
+      "target": "normalized.priority",
+      "source": "Priority",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "critical": "Critical"
+      },
+      "default": "Unknown",
+      "when": {
+        "exists": "Priority"
+      }
+    },
+    {
+      "_comment": "open (modelo de dados) e new (filtro da lista) sao o mesmo estado; hold -> On Hold; closed -> Closed.",
+      "target": "normalized.status_id",
+      "source": "Status",
+      "value_map": {
+        "open": 1,
+        "new": 1,
+        "inProgress": 2,
+        "hold": 3,
+        "closed": 5
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.status",
+      "source": "Status",
+      "value_map": {
+        "open": "New",
+        "new": "New",
+        "inProgress": "In Progress",
+        "hold": "On Hold",
+        "closed": "Closed"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.status_detail",
+      "source": "StatusResolution",
+      "when": {
+        "exists": "StatusResolution"
+      }
+    },
+    {
+      "target": "normalized.verdict_id",
+      "source": "StatusResolution",
+      "value_map": {
+        "falsePositive": 1,
+        "truePositive": 2,
+        "lowPriority": 99,
+        "merged": 10
+      },
+      "default": 0,
+      "when": {
+        "exists": "StatusResolution"
+      }
+    },
+    {
+      "target": "normalized.verdict",
+      "source": "StatusResolution",
+      "value_map": {
+        "falsePositive": "False Positive",
+        "truePositive": "True Positive",
+        "lowPriority": "Low Priority",
+        "merged": "Duplicate"
+      },
+      "default": "Unknown",
+      "when": {
+        "exists": "StatusResolution"
+      }
+    },
+    {
+      "target": "normalized.time",
+      "source": "UpdatedAt || CreatedAt",
+      "type_cast": "iso_to_epoch",
+      "required": true
+    },
+    {
+      "target": "normalized.start_time",
+      "source": "FirstEventTime",
+      "when": {
+        "exists": "FirstEventTime"
+      },
+      "type_cast": "iso_to_epoch"
+    },
+    {
+      "target": "normalized.end_time",
+      "source": "LastEventTime",
+      "when": {
+        "exists": "LastEventTime"
+      },
+      "type_cast": "iso_to_epoch"
+    },
+    {
+      "target": "normalized.message",
+      "source": "Name",
+      "default": "Kaspersky XDR incident"
+    },
+    {
+      "target": "normalized.desc",
+      "source": "Description",
+      "when": {
+        "exists": "Description"
+      }
+    },
+    {
+      "target": "normalized.assignee.name",
+      "source": "Assignee.Name",
+      "when": {
+        "exists": "Assignee.Name"
+      }
+    },
+    {
+      "target": "normalized.assignee.uid",
+      "source": "Assignee.ID",
+      "when": {
+        "exists": "Assignee.ID"
+      }
+    },
+    {
+      "_comment": "O proprio incidente (mesmo contrato de finding_info dos casos Sophos/Defender).",
+      "target": "normalized.finding_info.uid",
+      "source": "InternalID || to_string(ID)",
+      "required": true
+    },
+    {
+      "target": "normalized.finding_info.title",
+      "source": "Name",
+      "default": "Kaspersky XDR incident",
+      "required": true
+    },
+    {
+      "target": "normalized.finding_info.desc",
+      "source": "Description",
+      "when": {
+        "exists": "Description"
+      }
+    },
+    {
+      "target": "normalized.finding_info.product_uid",
+      "source": "to_string(ID)",
+      "when": {
+        "exists": "to_string(ID)"
+      }
+    },
+    {
+      "target": "normalized.finding_info.created_time",
+      "source": "CreatedAt",
+      "when": {
+        "exists": "CreatedAt"
+      },
+      "type_cast": "iso_to_epoch"
+    },
+    {
+      "target": "normalized.finding_info.modified_time",
+      "source": "UpdatedAt",
+      "when": {
+        "exists": "UpdatedAt"
+      },
+      "type_cast": "iso_to_epoch"
+    },
+    {
+      "target": "normalized.finding_info.first_seen_time",
+      "source": "FirstEventTime",
+      "when": {
+        "exists": "FirstEventTime"
+      },
+      "type_cast": "iso_to_epoch"
+    },
+    {
+      "target": "normalized.finding_info.last_seen_time",
+      "source": "LastEventTime",
+      "when": {
+        "exists": "LastEventTime"
+      },
+      "type_cast": "iso_to_epoch"
+    },
+    {
+      "target": "normalized.finding_info.types",
+      "source": "[DetectionTechnologies || `[]`][] | [?@]",
+      "type_cast": "dedup",
+      "when": {
+        "exists": "[DetectionTechnologies || `[]`][] | [?@] | [0]"
+      }
+    },
+    {
+      "_comment": "finding_info_list (obrigatorio na 2005): os alertas que compoem o incidente; sem alertas, o proprio incidente.",
+      "target": "normalized.finding_info_list",
+      "source": "[AlertIDs, Alerts[].InternalID][] | [?@] | [].{uid: to_string(@)}",
+      "when": {
+        "exists": "[AlertIDs, Alerts[].InternalID][] | [?@] | [0]"
+      }
+    },
+    {
+      "target": "normalized.finding_info_list",
+      "source": "[merge({uid: InternalID || to_string(ID)}, (Name && {title: Name}) || `{}`)]",
+      "when": {
+        "not": {
+          "exists": "[AlertIDs, Alerts[].InternalID][] | [?@] | [0]"
+        }
+      }
+    },
+    {
+      "target": "normalized.count",
+      "source": "length([AlertIDs, Alerts[].InternalID][] | [?@])",
+      "when": {
+        "exists": "[AlertIDs, Alerts[].InternalID][] | [?@] | [0]"
+      }
+    },
+    {
+      "target": "normalized.attacks",
+      "source": "[MITRETechniques[].ID, MITRETactics[].ID][] | [?@]",
+      "type_cast": "mitre_ids_to_ocsf",
+      "when": {
+        "exists": "[MITRETechniques[].ID, MITRETactics[].ID][] | [?@] | [0]"
+      }
+    },
+    {
+      "_comment": "Primeiro ativo do tipo host (Assets[Type=host]); HostInfo só vem com withAffected.",
+      "target": "normalized.device.uid",
+      "source": "(Assets[?Type=='host'] | [0]).ID",
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).ID"
+      }
+    },
+    {
+      "target": "normalized.device.hostname",
+      "source": "(Assets[?Type=='host'] | [0]).HostInfo.Fqdn[0] || (Assets[?Type=='host'] | [0]).Name",
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).HostInfo.Fqdn[0] || (Assets[?Type=='host'] | [0]).Name"
+      }
+    },
+    {
+      "target": "normalized.device.name",
+      "source": "(Assets[?Type=='host'] | [0]).Name || (Assets[?Type=='host'] | [0]).HostInfo.DisplayName",
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).Name || (Assets[?Type=='host'] | [0]).HostInfo.DisplayName"
+      }
+    },
+    {
+      "target": "normalized.device.ip",
+      "source": "(Assets[?Type=='host'] | [0]).HostInfo.IpAddress[0]",
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).HostInfo.IpAddress[0]"
+      }
+    },
+    {
+      "target": "normalized.device.mac",
+      "source": "(Assets[?Type=='host'] | [0]).HostInfo.MacAddress[0]",
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).HostInfo.MacAddress[0]"
+      }
+    },
+    {
+      "target": "normalized.device.type_id",
+      "const": 0,
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).ID"
+      },
+      "_comment": "O XDR não diz o tipo do equipamento: Unknown (type_id é obrigatório no objeto device)."
+    },
+    {
+      "target": "normalized.device.type",
+      "const": "Unknown",
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).ID"
+      }
+    },
+    {
+      "target": "normalized.device.os.name",
+      "source": "(Assets[?Type=='host'] | [0]).HostInfo.OS",
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).HostInfo.OS"
+      }
+    },
+    {
+      "target": "normalized.device.os.type_id",
+      "source": "(contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'Windows') && 'windows') || ((contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'mac') || contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'Mac') || contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'OS X')) && 'macos') || ((contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'Linux') || contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'Ubuntu') || contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'Debian') || contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'Red Hat') || contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'CentOS') || contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'Astra') || contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'SUSE') || contains((Assets[?Type=='host'] | [0]).HostInfo.OS, 'ALT')) && 'linux') || 'other'",
+      "value_map": {
+        "windows": 100,
+        "linux": 200,
+        "macos": 300,
+        "other": 99
+      },
+      "default": 0,
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).HostInfo.OS"
+      }
+    },
+    {
+      "target": "normalized.device.os.version",
+      "source": "(Assets[?Type=='host'] | [0]).HostInfo.OSVersion",
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).HostInfo.OSVersion"
+      }
+    },
+    {
+      "target": "normalized.device.groups",
+      "source": "(Assets[?Type=='host'] | [0]).HostInfo.KSC.GroupName && [{name: (Assets[?Type=='host'] | [0]).HostInfo.KSC.GroupName}]",
+      "when": {
+        "exists": "(Assets[?Type=='host'] | [0]).HostInfo.KSC.GroupName && [{name: (Assets[?Type=='host'] | [0]).HostInfo.KSC.GroupName}]"
+      }
+    },
+    {
+      "target": "normalized.resources",
+      "source": "Assets[?ID].merge({uid: to_string(ID)}, (Type && {type: Type}) || `{}`, (Name && {name: Name}) || `{}`)",
+      "when": {
+        "exists": "Assets[?ID] | [0]"
+      }
+    },
+    {
+      "target": "normalized.observables",
+      "source": "Observables[?Value && Type].{name: join('', ['observables.', Type]), type_id: (Type == 'ip' && `2`) || (Type == 'url' && `6`) || ((Type == 'md5' || Type == 'sha256' || Type == 'sha1') && `8`) || (Type == 'userName' && `4`) || ((Type == 'hostName' || Type == 'domain') && `1`) || `99`, type: (Type == 'ip' && 'IP Address') || (Type == 'url' && 'URL String') || ((Type == 'md5' || Type == 'sha256' || Type == 'sha1') && 'Hash') || (Type == 'userName' && 'User Name') || ((Type == 'hostName' || Type == 'domain') && 'Hostname') || 'Other', value: to_string(Value)}",
+      "when": {
+        "exists": "Observables[?Value && Type] | [0]"
+      }
+    },
+    {
+      "target": "normalized.metadata.version",
+      "const": "1.8.0"
+    },
+    {
+      "target": "normalized.metadata.product.name",
+      "const": "Kaspersky Next XDR Expert"
+    },
+    {
+      "target": "normalized.metadata.product.vendor_name",
+      "const": "Kaspersky"
+    },
+    {
+      "target": "normalized.metadata.uid",
+      "source": "InternalID || to_string(ID)",
+      "required": true
+    },
+    {
+      "target": "normalized.metadata.log_name",
+      "const": "incidents"
+    },
+    {
+      "target": "normalized.metadata.tenant_uid",
+      "source": "TenantID",
+      "when": {
+        "exists": "TenantID"
+      }
+    },
+    {
+      "target": "normalized.metadata.original_time",
+      "source": "CreatedAt",
+      "when": {
+        "exists": "CreatedAt"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.id",
+      "source": "ID",
+      "when": {
+        "exists": "ID"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.tenant_id",
+      "source": "TenantID",
+      "when": {
+        "exists": "TenantID"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.status",
+      "source": "Status",
+      "when": {
+        "exists": "Status"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.status_resolution",
+      "source": "StatusResolution",
+      "when": {
+        "exists": "StatusResolution"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.status_changed_at",
+      "source": "StatusChangedAt",
+      "when": {
+        "exists": "StatusChangedAt"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.creation_type",
+      "source": "CreationType || SignOfCreation",
+      "when": {
+        "exists": "CreationType || SignOfCreation"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.external_ref",
+      "source": "ExternalRef",
+      "when": {
+        "exists": "ExternalRef"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.alert_ids",
+      "source": "[AlertIDs, Alerts[].InternalID][] | [?@]",
+      "when": {
+        "exists": "[AlertIDs, Alerts[].InternalID][] | [?@] | [0]"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.rule_names",
+      "source": "Rules[?Name].Name",
+      "when": {
+        "exists": "Rules[?Name].Name | [0]"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.mitre_techniques",
+      "source": "MITRETechniques[?Name].Name",
+      "when": {
+        "exists": "MITRETechniques[?Name].Name | [0]"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.mitre_tactics",
+      "source": "MITRETactics[?Name].Name",
+      "when": {
+        "exists": "MITRETactics[?Name].Name | [0]"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.attacker_assets",
+      "source": "Assets[?IsAttacker].Name",
+      "when": {
+        "exists": "Assets[?IsAttacker].Name | [0]"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.victim_assets",
+      "source": "Assets[?IsVictim].Name",
+      "when": {
+        "exists": "Assets[?IsVictim].Name | [0]"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_xdr.user_accounts",
+      "source": "Assets[?Type=='user'].Name",
+      "when": {
+        "exists": "Assets[?Type=='user'].Name | [0]"
+      }
+    }
+  ],
+  "raw_reduction": [
+    {
+      "drop_nulls": true
+    }
+  ]
+}

@@ -23,6 +23,8 @@ from backend.app.collectors.tests import _azure_fixtures as _azure
 from backend.app.collectors.tests import _akamai_fixtures as _akamai
 from backend.app.collectors.tests import _cloudflare_fixtures as _cloudflare
 from backend.app.collectors.tests import _segark_edr_fixtures as _segark_edr
+from backend.app.collectors.tests import _kaspersky_xdr_fixtures as _kaspersky_xdr
+from backend.app.collectors.tests import _kaspersky_ksc_fixtures as _kaspersky_ksc
 from backend.app.collectors.tests import _google_workspace_fixtures as _gws
 from backend.app.collectors.tests import _microsoft_365_fixtures as _m365
 from backend.app.collectors.tests import _gcp_fixtures as _gcp
@@ -261,6 +263,12 @@ _FIXTURES = {
     ("segark_edr", "segark_edr.file_event"): _segark_edr.file_event(),
     ("segark_edr", "segark_edr.network_connection"): _segark_edr.network_event(),
     ("segark_edr", "segark_edr.dns_event"): _segark_edr.dns_event(),
+    # Kaspersky XDR — alerta e incidente como a REST API do XDR devolve (withAffected).
+    ("kaspersky_xdr", "kaspersky_xdr.alert"): _kaspersky_xdr.alert(1, _kaspersky_xdr.now()),
+    ("kaspersky_xdr", "kaspersky_xdr.incident"): _kaspersky_xdr.incident(1, _kaspersky_xdr.now()),
+    # Kaspersky Security Center — registro da Open API já desembrulhado, como o coletor emite.
+    ("kaspersky_ksc", "kaspersky_ksc.event"): _kaspersky_ksc.virus_event(1, _kaspersky_ksc.now()),
+    ("kaspersky_ksc", "kaspersky_ksc.incident"): _kaspersky_ksc.incident(1, _kaspersky_ksc.now()),
     ("google_workspace", "google_workspace.activity"): _gws.LOGIN_FAILURE,
     ("google_workspace", "google_workspace.alert"): _gws.SUSPICIOUS_LOGIN_ALERT,
     ("microsoft_365", "microsoft_365.audit"): _m365.USER_LOGGED_IN,

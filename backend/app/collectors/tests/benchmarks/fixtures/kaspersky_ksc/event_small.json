@@ -1,0 +1,12 @@
+{
+  "event_db_id": 13,
+  "event_type": "KLPRCI_TaskState",
+  "event_type_display_name": "Tarefa concluída",
+  "GNRL_EA_SEVERITY": 1,
+  "GNRL_EA_DESCRIPTION": "Atualização de bancos concluída",
+  "rise_time": "2026-12-01T10:00:00Z",
+  "registration_time": "2026-12-01T10:00:00Z",
+  "product_name": "KES",
+  "hostname": "8a1b2c3d-4e5f-4a6b-9c8d-7e6f5a4b3c2d",
+  "hostdn": "WKS-042"
+}

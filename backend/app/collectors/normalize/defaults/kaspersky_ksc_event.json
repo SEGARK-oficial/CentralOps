@@ -1,0 +1,521 @@
+{
+  "_comment": "Kaspersky Security Center - evento da Open API (SrvView EventsSrvViewName) -> OCSF 1.8: deteccao/acao de protecao -> Detection Finding (2004); demais -> Base Event (0). Opcionais so via when.exists (sem null).",
+  "rules": [
+    {
+      "_comment": "Detecção/ação de proteção (GNRL_EV_VIRUS_FOUND, ATTACK_DETECTED, OBJECT_*...) -> Detection Finding; demais eventos (tarefas, status, servidor) -> Base Event.",
+      "target": "normalized.class_uid",
+      "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && 'finding') || 'event'",
+      "value_map": {
+        "finding": 2004,
+        "event": 0
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.class_name",
+      "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && 'finding') || 'event'",
+      "value_map": {
+        "finding": "Detection Finding",
+        "event": "Base Event"
+      },
+      "default": "Base Event"
+    },
+    {
+      "target": "normalized.category_uid",
+      "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && 'finding') || 'event'",
+      "value_map": {
+        "finding": 2,
+        "event": 0
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.category_name",
+      "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && 'finding') || 'event'",
+      "value_map": {
+        "finding": "Findings",
+        "event": "Uncategorized"
+      },
+      "default": "Uncategorized"
+    },
+    {
+      "_comment": "Cada evento do KSC e um fato novo (o KSC nao atualiza evento): Create nas deteccoes.",
+      "target": "normalized.activity_id",
+      "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && 'finding') || 'event'",
+      "value_map": {
+        "finding": 1,
+        "event": 0
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.activity_name",
+      "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && 'finding') || 'event'",
+      "value_map": {
+        "finding": "Create",
+        "event": "Unknown"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.type_uid",
+      "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && 'finding') || 'event'",
+      "value_map": {
+        "finding": 200401,
+        "event": 0
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.type_name",
+      "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && 'finding') || 'event'",
+      "value_map": {
+        "finding": "Detection Finding: Create",
+        "event": "Base Event: Unknown"
+      },
+      "default": "Base Event: Unknown"
+    },
+    {
+      "_comment": "GNRL_EA_SEVERITY: 1 Info, 2 Aviso, 3 Erro, 4 Critico.",
+      "target": "normalized.severity_id",
+      "source": "GNRL_EA_SEVERITY",
+      "pre_cast": "to_str",
+      "value_map": {
+        "1": 1,
+        "2": 3,
+        "3": 4,
+        "4": 5
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.severity",
+      "source": "GNRL_EA_SEVERITY",
+      "pre_cast": "to_str",
+      "value_map": {
+        "1": "Informational",
+        "2": "Medium",
+        "3": "High",
+        "4": "Critical"
+      },
+      "default": "Unknown"
+    },
+    {
+      "_comment": "rise_time = quando o host publicou; registration_time = quando o servidor registrou.",
+      "target": "normalized.time",
+      "source": "rise_time || registration_time",
+      "type_cast": "iso_to_epoch",
+      "required": true
+    },
+    {
+      "target": "normalized.metadata.logged_time",
+      "source": "registration_time",
+      "when": {
+        "exists": "registration_time"
+      },
+      "type_cast": "iso_to_epoch"
+    },
+    {
+      "target": "normalized.message",
+      "source": "GNRL_EA_DESCRIPTION || event_type_display_name || event_type",
+      "default": "Kaspersky Security Center event"
+    },
+    {
+      "target": "normalized.status_id",
+      "const": 1,
+      "when": {
+        "exists": "contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && `true` || `null`"
+      }
+    },
+    {
+      "target": "normalized.status",
+      "const": "New",
+      "when": {
+        "exists": "contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && `true` || `null`"
+      }
+    },
+    {
+      "target": "normalized.is_alert",
+      "const": true,
+      "when": {
+        "exists": "contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '') && `true` || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.uid",
+      "source": "to_string(event_db_id)",
+      "when": {
+        "exists": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '')) && (to_string(event_db_id)) || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.title",
+      "source": "(contains(['GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED'], event_type) && GNRL_EA_PARAM_1) || (contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN'], event_type) && GNRL_EA_PARAM_5) || event_type_display_name || event_type",
+      "when": {
+        "exists": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '')) && ((contains(['GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED'], event_type) && GNRL_EA_PARAM_1) || (contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN'], event_type) && GNRL_EA_PARAM_5) || event_type_display_name || event_type) || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.desc",
+      "source": "GNRL_EA_DESCRIPTION",
+      "when": {
+        "exists": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '')) && (GNRL_EA_DESCRIPTION) || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.created_time",
+      "source": "rise_time",
+      "type_cast": "iso_to_epoch",
+      "when": {
+        "exists": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '')) && (rise_time) || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.types",
+      "source": "[event_type_display_name || event_type]",
+      "when": {
+        "exists": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '')) && ([event_type_display_name || event_type]) || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.product_uid",
+      "source": "product_name",
+      "when": {
+        "exists": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND', 'GNRL_EV_ATTACK_DETECTED', 'GNRL_EV_PLC_ATTACK_DETECTED', 'GNRL_EV_APPLICATION_LAUNCH_DENIED', 'GNRL_EV_APP_LAUNCH_TESTED_DENIED', 'GNRL_EV_ADSEC_DETECT', 'GNRL_EV_VIRUS_OUTBREAK'], event_type || '')) && (product_name) || `null`"
+      }
+    },
+    {
+      "_comment": "Arquivo da deteccao: objeto (PARAM_2) e SHA-256 (PARAM_1, KSC 16+), so nos eventos de objeto.",
+      "target": "normalized.evidences",
+      "source": "[merge({file: merge({name: GNRL_EA_PARAM_2, path: GNRL_EA_PARAM_2}, (GNRL_EA_PARAM_1 && length(GNRL_EA_PARAM_1) == `64` && {hashes: [{algorithm_id: `3`, algorithm: 'SHA-256', value: GNRL_EA_PARAM_1}]}) || `{}`)}, (GNRL_EA_PARAM_7 && {user: {name: GNRL_EA_PARAM_7}}) || `{}`)]",
+      "when": {
+        "exists": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND'], event_type || '')) && GNRL_EA_PARAM_2 || `null`"
+      }
+    },
+    {
+      "target": "normalized.device.uid",
+      "source": "hostname",
+      "when": {
+        "exists": "hostname"
+      }
+    },
+    {
+      "target": "normalized.device.hostname",
+      "source": "hostdn || KLEVP_EVENT_HOST_NETBIOSNAME",
+      "when": {
+        "exists": "hostdn || KLEVP_EVENT_HOST_NETBIOSNAME"
+      }
+    },
+    {
+      "target": "normalized.device.name",
+      "source": "hostdn || KLEVP_EVENT_HOST_NETBIOSNAME",
+      "when": {
+        "exists": "hostdn || KLEVP_EVENT_HOST_NETBIOSNAME"
+      }
+    },
+    {
+      "target": "normalized.device.ip",
+      "source": "KLEVP_EVENT_HOST_IP",
+      "when": {
+        "exists": "KLEVP_EVENT_HOST_IP"
+      }
+    },
+    {
+      "target": "normalized.device.domain",
+      "source": "domain_name || KLEVP_EVENT_DOMAIN",
+      "when": {
+        "exists": "domain_name || KLEVP_EVENT_DOMAIN"
+      }
+    },
+    {
+      "target": "normalized.device.groups",
+      "source": "group_name && [{name: group_name}]",
+      "when": {
+        "exists": "group_name && [{name: group_name}]"
+      }
+    },
+    {
+      "target": "normalized.device.type_id",
+      "const": 0,
+      "when": {
+        "exists": "hostname || hostdn"
+      }
+    },
+    {
+      "target": "normalized.device.type",
+      "const": "Unknown",
+      "when": {
+        "exists": "hostname || hostdn"
+      }
+    },
+    {
+      "target": "normalized.observables",
+      "kind": "array_builder",
+      "items": [
+        {
+          "name": "device.hostname",
+          "type": "Hostname",
+          "type_id": 1,
+          "source": "hostdn",
+          "skip_null": true
+        },
+        {
+          "name": "device.ip",
+          "type": "IP Address",
+          "type_id": 2,
+          "source": "KLEVP_EVENT_HOST_IP",
+          "skip_null": true
+        },
+        {
+          "name": "evidences.file.hashes.value",
+          "type": "Hash",
+          "type_id": 8,
+          "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND'], event_type || '')) && GNRL_EA_PARAM_1 && length(GNRL_EA_PARAM_1) == `64` && GNRL_EA_PARAM_1 || `null`",
+          "skip_null": true
+        },
+        {
+          "name": "evidences.file.name",
+          "type": "File Name",
+          "type_id": 7,
+          "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND'], event_type || '')) && GNRL_EA_PARAM_2 || `null`",
+          "skip_null": true
+        },
+        {
+          "name": "evidences.user.name",
+          "type": "User Name",
+          "type_id": 4,
+          "source": "(contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN', 'GNRL_EV_SUSPICIOUS_OBJECT_FOUND', 'GNRL_EV_OBJECT_CURED', 'GNRL_EV_OBJECT_DELETED', 'GNRL_EV_OBJECT_REPORTED', 'GNRL_EV_OBJECT_QUARANTINED', 'GNRL_EV_OBJECT_NOTCURED', 'GNRL_EV_OBJECT_PASSED', 'GNRL_EV_OBJECT_BLOCKED', 'GNRL_EV_PASSWD_ARCHIVE_FOUND'], event_type || '')) && GNRL_EA_PARAM_7 || `null`",
+          "skip_null": true
+        }
+      ],
+      "skip_null": true,
+      "dedup_by": [
+        "value"
+      ]
+    },
+    {
+      "target": "normalized.metadata.version",
+      "const": "1.8.0"
+    },
+    {
+      "target": "normalized.metadata.product.name",
+      "const": "Kaspersky Security Center"
+    },
+    {
+      "target": "normalized.metadata.product.vendor_name",
+      "const": "Kaspersky"
+    },
+    {
+      "target": "normalized.metadata.uid",
+      "source": "to_string(event_db_id)",
+      "required": true
+    },
+    {
+      "target": "normalized.metadata.log_name",
+      "const": "events"
+    },
+    {
+      "target": "normalized.metadata.event_code",
+      "source": "event_type",
+      "when": {
+        "exists": "event_type"
+      }
+    },
+    {
+      "target": "normalized.metadata.tenant_uid",
+      "source": "KLVSRV_ID && to_string(KLVSRV_ID)",
+      "when": {
+        "exists": "KLVSRV_ID && to_string(KLVSRV_ID)"
+      }
+    },
+    {
+      "target": "normalized.metadata.original_time",
+      "source": "rise_time",
+      "when": {
+        "exists": "rise_time"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.event_type",
+      "source": "event_type",
+      "when": {
+        "exists": "event_type"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.event_type_id",
+      "source": "event_type_id",
+      "when": {
+        "exists": "event_type_id"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.event_type_display_name",
+      "source": "event_type_display_name",
+      "when": {
+        "exists": "event_type_display_name"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.event_id",
+      "source": "GNRL_EA_ID",
+      "when": {
+        "exists": "GNRL_EA_ID"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.product_name",
+      "source": "product_name",
+      "when": {
+        "exists": "product_name"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.product_version",
+      "source": "product_displ_version",
+      "when": {
+        "exists": "product_displ_version"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.task_display_name",
+      "source": "task_display_name",
+      "when": {
+        "exists": "task_display_name"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.group_id",
+      "source": "group_id",
+      "when": {
+        "exists": "group_id"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.group_name",
+      "source": "group_name",
+      "when": {
+        "exists": "group_name"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.host_id",
+      "source": "host_id",
+      "when": {
+        "exists": "host_id"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.virtual_server_id",
+      "source": "KLVSRV_ID",
+      "when": {
+        "exists": "KLVSRV_ID"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.virtual_server",
+      "source": "KLVSRV_DN",
+      "when": {
+        "exists": "KLVSRV_DN"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.param_1",
+      "source": "GNRL_EA_PARAM_1",
+      "when": {
+        "exists": "GNRL_EA_PARAM_1"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.param_2",
+      "source": "GNRL_EA_PARAM_2",
+      "when": {
+        "exists": "GNRL_EA_PARAM_2"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.param_3",
+      "source": "GNRL_EA_PARAM_3",
+      "when": {
+        "exists": "GNRL_EA_PARAM_3"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.param_4",
+      "source": "GNRL_EA_PARAM_4",
+      "when": {
+        "exists": "GNRL_EA_PARAM_4"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.param_5",
+      "source": "GNRL_EA_PARAM_5",
+      "when": {
+        "exists": "GNRL_EA_PARAM_5"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.param_6",
+      "source": "GNRL_EA_PARAM_6",
+      "when": {
+        "exists": "GNRL_EA_PARAM_6"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.param_7",
+      "source": "GNRL_EA_PARAM_7",
+      "when": {
+        "exists": "GNRL_EA_PARAM_7"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.param_8",
+      "source": "GNRL_EA_PARAM_8",
+      "when": {
+        "exists": "GNRL_EA_PARAM_8"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.param_9",
+      "source": "GNRL_EA_PARAM_9",
+      "when": {
+        "exists": "GNRL_EA_PARAM_9"
+      }
+    },
+    {
+      "_comment": "Tipo da ameaca das deteccoes (PARAM_8: 60 Virus, 61 Trojan...).",
+      "target": "normalized.unmapped.kaspersky_ksc.detection_type",
+      "source": "GNRL_EA_PARAM_8",
+      "value_map": {
+        "0": "Unknown",
+        "60": "Virus",
+        "61": "Trojan",
+        "62": "Malware",
+        "63": "Backdoor",
+        "64": "Worm",
+        "65": "Riskware",
+        "66": "Adware",
+        "67": "Pornware",
+        "68": "Packed",
+        "69": "Behavioral",
+        "70": "Phishing",
+        "71": "Malicious link",
+        "-1": "Not-a-virus"
+      },
+      "default": "Unknown",
+      "when": {
+        "exists": "contains(['GNRL_EV_VIRUS_FOUND', 'GNRL_EV_VIRUS_FOUND_BY_KSN'], event_type || '') && GNRL_EA_PARAM_8 || `null`"
+      }
+    }
+  ],
+  "raw_reduction": [
+    {
+      "drop_nulls": true
+    }
+  ]
+}

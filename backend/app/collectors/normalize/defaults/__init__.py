@@ -87,6 +87,14 @@ DEFAULT_MAPPING_FILES = {
     ("segark_edr", "segark_edr.file_event"): "segark_edr_file_event.json",
     ("segark_edr", "segark_edr.network_connection"): "segark_edr_network_connection.json",
     ("segark_edr", "segark_edr.dns_event"): "segark_edr_dns_event.json",
+    # Kaspersky Next XDR Expert — REST API do XDR: alertas → Detection Finding;
+    # incidentes (casos) → Incident Finding. Uma emissão por versão (UpdatedAt).
+    ("kaspersky_xdr", "kaspersky_xdr.alert"): "kaspersky_xdr_alert.json",
+    ("kaspersky_xdr", "kaspersky_xdr.incident"): "kaspersky_xdr_incident.json",
+    # Kaspersky Security Center — Open API: eventos (detecção → Detection Finding,
+    # demais → Base Event, decidido por evento) e incidentes do KSC → Incident Finding.
+    ("kaspersky_ksc", "kaspersky_ksc.event"): "kaspersky_ksc_event.json",
+    ("kaspersky_ksc", "kaspersky_ksc.incident"): "kaspersky_ksc_incident.json",
     # Google Workspace: Reports API (login → Authentication; admin/contas →
     # Account Change; resto → API Activity) e Alert Center → Detection Finding.
     ("google_workspace", "google_workspace.activity"): "google_workspace_activity.json",

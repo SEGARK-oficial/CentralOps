@@ -1,0 +1,252 @@
+{
+  "ID": 52,
+  "InternalID": "00000000-0000-0000-5ec0-000000002712",
+  "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+  "Name": "Ataque por PowerShell #2",
+  "Description": "Execução de PowerShell codificado seguida de conexão com C2",
+  "CreatedAt": "2026-12-01T10:00:00.000000123Z",
+  "UpdatedAt": "2026-12-01T12:00:00.000000123Z",
+  "FirstEventTime": "2026-12-01T09:50:00.000000123Z",
+  "LastEventTime": "2026-12-01T10:00:00.000000123Z",
+  "Severity": "critical",
+  "Priority": "high",
+  "Status": "closed",
+  "CreationType": "auto",
+  "AlertIDs": [
+    "00000000-0000-0000-5ec0-000000000000",
+    "00000000-0000-0000-5ec0-000000000001",
+    "00000000-0000-0000-5ec0-000000000002",
+    "00000000-0000-0000-5ec0-000000000003",
+    "00000000-0000-0000-5ec0-000000000004",
+    "00000000-0000-0000-5ec0-000000000005",
+    "00000000-0000-0000-5ec0-000000000006",
+    "00000000-0000-0000-5ec0-000000000007",
+    "00000000-0000-0000-5ec0-000000000008",
+    "00000000-0000-0000-5ec0-000000000009",
+    "00000000-0000-0000-5ec0-00000000000a",
+    "00000000-0000-0000-5ec0-00000000000b",
+    "00000000-0000-0000-5ec0-00000000000c",
+    "00000000-0000-0000-5ec0-00000000000d",
+    "00000000-0000-0000-5ec0-00000000000e",
+    "00000000-0000-0000-5ec0-00000000000f",
+    "00000000-0000-0000-5ec0-000000000010",
+    "00000000-0000-0000-5ec0-000000000011",
+    "00000000-0000-0000-5ec0-000000000012",
+    "00000000-0000-0000-5ec0-000000000013",
+    "00000000-0000-0000-5ec0-000000000014",
+    "00000000-0000-0000-5ec0-000000000015",
+    "00000000-0000-0000-5ec0-000000000016",
+    "00000000-0000-0000-5ec0-000000000017",
+    "00000000-0000-0000-5ec0-000000000018",
+    "00000000-0000-0000-5ec0-000000000019",
+    "00000000-0000-0000-5ec0-00000000001a",
+    "00000000-0000-0000-5ec0-00000000001b",
+    "00000000-0000-0000-5ec0-00000000001c",
+    "00000000-0000-0000-5ec0-00000000001d"
+  ],
+  "Assignee": {
+    "ID": "op-1",
+    "Name": "analista"
+  },
+  "Assets": [
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+      "Name": "srv-01",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000002",
+      "Name": "srv-02",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000003",
+      "Name": "srv-03",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000004",
+      "Name": "srv-04",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000005",
+      "Name": "srv-05",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "u-0001",
+      "Name": "EXAMPLE\\jdoe",
+      "Type": "user",
+      "IsAttacker": true,
+      "IsVictim": false
+    }
+  ],
+  "Observables": [
+    {
+      "Type": "ip",
+      "Value": "198.51.100.7"
+    },
+    {
+      "Type": "sha256",
+      "Value": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "Type": "sha256",
+      "Value": "0101010101010101010101010101010101010101010101010101010101010101"
+    },
+    {
+      "Type": "sha256",
+      "Value": "0202020202020202020202020202020202020202020202020202020202020202"
+    },
+    {
+      "Type": "sha256",
+      "Value": "0303030303030303030303030303030303030303030303030303030303030303"
+    },
+    {
+      "Type": "sha256",
+      "Value": "0404040404040404040404040404040404040404040404040404040404040404"
+    },
+    {
+      "Type": "sha256",
+      "Value": "0505050505050505050505050505050505050505050505050505050505050505"
+    }
+  ],
+  "MITRETechniques": [
+    {
+      "ID": "T1059.001",
+      "Name": "PowerShell"
+    }
+  ],
+  "StatusResolution": "falsePositive"
+}

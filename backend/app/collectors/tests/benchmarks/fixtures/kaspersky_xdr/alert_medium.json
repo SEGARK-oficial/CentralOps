@@ -1,0 +1,101 @@
+{
+  "ID": 1001,
+  "InternalID": "00000000-0000-0000-5ec0-000000000001",
+  "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+  "CreatedAt": "2026-12-01T10:00:00.000000123Z",
+  "UpdatedAt": "2026-12-01T10:00:00.000000123Z",
+  "FirstEventTime": "2026-12-01T09:55:00.000000123Z",
+  "LastEventTime": "2026-12-01T10:00:00.000000123Z",
+  "Severity": "high",
+  "Status": "new",
+  "DetectSource": "KEA",
+  "DetectionTechnologies": [
+    "IOA"
+  ],
+  "MITRETactics": [
+    {
+      "ID": "TA0002",
+      "Name": "Execution"
+    }
+  ],
+  "MITRETechniques": [
+    {
+      "ID": "T1059.001",
+      "Name": "PowerShell"
+    }
+  ],
+  "Rules": [
+    {
+      "ID": "r-ps-enc",
+      "Name": "Encoded PowerShell",
+      "Severity": "high",
+      "Confidence": "high",
+      "Custom": false
+    }
+  ],
+  "Observables": [
+    {
+      "Type": "ip",
+      "Value": "198.51.100.7",
+      "Details": "C2"
+    },
+    {
+      "Type": "sha256",
+      "Value": "abababababababababababababababababababababababababababababababab"
+    },
+    {
+      "Type": "hostName",
+      "Value": "srv-01.example.com"
+    }
+  ],
+  "Assets": [
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+      "Name": "srv-01",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "u-0001",
+      "Name": "EXAMPLE\\jdoe",
+      "Type": "user",
+      "IsAttacker": true,
+      "IsVictim": false
+    }
+  ],
+  "Assignee": {
+    "ID": "op-1",
+    "Name": "analista"
+  },
+  "OriginalEvents": [
+    {
+      "Name": "process start",
+      "DeviceProduct": "KEA"
+    }
+  ]
+}

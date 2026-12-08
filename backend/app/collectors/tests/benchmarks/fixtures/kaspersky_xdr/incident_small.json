@@ -1,0 +1,11 @@
+{
+  "ID": 3,
+  "InternalID": "00000000-0000-0000-5ec0-000000000003",
+  "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+  "Name": "Manual",
+  "CreatedAt": "2026-12-01T10:00:00Z",
+  "UpdatedAt": "2026-12-01T10:00:00Z",
+  "Priority": "medium",
+  "Status": "new",
+  "CreationType": "manual"
+}

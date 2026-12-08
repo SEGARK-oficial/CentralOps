@@ -1,0 +1,286 @@
+{
+  "_comment": "Kaspersky Security Center - incidente (HostGroup.FindIncidents, KLINCDT) -> OCSF 1.8 Incident Finding (2005).",
+  "rules": [
+    {
+      "target": "normalized.class_uid",
+      "const": 2005,
+      "required": true
+    },
+    {
+      "target": "normalized.class_name",
+      "const": "Incident Finding"
+    },
+    {
+      "target": "normalized.category_uid",
+      "const": 2,
+      "required": true
+    },
+    {
+      "target": "normalized.category_name",
+      "const": "Findings"
+    },
+    {
+      "_comment": "O KSC nao tem data de modificacao: o incidente sai ao aparecer (Create) e quando e tratado (Close).",
+      "target": "normalized.activity_id",
+      "source": "(KLINCDT_IS_HANDLED && 'close') || 'create'",
+      "value_map": {
+        "create": 1,
+        "close": 3
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.activity_name",
+      "source": "(KLINCDT_IS_HANDLED && 'close') || 'create'",
+      "value_map": {
+        "create": "Create",
+        "close": "Close"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.type_uid",
+      "source": "(KLINCDT_IS_HANDLED && 'close') || 'create'",
+      "value_map": {
+        "create": 200501,
+        "close": 200503
+      },
+      "default": 200500,
+      "required": true
+    },
+    {
+      "target": "normalized.type_name",
+      "source": "(KLINCDT_IS_HANDLED && 'close') || 'create'",
+      "value_map": {
+        "create": "Incident Finding: Create",
+        "close": "Incident Finding: Close"
+      },
+      "default": "Incident Finding: Unknown"
+    },
+    {
+      "_comment": "KLINCDT_SEVERITY: 1 informacao, 2 aviso, 3 critico.",
+      "target": "normalized.severity_id",
+      "source": "KLINCDT_SEVERITY",
+      "pre_cast": "to_str",
+      "value_map": {
+        "1": 1,
+        "2": 3,
+        "3": 5
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.severity",
+      "source": "KLINCDT_SEVERITY",
+      "pre_cast": "to_str",
+      "value_map": {
+        "1": "Informational",
+        "2": "Medium",
+        "3": "Critical"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.status_id",
+      "source": "(KLINCDT_IS_HANDLED && 'handled') || 'open'",
+      "value_map": {
+        "open": 1,
+        "handled": 4
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.status",
+      "source": "(KLINCDT_IS_HANDLED && 'handled') || 'open'",
+      "value_map": {
+        "open": "New",
+        "handled": "Resolved"
+      },
+      "default": "Unknown"
+    },
+    {
+      "_comment": "Versao tratada: o instante em que o coletor a viu (CentralOpsObservedAt); senao, KLINCDT_ADDED.",
+      "target": "normalized.time",
+      "source": "(KLINCDT_IS_HANDLED && CentralOpsObservedAt) || KLINCDT_ADDED || CentralOpsObservedAt",
+      "type_cast": "iso_to_epoch",
+      "required": true
+    },
+    {
+      "target": "normalized.message",
+      "source": "KLINCDT_TYPE_DISPLAY_NAME || KLINCDT_TYPE || KLINCDT_BODY",
+      "default": "Kaspersky Security Center incident"
+    },
+    {
+      "target": "normalized.desc",
+      "source": "KLINCDT_BODY",
+      "when": {
+        "exists": "KLINCDT_BODY"
+      }
+    },
+    {
+      "target": "normalized.finding_info.uid",
+      "source": "to_string(KLINCDT_ID)",
+      "required": true
+    },
+    {
+      "target": "normalized.finding_info.title",
+      "source": "KLINCDT_TYPE_DISPLAY_NAME || KLINCDT_TYPE",
+      "default": "Kaspersky Security Center incident",
+      "required": true
+    },
+    {
+      "target": "normalized.finding_info.desc",
+      "source": "KLINCDT_BODY",
+      "when": {
+        "exists": "KLINCDT_BODY"
+      }
+    },
+    {
+      "target": "normalized.finding_info.created_time",
+      "source": "KLINCDT_ADDED",
+      "when": {
+        "exists": "KLINCDT_ADDED"
+      },
+      "type_cast": "iso_to_epoch"
+    },
+    {
+      "target": "normalized.finding_info.types",
+      "source": "KLINCDT_TYPE && [KLINCDT_TYPE]",
+      "when": {
+        "exists": "KLINCDT_TYPE && [KLINCDT_TYPE]"
+      }
+    },
+    {
+      "target": "normalized.finding_info_list",
+      "source": "[merge({uid: to_string(KLINCDT_ID)}, ((KLINCDT_TYPE_DISPLAY_NAME || KLINCDT_TYPE) && {title: KLINCDT_TYPE_DISPLAY_NAME || KLINCDT_TYPE}) || `{}`)]",
+      "required": true
+    },
+    {
+      "target": "normalized.device.uid",
+      "source": "KLHST_WKS_HOSTNAME",
+      "when": {
+        "exists": "KLHST_WKS_HOSTNAME"
+      }
+    },
+    {
+      "target": "normalized.device.hostname",
+      "source": "KLHST_WKS_DN || KLHST_WKS_WINHOSTNAME",
+      "when": {
+        "exists": "KLHST_WKS_DN || KLHST_WKS_WINHOSTNAME"
+      }
+    },
+    {
+      "target": "normalized.device.name",
+      "source": "KLHST_WKS_DN || KLHST_WKS_WINHOSTNAME",
+      "when": {
+        "exists": "KLHST_WKS_DN || KLHST_WKS_WINHOSTNAME"
+      }
+    },
+    {
+      "target": "normalized.device.type_id",
+      "const": 0,
+      "when": {
+        "exists": "KLHST_WKS_HOSTNAME || KLHST_WKS_DN"
+      }
+    },
+    {
+      "target": "normalized.device.type",
+      "const": "Unknown",
+      "when": {
+        "exists": "KLHST_WKS_HOSTNAME || KLHST_WKS_DN"
+      }
+    },
+    {
+      "target": "normalized.actor.user.name",
+      "source": "KLHSTUSER_SAMNAME || KLHSTUSER_DN || KLHSTUSER_PRINCIPAL",
+      "when": {
+        "exists": "KLHSTUSER_SAMNAME || KLHSTUSER_DN || KLHSTUSER_PRINCIPAL"
+      }
+    },
+    {
+      "target": "normalized.actor.user.uid",
+      "source": "KLHSTUSER_ID && to_string(KLHSTUSER_ID)",
+      "when": {
+        "exists": "KLHSTUSER_ID && to_string(KLHSTUSER_ID)"
+      }
+    },
+    {
+      "target": "normalized.metadata.version",
+      "const": "1.8.0"
+    },
+    {
+      "target": "normalized.metadata.product.name",
+      "const": "Kaspersky Security Center"
+    },
+    {
+      "target": "normalized.metadata.product.vendor_name",
+      "const": "Kaspersky"
+    },
+    {
+      "target": "normalized.metadata.uid",
+      "source": "to_string(KLINCDT_ID)",
+      "required": true
+    },
+    {
+      "target": "normalized.metadata.log_name",
+      "const": "incidents"
+    },
+    {
+      "target": "normalized.metadata.event_code",
+      "source": "KLINCDT_TYPE",
+      "when": {
+        "exists": "KLINCDT_TYPE"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.incident_type",
+      "source": "KLINCDT_TYPE",
+      "when": {
+        "exists": "KLINCDT_TYPE"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.handled",
+      "source": "KLINCDT_IS_HANDLED",
+      "when": {
+        "exists": "KLINCDT_IS_HANDLED"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.host_group_id",
+      "source": "KLHST_WKS_GROUPID",
+      "when": {
+        "exists": "KLHST_WKS_GROUPID"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.user_principal",
+      "source": "KLHSTUSER_PRINCIPAL",
+      "when": {
+        "exists": "KLHSTUSER_PRINCIPAL"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.observed_at",
+      "source": "CentralOpsObservedAt",
+      "when": {
+        "exists": "CentralOpsObservedAt"
+      }
+    },
+    {
+      "target": "normalized.unmapped.kaspersky_ksc.extra",
+      "source": "GNRL_EXTRA_PARAMS",
+      "when": {
+        "exists": "GNRL_EXTRA_PARAMS"
+      }
+    }
+  ],
+  "raw_reduction": [
+    {
+      "drop_nulls": true
+    }
+  ]
+}
