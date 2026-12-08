@@ -1,0 +1,14 @@
+{
+  "event_db_id": 12,
+  "event_type": "GNRL_EV_ATTACK_DETECTED",
+  "event_type_display_name": "Ataque de rede detectado",
+  "GNRL_EA_SEVERITY": 4,
+  "GNRL_EA_DESCRIPTION": "Ataque Intrusion.Win.MS17-010 bloqueado",
+  "rise_time": "2026-12-01T10:00:00Z",
+  "registration_time": "2026-12-01T10:00:00Z",
+  "hostdn": "SRV-01",
+  "GNRL_EA_PARAM_1": "Intrusion.Win.MS17-010.o",
+  "GNRL_EA_PARAM_2": "TCP",
+  "GNRL_EA_PARAM_3": "3325256817",
+  "GNRL_EA_PARAM_4": "445"
+}

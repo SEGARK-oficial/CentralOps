@@ -1,0 +1,9 @@
+{
+  "ID": 9,
+  "InternalID": "00000000-0000-0000-5ec0-000000000009",
+  "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+  "CreatedAt": "2026-12-01T10:00:00Z",
+  "UpdatedAt": "2026-12-01T10:00:00Z",
+  "Severity": "medium",
+  "Status": "new"
+}

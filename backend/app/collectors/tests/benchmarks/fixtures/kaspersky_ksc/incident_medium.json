@@ -1,0 +1,13 @@
+{
+  "KLINCDT_ID": 7,
+  "KLINCDT_SEVERITY": 3,
+  "KLINCDT_ADDED": "2026-12-01T10:00:00Z",
+  "KLINCDT_BODY": "Vários objetos maliciosos detectados no host",
+  "KLINCDT_IS_HANDLED": false,
+  "KLINCDT_TYPE": "KLSRV_INC_VIRUS_OUTBREAK",
+  "KLINCDT_TYPE_DISPLAY_NAME": "Epidemia de vírus",
+  "KLHST_WKS_HOSTNAME": "8a1b2c3d-4e5f-4a6b-9c8d-7e6f5a4b3c2d",
+  "KLHST_WKS_DN": "WKS-042",
+  "KLHSTUSER_ID": 15,
+  "KLHSTUSER_SAMNAME": "jdoe"
+}

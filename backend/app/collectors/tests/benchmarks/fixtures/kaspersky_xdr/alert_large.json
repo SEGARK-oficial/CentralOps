@@ -1,0 +1,328 @@
+{
+  "ID": 1002,
+  "InternalID": "00000000-0000-0000-5ec0-000000000002",
+  "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+  "CreatedAt": "2026-12-01T10:00:00.000000123Z",
+  "UpdatedAt": "2026-12-01T11:00:00.000000123Z",
+  "FirstEventTime": "2026-12-01T09:55:00.000000123Z",
+  "LastEventTime": "2026-12-01T10:00:00.000000123Z",
+  "Severity": "high",
+  "Status": "closed",
+  "DetectSource": "KEA",
+  "DetectionTechnologies": [
+    "IOA"
+  ],
+  "MITRETactics": [
+    {
+      "ID": "TA0002",
+      "Name": "Execution"
+    }
+  ],
+  "MITRETechniques": [
+    {
+      "ID": "T1059.001",
+      "Name": "PowerShell"
+    }
+  ],
+  "Rules": [
+    {
+      "ID": "r-ps-enc",
+      "Name": "Encoded PowerShell",
+      "Severity": "high",
+      "Confidence": "high",
+      "Custom": false
+    }
+  ],
+  "Observables": [
+    {
+      "Type": "ip",
+      "Value": "198.51.100.7",
+      "Details": "C2"
+    },
+    {
+      "Type": "sha256",
+      "Value": "abababababababababababababababababababababababababababababababab"
+    },
+    {
+      "Type": "hostName",
+      "Value": "srv-01.example.com"
+    },
+    {
+      "Type": "url",
+      "Value": "https://bad0.example.net/x"
+    },
+    {
+      "Type": "url",
+      "Value": "https://bad1.example.net/x"
+    },
+    {
+      "Type": "url",
+      "Value": "https://bad2.example.net/x"
+    },
+    {
+      "Type": "url",
+      "Value": "https://bad3.example.net/x"
+    },
+    {
+      "Type": "url",
+      "Value": "https://bad4.example.net/x"
+    }
+  ],
+  "Assets": [
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+      "Name": "srv-01",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "u-0001",
+      "Name": "EXAMPLE\\jdoe",
+      "Type": "user",
+      "IsAttacker": true,
+      "IsVictim": false
+    },
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000002",
+      "Name": "srv-02",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000003",
+      "Name": "srv-03",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000004",
+      "Name": "srv-04",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    },
+    {
+      "ID": "a1b2c3d4-0000-4000-8000-000000000005",
+      "Name": "srv-05",
+      "Type": "host",
+      "IsAttacker": false,
+      "IsVictim": true,
+      "KSCServer": "ksc.example.com",
+      "HostInfo": {
+        "ID": "a1b2c3d4-0000-4000-8000-000000000001",
+        "TenantID": "6f1c2a8e-0b7d-4e44-9a51-3c2d7e9f0a11",
+        "DisplayName": "srv-01",
+        "OS": "Microsoft Windows Server 2022",
+        "OSVersion": "10.0.20348",
+        "IpAddress": [
+          "192.0.2.10"
+        ],
+        "Fqdn": [
+          "srv-01.example.com"
+        ],
+        "MacAddress": [
+          "00:00:5e:00:53:01"
+        ],
+        "Sources": [
+          "ksc"
+        ],
+        "KSC": {
+          "GroupID": 7,
+          "GroupName": "Servidores"
+        }
+      }
+    }
+  ],
+  "Assignee": {
+    "ID": "op-1",
+    "Name": "analista"
+  },
+  "OriginalEvents": [
+    {
+      "Name": "ev 0",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 1",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 2",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 3",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 4",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 5",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 6",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 7",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 8",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 9",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 10",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 11",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 12",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 13",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 14",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 15",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 16",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 17",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 18",
+      "DeviceProduct": "KEA"
+    },
+    {
+      "Name": "ev 19",
+      "DeviceProduct": "KEA"
+    }
+  ],
+  "StatusResolution": "truePositive",
+  "IncidentID": "00000000-0000-0000-5ec0-000000002711",
+  "IncidentLinkType": "auto",
+  "Extra": {
+    "k": "v"
+  },
+  "OriginalEventsTotal": 57
+}
