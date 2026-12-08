@@ -34,6 +34,7 @@ import {
   SiVeeam,
   SiAkamai,
   SiCloudflare,
+  SiKaspersky,
 } from "react-icons/si"
 import { iconFor } from "./icons"
 
@@ -698,6 +699,7 @@ export const BRAND_IDS: ReadonlySet<string> = new Set([
   "googleworkspace",
   "microsoft365",
   "cloudflare",
+  "kaspersky",
 ])
 
 // ── Renderer map ──────────────────────────────────────────────────────────────
@@ -783,6 +785,8 @@ const SI_MARKS: Record<string, BrandRenderer> = {
   veeam: siMark(SiVeeam as SiComponent, "#00B336"),
   akamai: siMark(SiAkamai as SiComponent, "#0096D6"),
   cloudflare: siMark(SiCloudflare as SiComponent, "#F38020"),
+  // Kaspersky (XDR Expert e Security Center) — verde oficial #006D5C.
+  kaspersky: siMark(SiKaspersky as SiComponent, "#006D5C"),
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────

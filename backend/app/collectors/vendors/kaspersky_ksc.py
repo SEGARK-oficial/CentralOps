@@ -770,7 +770,7 @@ def _register() -> None:
                 "ameaça, ataques de rede, controle de aplicativos e demais) e incidentes do KSC, com usuário "
                 "dedicado de leitura."
             ),
-            icon_id="shield",
+            icon_id="kaspersky",  # logo da marca (Simple Icons) no catálogo
             docs_url=None,
             order=18,
             test_fn=_kaspersky_ksc_probe,

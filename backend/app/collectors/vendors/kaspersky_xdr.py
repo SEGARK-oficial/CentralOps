@@ -1088,7 +1088,7 @@ def _register() -> None:
                 "contas e eventos de origem) e incidentes/casos (status, prioridade, responsável, "
                 "resolução e alertas vinculados) pela REST API do XDR, com token de API."
             ),
-            icon_id="shield",
+            icon_id="kaspersky",  # logo da marca (Simple Icons) no catálogo
             docs_url=None,
             order=17,
             test_fn=_kaspersky_xdr_probe,
