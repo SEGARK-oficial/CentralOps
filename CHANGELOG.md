@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.23.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.22.0...v2.23.0) (2026-12-08)
+
+
+### Features
+
+* **collectors:** integrações Kaspersky — XDR Expert (alertas e incidentes) e Security Center (eventos e incidentes) ([3473890](https://github.com/SEGARK-oficial/CentralOps/commit/3473890100defa69ab8edd20be95960b9e7cbcc3))
+* **collectors:** integrações Kaspersky — XDR Expert (alertas e incidentes) e Security Center (eventos e incidentes) ([6efaefc](https://github.com/SEGARK-oficial/CentralOps/commit/6efaefc17322f845f136312e0bd3b4e1d5458384))
+* **frontend:** logo da Kaspersky no catálogo de integrações ([0cadffa](https://github.com/SEGARK-oficial/CentralOps/commit/0cadffae00abb77137b719ffe2756465e938a775))
+
 ## [2.22.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.21.0...v2.22.0) (2026-11-27)
 
 
