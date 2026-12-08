@@ -1457,6 +1457,11 @@ def _run_lightweight_migrations() -> None:
                 ("segark_edr", "segark_edr.file_event", 1001, "SEGARK EDR — feed file_events (File System Activity)"),
                 ("segark_edr", "segark_edr.network_connection", 4001, "SEGARK EDR — feed network_connections (Network Activity)"),
                 ("segark_edr", "segark_edr.dns_event", 4003, "SEGARK EDR — feed dns_events (DNS Activity)"),
+                ("kaspersky_xdr", "kaspersky_xdr.alert", 2004, "Kaspersky Next XDR Expert — alertas pela REST API do XDR (Detection Finding)"),
+                ("kaspersky_xdr", "kaspersky_xdr.incident", 2005, "Kaspersky Next XDR Expert — incidentes/casos pela REST API do XDR (Incident Finding)"),
+                # Classe decidida por evento (value_map); o seed anuncia a dominante.
+                ("kaspersky_ksc", "kaspersky_ksc.event", 2004, "Kaspersky Security Center — eventos pela Open API (detecção → Detection Finding; demais → Base Event)"),
+                ("kaspersky_ksc", "kaspersky_ksc.incident", 2005, "Kaspersky Security Center — incidentes do KSC pela Open API (Incident Finding)"),
                 ("google_workspace", "google_workspace.activity", 3002, "Google Workspace Reports API (login/SAML → Authentication; contas/admin → Account Change; demais → API Activity)"),
                 ("google_workspace", "google_workspace.alert", 2004, "Google Workspace Alert Center (Detection Finding)"),
                 ("microsoft_365", "microsoft_365.audit", 6003, "Microsoft 365 — auditoria unificada (Management Activity API): logon → Authentication; conta/papel → Account Change; demais → API Activity"),

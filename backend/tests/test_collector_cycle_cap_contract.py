@@ -336,6 +336,21 @@ _CURSORES_DE_TETO: Dict[Tuple[str, str], Dict[str, Any]] = {
         }
         for s in ("alerts", "process_events", "file_events", "network_connections", "dns_events")
     },
+    # Kaspersky XDR: ``since`` é o progresso real (sem a sobreposição); no teto ele
+    # fica no fim da última janela lida e ``caught_up`` some (retomada sem reler).
+    **{
+        ("kaspersky_xdr", s): {
+            "since": "2026-07-24T10:00:00Z",
+            "span": 3600.0,
+            "ts": "updatedAt",
+            "boundary": {"at": "2026-07-24T10:00:00Z", "keys": ["k"]},
+        }
+        for s in ("alerts", "incidents")
+    },
+    # Kaspersky Security Center: o cursor é o maior ``event_db_id``/``KLINCDT_ID``
+    # emitido; o watermark é o registro desse item no Servidor de Administração.
+    ("kaspersky_ksc", "events"): {"last_id": 123456, "last_time": "2026-07-24T10:00:00Z", "recent": [123456]},
+    ("kaspersky_ksc", "incidents"): {"last_id": 42, "last_time": "2026-07-24T10:00:00Z"},
     # Google Workspace: cursor por aplicação; o watermark é o início MAIS ANTIGO.
     ("google_workspace", "activity"): {
         "apps": {

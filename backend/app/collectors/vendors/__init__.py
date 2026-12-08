@@ -39,6 +39,8 @@ from . import azure  # noqa: F401             — azure/activity (ARM) + entra+r
 from . import akamai  # noqa: F401            — akamai/siem (SIEM Integration API, EdgeGrid)
 from . import cloudflare  # noqa: F401           — cloudflare/security_events (GraphQL Analytics, firewallEventsAdaptive)
 from . import segark_edr  # noqa: F401        — segark_edr/alerts+process_events+file_events+network_connections+dns_events (API de coleta para SIEM)
+from . import kaspersky_xdr  # noqa: F401     — kaspersky_xdr/alerts+incidents (REST API do Kaspersky Next XDR Expert)
+from . import kaspersky_ksc  # noqa: F401     — kaspersky_ksc/events+incidents (KSC Open API, sessão KLOAPI)
 from . import google_workspace  # noqa: F401  — google_workspace/activity+alerts (Reports API + Alert Center)
 from . import microsoft_365  # noqa: F401     — microsoft_365/audit_*+dlp (Management Activity API)
 from . import veeam  # noqa: F401             — veeam/sessions (VBR REST, OAuth2 password)
