@@ -43,11 +43,38 @@ def _alembic_version(eng):
         return conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
 
 
+def _head_revision() -> str:
+    from alembic.script import ScriptDirectory
+
+    return ScriptDirectory.from_config(database._alembic_config()).get_current_head()
+
+
+#: Colunas criadas pela revisão 0002 (pausa de coleta e de agendamento).
+_PAUSE_COLUMNS = {
+    "integrations": ("collection_paused", "collection_paused_at"),
+    "scheduled_queries": ("paused", "paused_at"),
+}
+
+
+def _columns(eng, table: str) -> set[str]:
+    with eng.connect() as conn:
+        return {c["name"] for c in inspect(conn).get_columns(table)}
+
+
+def test_single_head():
+    """Uma única head — duas revisões filhas da mesma mãe travariam o boot
+    (``upgrade head`` ambíguo)."""
+    from alembic.script import ScriptDirectory
+
+    heads = ScriptDirectory.from_config(database._alembic_config()).get_heads()
+    assert len(heads) == 1, heads
+
+
 def test_fresh_db_creates_schema_and_stamps_head(temp_db):
     database.initialize_database()
     assert inspect(temp_db).has_table("app_users")
     assert inspect(temp_db).has_table("destinations")
-    assert _alembic_version(temp_db) == database._BASELINE_REVISION
+    assert _alembic_version(temp_db) == _head_revision()
 
 
 def test_legacy_db_is_adopted_via_stamp(temp_db):
@@ -56,14 +83,52 @@ def test_legacy_db_is_adopted_via_stamp(temp_db):
     assert inspect(temp_db).has_table("app_users")
     assert _alembic_version(temp_db) is None
 
-    database.initialize_database()  # deve ADOTAR sem erro (não re-cria nada).
-    assert _alembic_version(temp_db) == database._BASELINE_REVISION
+    # deve ADOTAR sem erro: stamp baseline + upgrade head sobre tabelas que o
+    # create_all já criou com as colunas da 0002 (a revisão é idempotente).
+    database.initialize_database()
+    assert _alembic_version(temp_db) == _head_revision()
 
 
 def test_init_is_idempotent(temp_db):
     database.initialize_database()
     database.initialize_database()  # 2ª vez não levanta nem duplica.
+    assert _alembic_version(temp_db) == _head_revision()
+
+
+def test_0002_adds_pause_columns_to_baseline_db_and_downgrades(temp_db):
+    """Banco no baseline SEM as colunas (o caso real de um deploy anterior):
+    ``upgrade head`` cria; ``downgrade`` remove; ``upgrade`` de novo recria."""
+    from alembic import command
+
+    database.initialize_database()
+    cfg = database._alembic_config()
+    command.downgrade(cfg, database._BASELINE_REVISION)
+    for table, cols in _PAUSE_COLUMNS.items():
+        assert not set(cols) & _columns(temp_db, table), table
     assert _alembic_version(temp_db) == database._BASELINE_REVISION
+
+    # Linhas pré-existentes recebem o default constante (false).
+    with temp_db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO organizations(name, slug, is_active, created_at, updated_at, auto_managed) "
+                "VALUES ('Org', 'org', 1, datetime('now'), datetime('now'), 0)"
+            )
+        )
+
+    database.initialize_database()  # caminho real do boot: upgrade head
+    assert _alembic_version(temp_db) == _head_revision()
+    for table, cols in _PAUSE_COLUMNS.items():
+        assert set(cols) <= _columns(temp_db, table), table
+    with temp_db.connect() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO integrations(organization_id, name, platform, is_active, kind, "
+                "auth_status, auto_managed, created_at, updated_at) "
+                "VALUES (1, 'i', 'sophos', 1, 'tenant', 'unknown', 0, datetime('now'), datetime('now'))"
+            )
+        )
+        assert conn.execute(text("SELECT collection_paused FROM integrations")).scalar() in (0, False)
 
 
 def test_autogenerate_is_clean(temp_db):

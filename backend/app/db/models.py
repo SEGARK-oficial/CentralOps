@@ -301,6 +301,16 @@ class Integration(Base):
     last_successful_check_at = Column(DateTime, nullable=True)
     last_error = Column(Text, nullable=True)
 
+    # Pausa de COLETA (``integration.pause``). Diferente de ``is_active=False``,
+    # que é soft-delete: pausada, a integração continua listada, com credencial,
+    # cursor e entradas do Beat intactos — só o ciclo de coleta é pulado na porta
+    # (``pipeline._load_cycle_integration``), ANTES de tocar o cursor. Retomar
+    # continua exatamente de onde parou. Coluna criada pela revisão Alembic 0002.
+    collection_paused = Column(
+        Boolean, nullable=False, default=False, server_default=_sa_text("false")
+    )
+    collection_paused_at = Column(DateTime, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
@@ -1203,6 +1213,12 @@ class ScheduledQuery(Base):
     last_error = Column(Text, nullable=True)
     last_error_at = Column(DateTime, nullable=True)
     status = Column(String, nullable=True, default="healthy")  # healthy|degraded|failing
+    # Pausa: o tick do agendador IGNORA o agendamento e NÃO mexe no ``next_run``.
+    # Retomar devolve o agendamento ao tick como estava — se a janela já passou,
+    # ele roda no próximo tick (≤ 60 s), uma vez, sem "recuperar" as perdidas.
+    # Coluna criada pela revisão Alembic 0002.
+    paused = Column(Boolean, nullable=False, default=False, server_default=_sa_text("false"))
+    paused_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 

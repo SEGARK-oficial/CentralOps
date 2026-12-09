@@ -39,12 +39,18 @@ def resolve_parent_id(session: Session, org: models.Organization) -> Optional[in
     pii = org.partner_integration_id
     if not pii:
         return None
-    integ = session.get(models.Integration, pii)
-    if integ is None or not integ.organization_id:
+    # Só a coluna que interessa, e não ``session.get(Integration)``: isto roda no
+    # boot (``_backfill_org_hierarchy``) ANTES do ``upgrade head`` do Alembic. Um
+    # SELECT da entidade inteira pediria colunas que só a próxima revisão cria
+    # (ex.: ``collection_paused``, 0002) e o backfill falharia num banco legado.
+    integ_org_id = session.execute(
+        select(models.Integration.organization_id).where(models.Integration.id == pii)
+    ).scalar_one_or_none()
+    if not integ_org_id:
         return None
-    if integ.organization_id == org.id:
+    if integ_org_id == org.id:
         return None
-    return integ.organization_id
+    return integ_org_id
 
 
 def materialize_node(session: Session, org_id: int, parent_id: Optional[int]) -> None:

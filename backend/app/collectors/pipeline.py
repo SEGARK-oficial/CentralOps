@@ -932,8 +932,15 @@ class _CycleIntegration:
     data_geography: Optional[str]
 
 
-def _load_cycle_integration(integration_id: int, stream: str) -> Optional[_CycleIntegration]:
+def _load_cycle_integration(
+    integration_id: int, stream: str, *, skip_paused: bool = False
+) -> Optional[_CycleIntegration]:
     """Carrega a integração ATIVA e coletável, ou None (o motivo vai ao log).
+
+    ``skip_paused=True`` só no CICLO DE COLETA agendado: a pausa
+    (``integration.pause``) interrompe a busca no fornecedor, não o
+    processamento do que já foi coletado (o processor do dataplane segue
+    drenando o raw) nem um backfill pedido explicitamente.
 
     Session efêmera, fechada antes de qualquer I/O de coleta."""
     with database.SessionLocal() as db:
@@ -948,6 +955,23 @@ def _load_cycle_integration(integration_id: int, stream: str) -> Optional[_Cycle
                 extra={
                     "event": "collection.skip_inactive",
                     "integration_id": integration_id,
+                },
+            )
+            return None
+        # Coleta PAUSADA (``integration.pause``): sai aqui, antes de qualquer I/O
+        # e antes de ler/gravar cursor — retomar continua exatamente do ponto. A
+        # entrada do Beat continua registrada; o tick só bate e volta.
+        # ``is True``: a coluna é Boolean NOT NULL; um valor truthy que não seja
+        # o booleano (ex.: dublê de teste sem o atributo) não pode pausar a coleta.
+        if skip_paused and getattr(integration, "collection_paused", False) is True:
+            logger.info(
+                "collection: integração pausada — ciclo pulado integration_id=%s stream=%s",
+                integration_id,
+                stream,
+                extra={
+                    "event": "collection.skip_paused",
+                    "integration_id": integration_id,
+                    "stream": stream,
                 },
             )
             return None
@@ -2208,7 +2232,7 @@ async def _run_collection_once(integration_id: int, stream: str) -> None:
     measured: Optional[Tuple[_CycleIntegration, Any]] = None
     cycle_started = time.monotonic()
     try:
-        view = _load_cycle_integration(integration_id, stream)
+        view = _load_cycle_integration(integration_id, stream, skip_paused=True)
         if view is None:
             return
         platform = view.platform

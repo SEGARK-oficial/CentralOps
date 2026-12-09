@@ -19,10 +19,11 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..api import schemas
+from ..api.bulk import BULK_MAX_IDS, BulkItemError
 from ..core import auth as app_auth
 from ..core import ee_hooks
 from ..core import tenant
@@ -653,6 +654,11 @@ def trigger_collection(
             },
         )
 
+    # Pausada: enfileirar seria inútil (o ciclo é pulado na porta) e a tela
+    # diria "enfileirado" para algo que não vai acontecer.
+    if getattr(integration, "collection_paused", False):
+        raise _paused_error()
+
     # Resolve via registry qual task/queue usar.
     try:
         from ..collectors.registry import get as registry_get
@@ -802,6 +808,236 @@ def reset_cursor(
         "collectors: cursor resetado integration=%s stream=%s",
         integration_id, stream,
     )
+
+
+# ── Reexecutar coleta: todos os streams ──────────────────────────────
+
+
+class CollectorRunEnqueued(BaseModel):
+    stream: str
+    task_id: str
+    queue: str
+
+
+class CollectorRunRefused(BaseModel):
+    #: ``None`` quando a recusa é da integração inteira (lote).
+    stream: Optional[str] = None
+    code: str
+    message: str
+
+
+class CollectorRunResponse(BaseModel):
+    """Enfileirado NÃO é concluído: o desfecho de cada ciclo aparece no estado
+    do stream (tela de Coletores) e na Saúde do pipeline."""
+
+    integration_id: int
+    enqueued: List[CollectorRunEnqueued]
+    refused: List[CollectorRunRefused]
+
+
+class CollectorBulkRunRequest(BaseModel):
+    ids: List[int] = Field(..., min_length=1, max_length=BULK_MAX_IDS)
+
+
+class CollectorBulkRunResponse(BaseModel):
+    processed: int
+    #: Integrações com ao menos um stream enfileirado.
+    enqueued_integrations: int
+    #: Total de tasks enfileiradas (soma dos streams).
+    enqueued_streams: int
+    items: List[CollectorRunResponse]
+    #: Integração inteira recusada: ``not_found``, ``paused``, ``not_collectable``.
+    errors: List[BulkItemError]
+
+
+def _paused_error() -> ApiError:
+    return ApiError(
+        "collector.integration_paused",
+        409,
+        messages={
+            "pt": "A coleta desta integração está pausada. Retome-a antes de coletar.",
+            "en": "Collection for this integration is paused. Resume it before collecting.",
+            "es": "La recolección de esta integración está en pausa. Reanúdela antes de recolectar.",
+        },
+    )
+
+
+_NOT_COLLECTABLE_MESSAGES = {
+    "pt": "Esta integração não tem ciclo de coleta próprio.",
+    "en": "This integration has no collection cycle of its own.",
+    "es": "Esta integración no tiene ciclo de recolección propio.",
+}
+_INTEGRATION_NOT_FOUND_MESSAGES = {
+    "pt": "Integração não encontrada.",
+    "en": "Integration not found.",
+    "es": "Integración no encontrada.",
+}
+
+
+def _integration_refusal(integration: models.Integration) -> Optional[tuple[str, dict]]:
+    """Motivo para NÃO coletar a integração inteira, ou ``None``."""
+    from ..collectors.capabilities import CAP_DISCOVER_CHILDREN
+    from ..collectors.registry import integration_has_capability, is_push_platform
+
+    if getattr(integration, "collection_paused", False):
+        return "paused", {
+            "pt": "A coleta desta integração está pausada.",
+            "en": "Collection for this integration is paused.",
+            "es": "La recolección de esta integración está en pausa.",
+        }
+    # Fonte push não tem ciclo (o ingest grava direto); agregadora de tenants
+    # coleta nos filhos — mesmo critério do registro no Beat.
+    if is_push_platform(integration.platform) or integration_has_capability(
+        integration, CAP_DISCOVER_CHILDREN
+    ):
+        return "not_collectable", _NOT_COLLECTABLE_MESSAGES
+    return None
+
+
+def _enqueue_all_streams(
+    integration: models.Integration, current_user: models.AppUser
+) -> CollectorRunResponse:
+    """Enfileira UMA task por stream registrado para a plataforma — o mesmo
+    conjunto que o Beat agenda (``registry.iter_for_platform``)."""
+    from ..api.bulk import item_error as _render
+
+    refused: List[CollectorRunRefused] = []
+    enqueued: List[CollectorRunEnqueued] = []
+    try:
+        from ..collectors import tasks as collector_tasks
+        from ..collectors.registry import iter_for_platform
+    except Exception as exc:  # pragma: no cover — broker/registry offline
+        raise ApiError(
+            "collector.tasks_unavailable",
+            503,
+            messages={
+                "pt": "Tasks do collector indisponíveis: {error}",
+                "en": "Collector tasks unavailable: {error}",
+                "es": "Tareas del recolector no disponibles: {error}",
+            },
+            params={"error": str(exc)},
+        )
+
+    registrations = list(iter_for_platform(integration.platform))
+    if not registrations:
+        msg = _render(integration.id, "no_streams", {
+            "pt": "Nenhum stream registrado para esta plataforma.",
+            "en": "No stream registered for this platform.",
+            "es": "Ningún stream registrado para esta plataforma.",
+        })
+        refused.append(CollectorRunRefused(stream=None, code=msg.code, message=msg.message))
+
+    for reg in registrations:
+        task_fn = getattr(collector_tasks, _task_name_to_callable(reg.task_name), None)
+        if task_fn is None:
+            msg = _render(integration.id, "task_not_mapped", {
+                "pt": "Task Celery não mapeada: {task_name}",
+                "en": "Celery task not mapped: {task_name}",
+                "es": "Tarea Celery no mapeada: {task_name}",
+            }, {"task_name": reg.task_name})
+            refused.append(CollectorRunRefused(stream=reg.stream, code=msg.code, message=msg.message))
+            continue
+        try:
+            async_result = task_fn.apply_async(args=(integration.id, reg.stream), queue=reg.queue)
+        except Exception as exc:  # noqa: BLE001 — broker fora: recusa por stream
+            logger.warning(
+                "collectors.run: falha ao enfileirar integration=%s stream=%s: %s",
+                integration.id, reg.stream, exc,
+            )
+            msg = _render(integration.id, "enqueue_failed", {
+                "pt": "Não foi possível enfileirar a coleta: {error}",
+                "en": "Could not enqueue the collection: {error}",
+                "es": "No fue posible encolar la recolección: {error}",
+            }, {"error": str(exc)[:200]})
+            refused.append(CollectorRunRefused(stream=reg.stream, code=msg.code, message=msg.message))
+            continue
+        enqueued.append(
+            CollectorRunEnqueued(stream=reg.stream, task_id=async_result.id, queue=reg.queue)
+        )
+
+    logger.info(
+        "collectors: run (todos os streams) integration=%s user=%s enqueued=%d refused=%d",
+        integration.id, current_user.username, len(enqueued), len(refused),
+    )
+    return CollectorRunResponse(integration_id=integration.id, enqueued=enqueued, refused=refused)
+
+
+def _visible_active_integration(
+    integration_repo: repository.IntegrationRepository,
+    integration_id: int,
+    current_user: models.AppUser,
+) -> Optional[models.Integration]:
+    integration = integration_repo.get(integration_id)
+    if (
+        integration is None
+        or not integration.is_active
+        or not tenant.can_access_organization(current_user, integration.organization_id)
+    ):
+        return None
+    return integration
+
+
+# Rota estática ``/bulk/run`` ANTES de ``/{integration_id}/run``.
+
+
+@router.post("/bulk/run", response_model=CollectorBulkRunResponse, status_code=202)
+def run_collection_bulk(
+    body: CollectorBulkRunRequest,
+    integration_repo: repository.IntegrationRepository = Depends(get_integration_repo),
+    current_user: models.AppUser = Depends(app_auth.require_authenticated_user),
+) -> CollectorBulkRunResponse:
+    """``POST /collectors/{id}/run`` para até 500 integrações. Mesma autorização
+    (acesso à organização). Recusa da integração inteira vai para ``errors``;
+    recusa de stream fica no item. Cada stream enfileirado gasta quota do
+    fornecedor — a UI deve confirmar com a contagem."""
+    from ..api.bulk import dedupe, item_error
+
+    ids = dedupe(body.ids)
+    items: List[CollectorRunResponse] = []
+    errors: List[BulkItemError] = []
+    for integration_id in ids:
+        integration = _visible_active_integration(integration_repo, integration_id, current_user)
+        if integration is None:
+            errors.append(item_error(integration_id, "not_found", _INTEGRATION_NOT_FOUND_MESSAGES))
+            continue
+        refusal = _integration_refusal(integration)
+        if refusal is not None:
+            errors.append(item_error(integration_id, refusal[0], refusal[1]))
+            continue
+        items.append(_enqueue_all_streams(integration, current_user))
+    return CollectorBulkRunResponse(
+        processed=len(ids),
+        enqueued_integrations=sum(1 for i in items if i.enqueued),
+        enqueued_streams=sum(len(i.enqueued) for i in items),
+        items=items,
+        errors=errors,
+    )
+
+
+@router.post("/{integration_id}/run", response_model=CollectorRunResponse, status_code=202)
+def run_collection_all_streams(
+    integration_id: int,
+    integration_repo: repository.IntegrationRepository = Depends(get_integration_repo),
+    current_user: models.AppUser = Depends(app_auth.require_authenticated_user),
+) -> CollectorRunResponse:
+    """Reexecuta a coleta de TODOS os streams da integração agora (um task
+    Celery por stream, mesmas filas do Beat). Mesma autorização do trigger por
+    stream (acesso à organização da integração), mas 404 — e não 403 — fora do
+    escopo, para não confirmar a existência de integração de outro tenant.
+
+    409 ``collector.integration_paused`` se a coleta está pausada; 422
+    ``collector.not_collectable`` para fonte push ou agregadora de tenants."""
+    integration = _visible_active_integration(integration_repo, integration_id, current_user)
+    if integration is None:
+        raise ApiError(
+            "collector.integration_not_found", 404, messages=_INTEGRATION_NOT_FOUND_MESSAGES
+        )
+    refusal = _integration_refusal(integration)
+    if refusal is not None:
+        if refusal[0] == "paused":
+            raise _paused_error()
+        raise ApiError("collector.not_collectable", 422, messages=refusal[1])
+    return _enqueue_all_streams(integration, current_user)
 
 
 # ── Util interno ──────────────────────────────────────────────────────

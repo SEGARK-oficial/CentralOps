@@ -93,11 +93,18 @@ def dispatch_due_scheduled_queries(self) -> dict:
     """
     dispatched = 0
     skipped = 0
+    paused = 0
     now = datetime.utcnow()
 
     with database.SessionLocal() as db:
         sched_repo = repository.ScheduledQueryRepository(db)
         for sched in sched_repo.list():
+            # Pausado: fora do tick, e o ``next_run`` fica INTOCADO — retomar
+            # devolve o agendamento como estava (janela vencida roda no próximo
+            # tick, uma vez; nada de "recuperar" as execuções perdidas).
+            if getattr(sched, "paused", False):
+                paused += 1
+                continue
             if sched.next_run > now:
                 skipped += 1
                 continue
@@ -111,10 +118,10 @@ def dispatch_due_scheduled_queries(self) -> dict:
             dispatched += 1
 
     logger.info(
-        "scheduler-tick: dispatched=%d skipped=%d total=%d",
-        dispatched, skipped, dispatched + skipped,
+        "scheduler-tick: dispatched=%d skipped=%d paused=%d total=%d",
+        dispatched, skipped, paused, dispatched + skipped + paused,
     )
-    return {"dispatched": dispatched, "skipped": skipped}
+    return {"dispatched": dispatched, "skipped": skipped, "paused": paused}
 
 
 # ── Execução de um schedule ──────────────────────────────────────────
@@ -141,6 +148,11 @@ def run_scheduled_query(self, sched_id: int) -> None:
             if sched is None:
                 logger.warning("scheduler: schedule id=%s não encontrado", sched_id)
                 return
+            if getattr(sched, "paused", False):
+                # Enfileirado antes da pausa e consumido depois: respeita a pausa
+                # sem tocar ``next_run`` (mesma regra do tick).
+                logger.info("scheduler: sched=%s pausado — execução descartada", sched_id)
+                return
             try:
                 _execute_schedule(db, sched)
             except SoftTimeLimitExceeded:
@@ -166,16 +178,47 @@ def run_scheduled_query(self, sched_id: int) -> None:
                 raise
 
 
+def _outcome(
+    *,
+    success: bool,
+    error: Optional[str],
+    runs: list,
+    skipped: bool = False,
+) -> dict:
+    """Resumo de UMA execução de agendamento, devolvido a quem a disparou na API.
+
+    ``search_id`` é o da primeira execução com id (para baixar o resultado);
+    ``runs`` traz uma entrada por integração-alvo."""
+    first = next((r for r in runs if r.get("search_id")), None)
+    return {
+        "success": success,
+        "skipped": skipped,
+        "error": error,
+        "results_count": sum(int(r.get("results_count") or 0) for r in runs),
+        "search_id": first["search_id"] if first else None,
+        "runs": runs,
+    }
+
+
 def _execute_schedule(
     db: Session,
     sched: models.ScheduledQuery,
     actor_user_id: Optional[int] = None,
-) -> None:
+    *,
+    force: bool = False,
+) -> dict:
     """Lógica extraída de ``services/scheduler.py::_execute_schedule``.
 
     Preservada 1:1 (incluindo ``actor_user_id`` para que o endpoint
     ``POST /schedules`` possa executar imediatamente após criar um
     schedule e atribuir a autoria ao admin que disparou).
+
+    Devolve o resumo da execução (:func:`_outcome`) — o tick ignora; a API usa
+    para dizer a verdade sobre a 1ª execução e sobre o "executar agora".
+
+    ``force=True`` (execução MANUAL) pula a guarda de idempotência da
+    meia-cadência: ela existe para a re-entrega do Celery (``acks_late``), não
+    para o operador que pediu explicitamente para rodar de novo.
     """
     sched_repo = repository.ScheduledQueryRepository(db)
     query_repo = repository.PredefinedQueryRepository(db)
@@ -190,11 +233,12 @@ def _execute_schedule(
             "scheduler: query %d não encontrada p/ schedule %d",
             sched.query_id, sched.id,
         )
+        missing = f"predefined query {sched.query_id} ausente"
         sched_repo.update_run_outcome(
             sched, next_run=_next_run_after(sched), last_run_at=datetime.utcnow(),
-            success=False, last_error=f"predefined query {sched.query_id} ausente",
+            success=False, last_error=missing,
         )
-        return
+        return _outcome(success=False, error=missing, runs=[])
 
     now = datetime.utcnow().replace(microsecond=0)
 
@@ -204,7 +248,7 @@ def _execute_schedule(
         sched.interval_value or sched.interval_minutes, sched.interval_unit or "minutes"
     )
     guard_since = now - (interval_td / 2)
-    if results_repo.has_recent_terminal_run(sched.id, guard_since):
+    if not force and results_repo.has_recent_terminal_run(sched.id, guard_since):
         logger.info(
             "scheduler: sched=%d já executado na última meia-cadência — skip idempotente",
             sched.id,
@@ -212,7 +256,7 @@ def _execute_schedule(
         sched_repo.update_run_outcome(
             sched, next_run=_next_run_after(sched), last_run_at=now, success=True,
         )
-        return
+        return _outcome(success=True, error=None, runs=[], skipped=True)
 
     from_ts = (now - _resolve_lookback_timedelta(sched)).strftime("%Y-%m-%dT%H:%M:%SZ")
     to_ts = now.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -229,6 +273,7 @@ def _execute_schedule(
     _ensure_schedule_org(db, sched, integration_repo, client_ids)
 
     statuses: list[str] = []
+    runs: list = []
     for cid in client_ids:
         statuses.append(
             _run_query_for_integration(
@@ -244,6 +289,7 @@ def _execute_schedule(
                 integration_repo=integration_repo,
                 results_repo=results_repo,
                 history=history,
+                runs=runs,
             )
         )
         # Pequena folga entre integrações — evita burst de rate limit.
@@ -257,6 +303,7 @@ def _execute_schedule(
         sched_repo.update_run_outcome(
             sched, next_run=_next_run_after(sched), last_run_at=now, success=True,
         )
+        return _outcome(success=True, error=None, runs=runs)
     else:
         failed = [s for s in statuses if s == "failed"]
         last_error = (
@@ -268,6 +315,7 @@ def _execute_schedule(
             sched, next_run=_next_run_after(sched), last_run_at=now, success=False,
             last_error=last_error,
         )
+        return _outcome(success=False, error=last_error, runs=runs)
 
 
 def _ensure_schedule_org(
@@ -303,16 +351,33 @@ def _run_query_for_integration(
     integration_repo: repository.IntegrationRepository,
     results_repo: repository.SearchResultRepository,
     history: HistoryService,
+    runs: Optional[list] = None,
 ) -> str:
     """Executa a query agendada numa fonte via o ponto canônico
     ``get_provider(integration).run_query()``. O provider resolve
     creds/region/tenant/token-sharing-parent internamente
     (``SophosProvider._credential_holder``) e levanta se mal-configurado. Devolve
-    ``answered`` | ``failed`` | ``skipped`` para a saúde do schedule."""
+    ``answered`` | ``failed`` | ``skipped`` para a saúde do schedule.
+
+    ``runs`` (opcional) recebe uma entrada por integração com
+    ``{integration_id, status, search_id, results_count, error}`` — é o que a API
+    devolve como resultado da execução."""
+
+    def _note(status: str, *, search_id=None, results_count=0, error=None) -> str:
+        if runs is not None:
+            runs.append({
+                "integration_id": integration_id,
+                "status": status,
+                "search_id": search_id,
+                "results_count": results_count,
+                "error": error,
+            })
+        return status
+
     integration = integration_repo.get(integration_id)
     if integration is None:
         logger.warning("scheduler: integração %d não encontrada; pulando", integration_id)
-        return "skipped"
+        return _note("skipped", error="integração não encontrada")
 
     # Gate por capability (não por ``platform ==``): a fonte precisa declarar
     # ``query:<dialect>``. Sem isso (ex.: vendor só-coleta) → skip silencioso.
@@ -322,7 +387,7 @@ def _run_query_for_integration(
             "scheduler: integração %d (%s) sem capability de query; pulando",
             integration_id, integration.platform,
         )
-        return "skipped"
+        return _note("skipped", error="integração sem capability de query")
 
     # destinatários ESCOPADOS à org desta integração.
     emails = (
@@ -432,7 +497,7 @@ def _run_query_for_integration(
                 logger.exception(
                     "scheduler: falha ao despachar alerta sched=%d", sched.id
                 )
-        return "answered"
+        return _note("answered", search_id=search_id, results_count=len(items))
 
     except Exception as exc:
         logger.exception(
@@ -444,7 +509,11 @@ def _run_query_for_integration(
                 results_repo.mark_failed(record, str(exc))
             except Exception:
                 logger.exception("scheduler: falha ao persistir erro")
-        return "failed"
+        return _note(
+            "failed",
+            search_id=search_id if record is not None else None,
+            error=str(exc)[:500],
+        )
 
 
 FINDING_SHAPES: frozenset[str] = frozenset({"summary", "per_row", "both"})
