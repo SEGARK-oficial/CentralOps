@@ -36,7 +36,7 @@ export interface ErrorStateProps {
    * da tela) aparecia sem um `<h2>` por perto. Padrão `3` preserva o
    * comportamento atual.
    */
-  headingLevel?: 2 | 3 | 4
+  headingLevel?: 2 | 3 | 4 | 5 | 6
 }
 
 // ── Componente ────────────────────────────────────────────────────────────────
@@ -51,7 +51,7 @@ export const ErrorState: React.FC<ErrorStateProps> = ({
 }) => {
   const { t } = useTranslation("ui")
   const isFullPage = variant === "full-page"
-  const Heading = `h${headingLevel}` as "h2" | "h3" | "h4"
+  const Heading = `h${headingLevel}` as "h2" | "h3" | "h4" | "h5" | "h6"
 
   return (
     <div

@@ -28,7 +28,7 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useHistory } from "@/hooks/useHistory"
 import { useClients } from "@/hooks/useClients"
 import { cn } from "@/lib/utils"
-import { formatDateTime } from "@/lib/intl"
+import { formatDateTime, parseApiDate } from "@/lib/intl"
 import type { AuditFilters, AuditHistoryItem, HistoryItem, SearchHistoryItem, TableColumn } from "@/types"
 
 type TabType = "operations" | "searches" | "audit"
@@ -93,12 +93,9 @@ const HistoryPage: React.FC = () => {
     if (auditCurrentPage > totalPages) setAuditCurrentPage(totalPages)
   }, [activeTab, auditCurrentPage, auditHistory.length, auditPageSize])
 
-  const parseUtcDate = (ds: string) => {
-    const normalized = /(?:[zZ]|[+-]\d{2}:\d{2})$/.test(ds) ? ds : `${ds}Z`
-    return new Date(normalized)
-  }
-  const formatDate = useCallback((ds: string) => { const d = parseUtcDate(ds); return Number.isNaN(d.getTime()) ? ds : formatDateTime(d) }, [])
-  const getCreatedAtTimestamp = (h: SearchHistoryItem) => h.created_at ? parseUtcDate(h.created_at).getTime() : Number.NaN
+  // ISO sem offset é UTC — regra única em `parseApiDate` (lib/intl).
+  const formatDate = useCallback((ds: string) => formatDateTime(ds), [])
+  const getCreatedAtTimestamp = (h: SearchHistoryItem) => parseApiDate(h.created_at)?.getTime() ?? Number.NaN
   const toggleExpandedRow = (key: string) => setExpandedRows((r) => ({ ...r, [key]: !r[key] }))
 
   const formatPayload = (payload?: string) => {

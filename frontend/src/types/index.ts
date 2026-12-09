@@ -1037,6 +1037,8 @@ export interface TableColumn<T = unknown> {
   width?: number | string
   sortable?: boolean
   align?: "left" | "center" | "right"
+  /** Coluna numérica: alinha à direita (célula e cabeçalho) com `tabular-nums`. */
+  numeric?: boolean
   /** Tailwind classes aplicadas ao <th> e <td> desta coluna (ex: "hidden sm:table-cell"). */
   className?: string
 }

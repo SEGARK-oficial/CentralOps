@@ -2,12 +2,15 @@
 
 import type React from "react"
 import { useId, useMemo, useRef, useState } from "react"
+import { selectionLabelFor, type DataTableSelection, type RowId } from "./selection"
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsLeftIcon, ChevronsRightIcon, ChevronUpIcon } from "lucide-react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useTranslation } from "react-i18next"
 import { Button } from "../Button/Button"
 import { Select, type SelectValue } from "../Select/Select"
 import { EmptyState } from "../EmptyState/EmptyState"
+import { Checkbox } from "../Checkbox/Checkbox"
+import { Tooltip } from "../Tooltip/Tooltip"
 import { cn } from "@/lib/utils"
 import { formatNumber } from "@/lib/intl"
 import { useMediaQuery } from "@/hooks/useMediaQuery"
@@ -41,10 +44,29 @@ interface RowDescriptor<T> {
   index: number
 }
 
-export interface DataTableProps<T = object> {
+export type { DataTableSelection, RowId, Selectability } from "./selection"
+
+export interface DataTableProps<T = object, Id extends RowId = RowId> {
   data: T[]
   columns: TableColumn<T>[]
+  /**
+   * Carga. Sem linhas → skeleton (carga INICIAL). Com linhas já na tela →
+   * tratado como `refreshing` (as linhas ficam; ver abaixo). Assim um refetch
+   * nunca troca a tabela por skeleton, perdendo rolagem e foco.
+   */
   loading?: boolean
+  /**
+   * Atualização em segundo plano: as linhas permanecem, a `<table>` recebe
+   * `aria-busy="true"`, aparece uma barra discreta no topo (sem deslocar
+   * layout) e um `role="status"` sr-only anuncia "Atualizando…".
+   */
+  refreshing?: boolean
+  /**
+   * Seleção por linha (checkbox) com cabeçalho tri-estado. Ver
+   * `DataTableSelection` em `./selection`. Funciona também nos cartões
+   * mobile: o checkbox fica AO LADO do cartão, nunca dentro dele.
+   */
+  selection?: DataTableSelection<T, Id>
   pagination?: PaginationConfig
   onPaginationChange?: (pagination: PaginationConfig) => void
   className?: string
@@ -107,10 +129,12 @@ export interface DataTableProps<T = object> {
   getRowTestId?: (record: T, index: number) => string | undefined
 }
 
-export const DataTable = <T extends object>({
+export const DataTable = <T extends object, Id extends RowId = RowId>({
   data,
   columns,
   loading = false,
+  refreshing = false,
+  selection,
   pagination,
   onPaginationChange,
   className,
@@ -127,7 +151,7 @@ export const DataTable = <T extends object>({
   expandableRow,
   "data-testid": dataTestId,
   getRowTestId,
-}: DataTableProps<T>) => {
+}: DataTableProps<T, Id>) => {
   const { t } = useTranslation("ui")
   const pageSizeSelectId = useId()
   const [sortColumn, setSortColumn] = useState<string | null>(null)
@@ -198,7 +222,104 @@ export const DataTable = <T extends object>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paginatedData, expandableRow, rowKey])
 
-  const totalColumnCount = columns.length + (expandableRow ? 1 : 0)
+  const totalColumnCount = columns.length + (expandableRow ? 1 : 0) + (selection ? 1 : 0)
+
+  // ── Seleção ──────────────────────────────────────────────────────────────
+  // Âncora do Shift+clique (seleção de intervalo) — índice na página visível.
+  const lastToggledIndexRef = useRef<number | null>(null)
+  const shiftKeyRef = useRef(false)
+  const visibleSelectableIds = useMemo<Id[]>(() => {
+    if (!selection) return []
+    const ids: Id[] = []
+    for (const row of paginatedData) {
+      if (selectionLabelFor(selection, row).selectable) ids.push(selection.getRowId(row))
+    }
+    return ids
+  }, [paginatedData, selection])
+  const selectedVisibleCount = selection
+    ? visibleSelectableIds.reduce<number>((n, id) => (selection.selectedIds.has(id) ? n + 1 : n), 0)
+    : 0
+  const headerState: "unchecked" | "checked" | "indeterminate" =
+    selectedVisibleCount === 0
+      ? "unchecked"
+      : selectedVisibleCount === visibleSelectableIds.length
+        ? "checked"
+        : "indeterminate"
+
+  const toggleAllVisible = () => {
+    if (!selection) return
+    const next = new Set(selection.selectedIds)
+    // Marcado → desmarca as visíveis; vazio ou parcial → marca todas as visíveis.
+    if (headerState === "checked") for (const id of visibleSelectableIds) next.delete(id)
+    else for (const id of visibleSelectableIds) next.add(id)
+    selection.onChange(next)
+  }
+
+  const toggleRow = (record: T, index: number) => {
+    if (!selection) return
+    const id = selection.getRowId(record)
+    const willSelect = !selection.selectedIds.has(id)
+    const next = new Set(selection.selectedIds)
+    const anchor = lastToggledIndexRef.current
+    if (shiftKeyRef.current && anchor != null && anchor !== index) {
+      // Shift+clique: aplica o MESMO estado a todo o intervalo âncora→linha.
+      const [from, to] = anchor < index ? [anchor, index] : [index, anchor]
+      for (let i = from; i <= to; i += 1) {
+        const row = paginatedData[i]
+        if (!row || !selectionLabelFor(selection, row).selectable) continue
+        const rowId = selection.getRowId(row)
+        if (willSelect) next.add(rowId)
+        else next.delete(rowId)
+      }
+    } else if (willSelect) next.add(id)
+    else next.delete(id)
+    shiftKeyRef.current = false
+    lastToggledIndexRef.current = index
+    selection.onChange(next)
+  }
+
+  const renderRowCheckbox = (record: T, index: number) => {
+    if (!selection) return null
+    const id = selection.getRowId(record)
+    const info = selectionLabelFor(selection, record)
+    const label = t("dataTable.selectRow", { label: selection.getRowLabel(record) })
+    const checked = selection.selectedIds.has(id)
+    if (info.selectable) {
+      return (
+        <Checkbox
+          size="sm"
+          checked={checked}
+          aria-label={label}
+          onClick={(e) => {
+            shiftKeyRef.current = e.shiftKey
+            e.stopPropagation()
+          }}
+          onChange={() => toggleRow(record, index)}
+          data-testid={`row-select-${String(id)}`}
+        />
+      )
+    }
+    // Não selecionável: `aria-disabled` (não `disabled`) para continuar
+    // focável — o motivo precisa ser alcançável por teclado e toque.
+    if (!info.reason) {
+      return <Checkbox size="sm" checked={false} aria-label={label} aria-disabled="true" onChange={() => {}} data-testid={`row-select-${String(id)}`} />
+    }
+    return (
+      <Tooltip content={info.reason}>
+        {(trigger) => (
+          <Checkbox
+            size="sm"
+            checked={false}
+            aria-label={label}
+            aria-disabled="true"
+            {...trigger}
+            onChange={() => {}}
+            data-testid={`row-select-${String(id)}`}
+          />
+        )}
+      </Tooltip>
+    )
+  }
 
   // Virtualizer — só instanciado quando virtualizeRows=true; usa rowDescriptors como fonte
   const rowVirtualizer = useVirtualizer({
@@ -248,14 +369,29 @@ export const DataTable = <T extends object>({
 
   // Coluna alinhada à direita é número, por convenção. Mono + tabular alinha
   // dígito com dígito, que é o que faz a tabela ler como painel de instrumento.
+  // `numeric` é o atalho explícito: direita + tabular-nums.
+  const alignOf = (col: TableColumn<T>) => (col.numeric ? "right" : col.align || "left")
   const cellClass = (col: TableColumn<T>) =>
-    cn("px-3 py-2 text-text", col.align === "right" && "font-mono tabular-nums", col.className)
+    cn("px-3 py-2 text-text", alignOf(col) === "right" && "font-mono tabular-nums", col.className)
 
   // Cabeçalho compartilhado entre os três modos de renderização (dados,
   // vazio-carregando/skeleton, virtualizado).
   const tableHead = (
     <thead className={cn(virtualizeRows && "sticky top-0 z-10")}>
       <tr className="border-b border-border bg-surface-tertiary">
+        {selection && (
+          <th className="w-10 px-3 py-2" scope="col">
+            <Checkbox
+              size="sm"
+              checked={headerState === "checked"}
+              indeterminate={headerState === "indeterminate"}
+              disabled={visibleSelectableIds.length === 0}
+              aria-label={selection.headerLabel ?? t("dataTable.selectAllVisible")}
+              onChange={toggleAllVisible}
+              data-testid="row-select-all"
+            />
+          </th>
+        )}
         {expandableRow && <th className="w-10 px-2 py-2" scope="col" aria-label={t("dataTable.expandColumn")} />}
         {columns.map((col) => {
           const field = col.dataIndex || col.key
@@ -266,7 +402,7 @@ export const DataTable = <T extends object>({
                 "px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-text-tertiary",
                 col.className,
               )}
-              style={{ width: col.width, textAlign: col.align || "left" }}
+              style={{ width: col.width, textAlign: alignOf(col) }}
               scope="col"
               // aria-sort só faz sentido numa coluna operável: uma coluna sem
               // `sortable` anunciar "none" sugere ao leitor de tela um
@@ -310,7 +446,7 @@ export const DataTable = <T extends object>({
       const key = col.dataIndex || col.key
       const val = (record as Record<string, unknown>)[key]
       return (
-        <td key={col.key} className={cellClass(col)} style={{ textAlign: col.align || "left" }}>
+        <td key={col.key} className={cellClass(col)} style={{ textAlign: alignOf(col) }}>
           {col.render ? col.render(val, record, index) : String(val ?? "")}
         </td>
       )
@@ -344,22 +480,30 @@ export const DataTable = <T extends object>({
         </tr>
       )
     }
+    const rowSelected = selection ? selection.selectedIds.has(selection.getRowId(descriptor.record)) : false
     return (
       <tr
         key={descriptor.key}
         ref={measureRef}
         data-index={dataIndexAttr}
         data-testid={getRowTestId?.(descriptor.record, descriptor.index)}
+        data-selected={rowSelected || undefined}
         aria-rowindex={ariaRowIndex}
-        className="hover:bg-surface-tertiary/50 transition-colors"
+        className={cn("hover:bg-surface-tertiary/50 transition-colors", rowSelected && "bg-primary-50/60")}
       >
+        {selection && <td className="w-10 px-3 py-2 align-middle">{renderRowCheckbox(descriptor.record, descriptor.index)}</td>}
         {renderToggleCell(descriptor.record, descriptor.index)}
         {renderDataCells(descriptor.record, descriptor.index)}
       </tr>
     )
   }
 
-  if (loading) {
+  // Carga inicial (sem linhas) → skeleton. Com linhas → atualização em
+  // segundo plano: nada some da tela.
+  const isInitialLoading = loading && data.length === 0
+  const isRefreshing = !isInitialLoading && (refreshing || loading)
+
+  if (isInitialLoading) {
     // Skeleton com a altura de linha prevista em vez do spinner de página
     // inteira: o spinner colapsa a área da tabela a ~40px e, quando os dados
     // chegam, tudo pula de posição (CLS). O skeleton reserva o espaço final.
@@ -378,6 +522,7 @@ export const DataTable = <T extends object>({
             <tbody className="divide-y divide-border">
               {Array.from({ length: skeletonRowCount }).map((_, rowIndex) => (
                 <tr key={rowIndex}>
+                  {selection && <td className="w-10 px-3 py-2" />}
                   {expandableRow && <td className="px-2 py-2" />}
                   {columns.map((col) => (
                     <td key={col.key} className={cellClass(col)}>
@@ -407,14 +552,48 @@ export const DataTable = <T extends object>({
   // alternados só por CSS, e dobrava o trabalho de render).
   const useMobileCards = Boolean(renderMobileCard) && !isDesktop
 
-  return (
-    <div className={cn("flex flex-col gap-3", className)} data-testid={dataTestId}>
-      {useMobileCards ? (
-        <div className="space-y-3">
-          {paginatedData.map((record, index) => (
-            <div key={getRowKey(record, index)} data-testid={getRowTestId?.(record, index)}>{renderMobileCard?.(record, index)}</div>
-          ))}
+  // Indicador de atualização: barra fina SOBREPOSTA ao topo (absolute, sem
+  // ocupar altura) + anúncio sr-only. O `role=status` fica montado sempre
+  // (vazio quando ocioso): região viva criada junto com o texto não é
+  // anunciada pelo leitor de tela.
+  const refreshIndicator = (
+    <>
+      <div role="status" aria-live="polite" className="sr-only">
+        {isRefreshing ? t("dataTable.refreshing") : ""}
+      </div>
+      {isRefreshing && (
+        <div
+          aria-hidden="true"
+          data-testid="data-table-refresh-indicator"
+          className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-0.5 overflow-hidden rounded-t-lg bg-primary-100"
+        >
+          <div className="h-full w-1/3 animate-pulse bg-primary-500" />
         </div>
+      )}
+    </>
+  )
+
+  return (
+    <div className={cn("relative flex flex-col gap-3", className)} data-testid={dataTestId}>
+      {refreshIndicator}
+      {useMobileCards ? (
+        <ul className="space-y-3" aria-busy={isRefreshing || undefined} aria-label={tableAriaLabel}>
+          {paginatedData.map((record, index) => (
+            <li
+              key={getRowKey(record, index)}
+              data-testid={getRowTestId?.(record, index)}
+              data-selected={(selection && selection.selectedIds.has(selection.getRowId(record))) || undefined}
+              // Com seleção: checkbox e cartão são IRMÃOS — o cartão pode
+              // continuar sendo um <button> (abrir) sem aninhar controles.
+              className={selection ? "flex items-start gap-3" : undefined}
+            >
+              {selection && (
+                <div className="flex min-h-11 min-w-6 shrink-0 items-center justify-center pt-3">{renderRowCheckbox(record, index)}</div>
+              )}
+              <div className={selection ? "min-w-0 flex-1" : undefined}>{renderMobileCard?.(record, index)}</div>
+            </li>
+          ))}
+        </ul>
       ) : virtualizeRows ? (
         // Modo virtualizado: container com altura fixa + scroll
         <div
@@ -422,7 +601,7 @@ export const DataTable = <T extends object>({
           className={cn("overflow-auto rounded-lg border border-border", tableClassName)}
           style={{ maxHeight }}
         >
-          <table className="w-full text-sm" role="table" aria-rowcount={ariaRowCount} aria-label={tableAriaLabel}>
+          <table className="w-full text-sm" role="table" aria-rowcount={ariaRowCount} aria-label={tableAriaLabel} aria-busy={isRefreshing || undefined}>
             {tableHead}
             <tbody className="divide-y divide-border">
               {paddingTop > 0 && (
@@ -444,7 +623,7 @@ export const DataTable = <T extends object>({
       ) : (
         // Modo padrão: todos os rows no DOM (retrocompatível)
         <div className={cn("overflow-x-auto rounded-lg border border-border", tableClassName)}>
-          <table className="w-full text-sm" role="table" aria-rowcount={ariaRowCount} aria-label={tableAriaLabel}>
+          <table className="w-full text-sm" role="table" aria-rowcount={ariaRowCount} aria-label={tableAriaLabel} aria-busy={isRefreshing || undefined}>
             {tableHead}
             <tbody className="divide-y divide-border">
               {rowDescriptors.map((descriptor, i) => renderRow(descriptor, i + 2))}

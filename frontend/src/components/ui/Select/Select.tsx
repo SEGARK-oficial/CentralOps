@@ -36,7 +36,14 @@ interface SelectProps {
   onChange?: (value: SelectValue) => void
   onValueChange?: (value: SelectValue) => void
   onBlur?: () => void
+  /**
+   * Nome do campo quando não há `label` visível. O nome acessível final é
+   * SEMPRE "nome + valor atual" (ex.: "Status Ativo") — ver `aria-labelledby`
+   * no gatilho.
+   */
   "aria-label"?: string
+  /** Ids de rótulos externos (o valor atual é acrescentado automaticamente). */
+  "aria-labelledby"?: string
   "aria-describedby"?: string
   "data-testid"?: string
 }
@@ -66,6 +73,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   onValueChange,
   onBlur,
   "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
   "aria-describedby": ariaDescribedBy,
   "data-testid": dataTestId,
 }, forwardedRef) {
@@ -110,6 +118,38 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const errorId = error ? `${selectId}-error` : undefined
   const helperId = helperText ? `${selectId}-helper` : undefined
   const describedBy = [ariaDescribedBy, errorId, !error ? helperId : undefined].filter(Boolean).join(" ") || undefined
+  // WCAG 4.1.2 — o nome acessível do gatilho precisa conter o VALOR visível.
+  // Num <button>, `<label for>` e `aria-label` SUBSTITUEM o conteúdo no
+  // cálculo do nome, então "Status" escondia o "Ativo" mostrado no botão. O
+  // nome passa a ser montado por `aria-labelledby` = [rótulo] + [valor]:
+  //   - `aria-labelledby` do pai   → ids dados pelo chamador
+  //   - `aria-label`               → o PRÓPRIO botão (auto-referência: o
+  //                                  cálculo usa o aria-label dele nesse passo)
+  //   - `label` próprio            → id do <label> interno
+  //   - `<label for>` externo      → ids lidos de `button.labels` após montar
+  const labelId = `${selectId}-label`
+  const valueId = `${selectId}-value`
+  const [externalLabelIds, setExternalLabelIds] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    if (label || ariaLabelledBy || ariaLabel) return
+    const labels = triggerRef.current?.labels
+    if (!labels || labels.length === 0) return
+    const ids: string[] = []
+    labels.forEach((el, i) => {
+      if (!el.id) el.id = `${selectId}-ext-label-${i}`
+      ids.push(el.id)
+    })
+    setExternalLabelIds(ids.join(" "))
+  }, [label, ariaLabelledBy, ariaLabel, selectId])
+  // Mesma precedência do cálculo nativo: aria-labelledby > aria-label > <label>.
+  const nameSourceIds = ariaLabelledBy
+    ? ariaLabelledBy
+    : ariaLabel
+      ? selectId
+      : label
+        ? labelId
+        : externalLabelIds
+  const labelledBy = nameSourceIds ? `${nameSourceIds} ${valueId}` : undefined
 
   // useMemo: `[value]` (caso escalar) nascia de novo a cada render, dando ao
   // efeito de foco abaixo uma dependência "sempre diferente" mesmo quando o
@@ -343,6 +383,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     <div className={cn("flex flex-col gap-1.5", className)}>
       {label && (
         <label
+          id={labelId}
           htmlFor={selectId}
           className={cn(
             "text-sm font-medium text-text",
@@ -379,10 +420,15 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           onKeyDown={handleTriggerKeyDown}
           disabled={disabled}
           aria-invalid={error ? "true" : "false"}
+          // `aria-required` (como `aria-invalid`) não consta da lista de props
+          // do role implícito de <button>, mas é o estado do CAMPO que este
+          // botão representa — o leitor de tela precisa dele.
+          aria-required={required || undefined}
           aria-expanded={isOpen}
           aria-haspopup="listbox"
           aria-controls={isOpen ? listboxId : undefined}
           aria-label={ariaLabel}
+          aria-labelledby={labelledBy}
           aria-describedby={describedBy}
           data-testid={dataTestId}
         >
@@ -391,7 +437,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
               {leftIcon}
             </span>
           )}
-          <span className={cn("flex-1 truncate", selectedValues.length === 0 && "text-text-tertiary")}>
+          <span id={valueId} className={cn("flex-1 truncate", selectedValues.length === 0 && "text-text-tertiary")}>
             {getDisplayValue()}
           </span>
           <ChevronDownIcon

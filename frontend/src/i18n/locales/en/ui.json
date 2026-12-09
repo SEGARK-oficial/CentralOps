@@ -28,7 +28,10 @@
     "previousPage": "Previous page",
     "nextPage": "Next page",
     "lastPage": "Last page",
-    "expandColumn": "Expand details"
+    "expandColumn": "Expand details",
+    "selectRow": "Select {{label}}",
+    "selectAllVisible": "Select all visible rows",
+    "refreshing": "Refreshing…"
   },
   "dateRangePicker": {
     "placeholder": "Select a period",
@@ -92,11 +95,15 @@
     "clearSelection": "Clear selection",
     "counter_one": "{{count}} selected",
     "counter_other": "{{count}} selected",
-    "counterWithLabel": "{{count}} {{contextLabel}} selected"
+    "counterWithLabel": "{{count}} {{contextLabel}} selected",
+    "outOfScope_one": "{{count}} outside the filter",
+    "outOfScope_other": "{{count}} outside the filter",
+    "selectAll": "Select all {{total}}"
   },
   "confirmDialog": {
     "confirm": "Confirm",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "typeToConfirm": "Type {{phrase}} to confirm"
   },
   "modal": {
     "closeAriaLabel": "Close modal"
@@ -116,5 +123,31 @@
   },
   "button": {
     "loading": "Loading…"
+  },
+  "bulkResult": {
+    "succeeded_one": "{{count}} completed",
+    "succeeded_other": "{{count}} completed",
+    "failed_one": "{{count}} failed",
+    "failed_other": "{{count}} failed",
+    "skipped_one": "{{count}} not run",
+    "skipped_other": "{{count}} not run",
+    "nothing": "Nothing was run",
+    "showFailures": "Show failures ({{count}})",
+    "hideFailures": "Hide failures",
+    "retryFailed": "Retry failed ones",
+    "reasonPrefix": "reason:"
+  },
+  "notice": {
+    "dismiss": "Dismiss notice"
+  },
+  "unsavedChanges": {
+    "title": "Discard changes?",
+    "description": "Your unsaved changes will be lost.",
+    "discard": "Discard",
+    "keepEditing": "Keep editing"
+  },
+  "dateTime": {
+    "local": "Your time zone: {{value}}",
+    "utc": "UTC: {{value}}"
   }
 }

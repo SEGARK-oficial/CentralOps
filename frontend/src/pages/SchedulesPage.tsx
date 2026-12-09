@@ -121,18 +121,14 @@ function normalizeSelectValues(value: SelectValue): number[] {
     .filter((item) => !Number.isNaN(item) && item > 0)
 }
 
-function parseUtcDate(dateString: string) {
-  const normalized = /(?:[zZ]|[+-]\d{2}:\d{2})$/.test(dateString) ? dateString : `${dateString}Z`
-  return new Date(normalized)
-}
-
 function formatDateTime(dateString: string | null | undefined, t: TFunc) {
   if (!dateString) {
     return t("schedules:history.notExecuted")
   }
 
-  const parsedDate = parseUtcDate(dateString)
-  return Number.isNaN(parsedDate.getTime()) ? dateString : formatDateTimeIntl(parsedDate)
+  // ISO sem offset é UTC: `formatDateTimeIntl` usa `parseApiDate` (lib/intl)
+  // e devolve o texto cru quando a data é inválida.
+  return formatDateTimeIntl(dateString)
 }
 
 function formatDuration(value: number, unit: ScheduleTimeUnit, t: TFunc) {

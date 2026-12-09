@@ -258,6 +258,7 @@ describe("SchedulesPage — foco no campo inválido (R3-8.4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Criar agendamento" }))
 
     await screen.findByText("Selecione ao menos um cliente")
-    expect(document.activeElement).toHaveAccessibleName("Clientes")
+    // Nome do Select = rótulo + valor atual (WCAG 4.1.2) — confere o rótulo.
+    expect(document.activeElement).toHaveAccessibleName(/^Clientes /)
   })
 })

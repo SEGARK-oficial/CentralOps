@@ -1,6 +1,6 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
-import { formatDateTime as formatDateTimeIntl } from "@/lib/intl"
+import { formatDateTime as formatDateTimeIntl, parseApiDate } from "@/lib/intl"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -98,7 +98,8 @@ export function formatBytes(bytes: number, decimals = 2): string {
 }
 
 export function formatRelativeDate(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime()
+  // ISO sem offset vindo da API é UTC (ver `parseApiDate`).
+  const diffMs = Date.now() - (parseApiDate(iso)?.getTime() ?? Number.NaN)
   const diffS = Math.floor(diffMs / 1000)
   if (diffS < 60) return "agora"
   const diffM = Math.floor(diffS / 60)

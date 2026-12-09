@@ -1,8 +1,8 @@
 /**
  * HelpTooltip
  * Ícone de ajuda com tooltip contextual — label, description, example e link.
- * Abre on hover, focus (keyboard tab) e click (toggle).
- * Fecha on escape, blur e click outside.
+ * Abre on hover, focus (keyboard tab), click (toggle) e toque (toggle).
+ * Fecha on escape, blur, click/toque fora e segundo toque no gatilho.
  *
  * Renderizado via portal (document.body) para escapar de overflow:auto e
  * stacking contexts dos ancestrais. Posiciona com getBoundingClientRect.
@@ -75,6 +75,9 @@ export const HelpTooltip: React.FC<HelpTooltipProps> = ({
   // tooltip via portal (gap de poucos pixels). Sem debounce, a transição
   // dispara mouseLeave antes do mouseEnter no tooltip, fechando.
   const closeTimerRef = useRef<number | null>(null)
+  // Ver `onPointerDown` do gatilho (toque).
+  const pointerTypeRef = useRef<string | null>(null)
+  const wasOpenAtPointerDownRef = useRef(false)
 
   const cancelScheduledClose = useCallback(() => {
     if (closeTimerRef.current != null) {
@@ -333,10 +336,25 @@ export const HelpTooltip: React.FC<HelpTooltipProps> = ({
         aria-controls={isDisclosure && open ? tooltipId : undefined}
         aria-label={t("helpTooltip.triggerAriaLabel", { label })}
         aria-expanded={open}
-        // Click "fixa" o tooltip aberto. Quando já está fixado, click fecha.
+        // Toque: o próprio toque foca o botão (onFocus → hoverOpen) ANTES do
+        // click, então decidir pelo estado no click deixava o tooltip
+        // impossível de fechar tocando de novo. Registra o estado de ANTES
+        // do toque e decide por ele.
+        onPointerDown={(e) => {
+          pointerTypeRef.current = e.pointerType || "mouse"
+          wasOpenAtPointerDownRef.current = open
+        }}
+        // Mouse/teclado: click "fixa" o tooltip aberto; fixado, click fecha.
         onClick={(e) => {
           e.stopPropagation()
           cancelScheduledClose()
+          const pointerType = pointerTypeRef.current
+          pointerTypeRef.current = null
+          if (pointerType === "touch" || pointerType === "pen") {
+            if (wasOpenAtPointerDownRef.current) close()
+            else setClickedOpen(true)
+            return
+          }
           setClickedOpen((prev) => !prev)
         }}
         onMouseEnter={() => {

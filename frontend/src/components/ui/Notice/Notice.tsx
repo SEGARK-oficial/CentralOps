@@ -1,5 +1,6 @@
 import type React from "react"
-import { AlertCircleIcon, AlertTriangleIcon, CheckCircleIcon, InfoIcon } from "lucide-react"
+import { AlertCircleIcon, AlertTriangleIcon, CheckCircleIcon, InfoIcon, XIcon } from "lucide-react"
+import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 
 type NoticeVariant = "info" | "success" | "warning" | "danger"
@@ -29,6 +30,20 @@ interface NoticeProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "title"
    * usuário para justificar a interrupção.
    */
   live?: "polite" | "assertive"
+  /**
+   * Atalho para o `live` certo sem pensar em ARIA:
+   *   - `"static"` (padrão): banner montado com a página → `polite` sempre.
+   *   - `"action"`: resposta a uma ação do usuário (salvar, lote) →
+   *     `danger`/`warning` viram `assertive` (role=alert); `success`/`info`
+   *     ficam `polite`.
+   * `live` explícito vence.
+   */
+  announce?: "static" | "action"
+  /**
+   * Torna o aviso dispensável: botão "Dispensar aviso" (X) à direita. O
+   * chamador remove o Notice da tela neste callback.
+   */
+  onDismiss?: () => void
 }
 
 const variantStyles: Record<NoticeVariant, { wrapper: string; icon: React.ReactNode }> = {
@@ -58,13 +73,17 @@ export const Notice: React.FC<NoticeProps> = ({
   action,
   children,
   live,
+  announce = "static",
+  onDismiss,
   ...props
 }) => {
+  const { t } = useTranslation("ui")
   // R2-8.2: `polite`/`status` é o padrão para TODA variante — `assertive`
   // exige opt-in explícito via `live="assertive"` (ver comentário no tipo
   // acima). role e aria-live sempre andam juntos (role=alert já injeta
   // assertive sozinho).
-  const ariaLive = live ?? "polite"
+  const ariaLive =
+    live ?? (announce === "action" && (variant === "danger" || variant === "warning") ? "assertive" : "polite")
   const role = ariaLive === "assertive" ? "alert" : "status"
 
   return (
@@ -83,6 +102,17 @@ export const Notice: React.FC<NoticeProps> = ({
       {children && <div className={cn(title && "mt-0.5", "leading-relaxed")}>{children}</div>}
     </div>
     {action && <div className="shrink-0">{action}</div>}
+    {onDismiss && (
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label={t("notice.dismiss")}
+        // Alvo de 24px (WCAG 2.5.8) sem inflar a altura do aviso.
+        className="-my-0.5 -mr-1 inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded opacity-80 transition-opacity hover:opacity-100 focus-ring"
+      >
+        <XIcon size={14} aria-hidden="true" />
+      </button>
+    )}
   </div>
   )
 }

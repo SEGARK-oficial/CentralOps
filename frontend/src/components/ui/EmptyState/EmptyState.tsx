@@ -22,11 +22,11 @@ interface EmptyStateProps {
    * EmptyState aparecia sem um `<h2>` por perto (ex.: direto sob o `<h1>`
    * da página). Padrão `3` preserva o comportamento atual.
    */
-  headingLevel?: 2 | 3 | 4
+  headingLevel?: 2 | 3 | 4 | 5 | 6
 }
 
 export const EmptyState: React.FC<EmptyStateProps> = ({ icon, title, description, action, className, headingLevel = 3 }) => {
-  const Heading = `h${headingLevel}` as "h2" | "h3" | "h4"
+  const Heading = `h${headingLevel}` as "h2" | "h3" | "h4" | "h5" | "h6"
   return (
     <div className={cn("flex flex-col items-center justify-center gap-3 px-6 py-10 text-center", className)}>
       <div className="flex items-center gap-2">

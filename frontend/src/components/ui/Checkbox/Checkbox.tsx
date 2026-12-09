@@ -99,7 +99,11 @@ const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
       else if (forwardedRef) (forwardedRef as React.MutableRefObject<HTMLInputElement | null>).current = node
     }
 
-    const visualState: VariantProps<typeof checkboxVariants>["state"] = disabled
+    // `aria-disabled` (sem `disabled` nativo) mantém o controle FOCÁVEL para
+    // o motivo da indisponibilidade ser alcançável por teclado (ex.: linha
+    // não selecionável no DataTable) — visual igual ao desabilitado.
+    const softDisabled = rest["aria-disabled"] === true || rest["aria-disabled"] === "true"
+    const visualState: VariantProps<typeof checkboxVariants>["state"] = disabled || softDisabled
       ? "disabled"
       : indeterminate
         ? "indeterminate"
