@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.24.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.23.0...v2.24.0) (2026-12-10)
+
+
+### Features
+
+* **api:** contratos de backend para a revisão de UI/UX das telas operacionais ([5d40f28](https://github.com/SEGARK-oficial/CentralOps/commit/5d40f28b259e962a41bdcbea41a3e4072942a086))
+* **frontend:** fundação de UI para lote, recarga, URL e trabalho não salvo ([b1b3581](https://github.com/SEGARK-oficial/CentralOps/commit/b1b358172b8143ce99efee1906fc9fcdae608a18))
+* **frontend:** telas operacionais revistas (hierarquia, lote, acessibilidade) ([0808f14](https://github.com/SEGARK-oficial/CentralOps/commit/0808f14f2c7d9e1d205dbf2d67d2dcc7732120e8))
+* revisão de UI/UX das telas operacionais (hierarquia, lote, acessibilidade) ([ea82066](https://github.com/SEGARK-oficial/CentralOps/commit/ea82066408ed5889be0b17b6db0864b7443abf6e))
+
+
+### Bug Fixes
+
+* **api:** achados da revisão dos contratos de UI/UX ([cd5b7d2](https://github.com/SEGARK-oficial/CentralOps/commit/cd5b7d2ab34292b7870e2c8b6ec981981ce3744b))
+* **deps:** teto &lt;1.46 no OpenTelemetry (LoggingHandler removido) ([7a415fb](https://github.com/SEGARK-oficial/CentralOps/commit/7a415fba014d37860ae0e039a6e6c86195170f90))
+* **frontend:** achados da verificação no app (axe e capturas) ([ebfdf3e](https://github.com/SEGARK-oficial/CentralOps/commit/ebfdf3e1f70ff1153cd75df3cfefbb4a336b3e51))
+
 ## [2.23.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.22.0...v2.23.0) (2026-12-08)
 
 
