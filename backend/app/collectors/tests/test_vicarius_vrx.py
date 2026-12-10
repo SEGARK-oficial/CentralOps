@@ -202,6 +202,7 @@ def test_token_accepts_a_pasted_bearer_prefix_and_never_echoes_it() -> None:
 def test_platform_and_streams_are_registered() -> None:
     plat = get_platform("vicarius_vrx")
     assert plat is not None and plat.display_name == "Vicarius vRx" and plat.test_fn is X._vicarius_probe
+    assert plat.icon_id == "vicarius"  # casa com BRAND_IDS do frontend (src/lib/brand-icons.tsx)
     assert plat.required_secrets == ("client_secret",)
     assert {"collect:events", "collect:activity", "collect:assets", "auth:test"} <= set(plat.capabilities)
     assert [f.key for f in plat.auth_fields] == ["base_url", "client_secret", "verify_ssl"]

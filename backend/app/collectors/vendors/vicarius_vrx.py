@@ -1032,7 +1032,7 @@ def _register() -> None:
                 "ativo; abuso de memória de processo), resultado das tarefas de patch/script por ativo e "
                 "inventário de ativos, pela External Data API com chave de API."
             ),
-            icon_id="bug",  # sem marca no Simple Icons: ícone genérico de vulnerabilidade
+            icon_id="vicarius",  # símbolo oficial vendado no frontend (src/assets/vicarius.svg)
             docs_url="https://customer-portal.vicarius.io/api-integration",
             order=44,
             test_fn=_vicarius_probe,
