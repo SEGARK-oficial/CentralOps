@@ -14,8 +14,9 @@ import { expect, type Locator, type Page } from "@playwright/test";
  */
 export async function botaoEditarSophosAlert(page: Page): Promise<Locator> {
   await page.getByTestId("mappings-search").fill("sophos.alert");
+  // Desde a revisão de UI/UX, "Abrir" é um <Link> (Ctrl+clique abre em nova aba).
   const botao = page
-    .getByRole("button", { name: /editar mapping sophos\/sophos\.alert/i })
+    .getByRole("link", { name: /abrir mapping sophos\/sophos\.alert/i })
     .first();
   await expect(botao).toBeVisible({ timeout: 10_000 });
   return botao;

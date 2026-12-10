@@ -169,7 +169,7 @@ test.describe("RBAC Matrix — engineer", () => {
   });
 
   // Engineer pode: rollback de versões (mapping.rollback)
-  test("engineer → mapping.rollback permitido: botão 'Tornar atual' visível em Versões", async ({ page }) => {
+  test("engineer → mapping.rollback permitido: botão 'Restaurar' visível em Versões", async ({ page }) => {
     await page.goto("/mappings");
     // Lista gateada por integração ativa — liga "mostrar todos" para ver os mappings seedados.
     await page.getByTestId("mappings-show-all").check();
@@ -184,8 +184,8 @@ test.describe("RBAC Matrix — engineer", () => {
     await page.getByRole("tab", { name: /versões/i }).click();
     await expect(page.getByRole("tabpanel", { name: /versões/i })).toBeVisible({ timeout: 5_000 });
 
-    // Se há mais de 1 versão, botão Tornar atual deve aparecer
-    const rollbackButtons = page.getByRole("button", { name: /tornar atual/i });
+    // Se há mais de 1 versão, o botão "Restaurar a vN" deve aparecer
+    const rollbackButtons = page.getByRole("button", { name: /^restaurar a v\d+/i });
     const count = await rollbackButtons.count();
 
     // Com 2+ versões no seed, deve haver ao menos 1 botão

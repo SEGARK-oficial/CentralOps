@@ -32,8 +32,8 @@ async function openFirstMapping(page: import("@playwright/test").Page): Promise<
   await page.getByTestId("mappings-show-all").check();
   await expect(page.getByRole("table")).toBeVisible({ timeout: 10_000 });
 
-  // A listagem navega por um <button> (aria-label "Editar mapping <vendor>/<event_type>"),
-  // não por <a>/link. Abrimos sophos/sophos.alert (tem sample no reservoir p/ dry-run).
+  // A listagem navega por um <Link> (aria-label "Abrir mapping <vendor>/<event_type>").
+  // Abrimos sophos/sophos.alert (tem sample no reservoir p/ dry-run).
   await (await botaoEditarSophosAlert(page)).click();
   await expect(page.getByTestId("mapping-editor-page")).toBeVisible({ timeout: 10_000 });
   return page.url();
@@ -144,9 +144,9 @@ test.describe("Mapping Editor — edição como engineer (Sprint 2)", () => {
     await page.getByRole("tab", { name: /versões/i }).click();
     await expect(page.getByRole("tabpanel", { name: /versões/i })).toBeVisible({ timeout: 5_000 });
 
-    // Botão "Tornar atual" aparece nas versões que não são a atual
+    // Botão "Restaurar" (nome "Restaurar a vN") aparece nas versões que não são a atual
     // data-testid="rollback-<versionId>"
-    const rollbackButtons = page.getByRole("button", { name: /tornar atual/i });
+    const rollbackButtons = page.getByRole("button", { name: /^restaurar a v\d+/i });
     const count = await rollbackButtons.count();
 
     if (count === 0) {
@@ -170,7 +170,7 @@ test.describe("Mapping Editor — edição como engineer (Sprint 2)", () => {
       { timeout: 10_000 }
     );
 
-    await page.getByRole("button", { name: /confirmar rollback/i }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: /^restaurar v\d+/i }).click();
 
     const response = await rollbackPromise;
     expect(response.status()).toBe(200);

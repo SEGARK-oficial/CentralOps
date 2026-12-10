@@ -189,7 +189,8 @@ export function buildIntegrationRow(
     stateRank: STATE_RANK[state],
     lastCollectionSeconds: health?.lag_seconds ?? null,
     dataLagSeconds: health?.watermark_lag_seconds ?? null,
-    eventsPerMinute: health?.events_per_minute ?? null,
+    // Antes da 1ª coleta não há vazão medida: 0 seria um zero falso ("—").
+    eventsPerMinute: state === "awaiting" ? null : (health?.events_per_minute ?? null),
     quarantine24h: health ? health.quarantine_count_24h : null,
     drift24h: health ? health.drift_count_24h : null,
     delaySeconds: delays.length ? Math.max(...delays) : 0,

@@ -393,6 +393,11 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         >
           {label}
           {required && <span className="text-danger-500 ml-0.5" aria-hidden="true">*</span>}
+          {/* O "obrigatório" vai no RÓTULO (que nomeia o botão via
+              aria-labelledby): `aria-required` não é permitido no role
+              <button> (axe aria-allowed-attr, crítico) e leitores de tela
+              podem descartá-lo. */}
+          {required && <span className="sr-only"> ({t("select.required")})</span>}
         </label>
       )}
 
@@ -420,10 +425,6 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           onKeyDown={handleTriggerKeyDown}
           disabled={disabled}
           aria-invalid={error ? "true" : "false"}
-          // `aria-required` (como `aria-invalid`) não consta da lista de props
-          // do role implícito de <button>, mas é o estado do CAMPO que este
-          // botão representa — o leitor de tela precisa dele.
-          aria-required={required || undefined}
           aria-expanded={isOpen}
           aria-haspopup="listbox"
           aria-controls={isOpen ? listboxId : undefined}

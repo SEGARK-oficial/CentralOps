@@ -40,6 +40,7 @@
     "invalidHelp": "Eventos OCSF inválidos enviados a cuarentena en las últimas {{hours}} h. Solo se mide en el modo Cuarentena con la validación activa: en los demás modos el inválido no pasa por la cuarentena.",
     "explicit": "definido para la organización",
     "notMeasured": "No medido en este modo",
+    "notMeasuredValidationOff": "No medido: validación desactivada",
     "never": "Nunca modificado",
     "changedBy": "{{who}} · {{when}}",
     "unknownActor": "autor no registrado",

@@ -23,6 +23,11 @@ test.use({ storageState: ".auth/admin.json" });
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 async function expectNoSeriousViolations(page: Page, label: string): Promise<void> {
+  // Drawer/overlay entram com animação de opacidade: auditar no meio dela mede
+  // o contraste de cores misturadas com o fundo (falso positivo de contraste).
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+  );
   const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
   const serious = results.violations.filter(
     (v) => v.impact === "serious" || v.impact === "critical",

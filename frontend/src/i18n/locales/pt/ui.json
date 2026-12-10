@@ -83,7 +83,8 @@
     "searchAriaLabel": "Buscar opções",
     "selectAll": "Selecionar todos",
     "clearAll": "Desmarcar todos",
-    "noOptionsFound": "Nenhuma opção encontrada"
+    "noOptionsFound": "Nenhuma opção encontrada",
+    "required": "obrigatório"
   },
   "filtersToolbar": {
     "searchAriaLabel": "Buscar",

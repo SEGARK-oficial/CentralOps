@@ -67,12 +67,14 @@ export const OcsfOrgTable: React.FC<OcsfOrgTableProps> = ({
   const { t } = useTranslation("ocsf")
   const modeOptions = OCSF_MODES.map((m) => ({ value: m, label: t(`modes.${m}`) }))
   const controlsDisabled = !validationEnabled
+  // Sem validação no servidor, a causa de "não medido" é ela — não o modo.
+  const notMeasuredLabel = validationEnabled ? t("table.notMeasured") : t("table.notMeasuredValidationOff")
 
   const invalidCell = (row: OcsfOrgRow) => {
     if (!row.measured) {
       return (
         <span className="text-text-secondary" data-testid={`ocsf-not-measured-${row.id}`}>
-          {t("table.notMeasured")}
+          {notMeasuredLabel}
         </span>
       )
     }
@@ -227,17 +229,25 @@ export const OcsfOrgTable: React.FC<OcsfOrgTableProps> = ({
         isExpanded: (row) => expanded.has(row.id),
         onToggle: (row) => onToggleExpanded(row),
         toggleLabel: (row) => t("table.expand", { org: row.name }),
-        renderDetail: (row) => <OrgIntegrations row={row} windowHours={windowHours} canOpenQuarantine={canOpenQuarantine} />,
+        renderDetail: (row) => (
+          <OrgIntegrations
+            row={row}
+            windowHours={windowHours}
+            canOpenQuarantine={canOpenQuarantine}
+            notMeasuredLabel={notMeasuredLabel}
+          />
+        ),
       }}
     />
   )
 }
 
-const OrgIntegrations: React.FC<{ row: OcsfOrgRow; windowHours: number; canOpenQuarantine: boolean }> = ({
-  row,
-  windowHours,
-  canOpenQuarantine,
-}) => {
+const OrgIntegrations: React.FC<{
+  row: OcsfOrgRow
+  windowHours: number
+  canOpenQuarantine: boolean
+  notMeasuredLabel: string
+}> = ({ row, windowHours, canOpenQuarantine, notMeasuredLabel }) => {
   const { t } = useTranslation("ocsf")
   if (row.integrationItems.length === 0) {
     return <p className="px-2 py-2 text-sm text-text-secondary">{t("table.noIntegrations")}</p>
@@ -259,7 +269,7 @@ const OrgIntegrations: React.FC<{ row: OcsfOrgRow; windowHours: number; canOpenQ
               <td className="py-1 pr-4 text-text">{name}</td>
               <td className="py-1 pr-4 text-right tabular-nums">
                 {!row.measured ? (
-                  <span className="text-text-secondary">{t("table.notMeasured")}</span>
+                  <span className="text-text-secondary">{notMeasuredLabel}</span>
                 ) : count > 0 && canOpenQuarantine ? (
                   <Link
                     to={validationQuarantineLink(it.integration_id)}

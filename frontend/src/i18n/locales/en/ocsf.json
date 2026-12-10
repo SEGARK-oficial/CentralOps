@@ -40,6 +40,7 @@
     "invalidHelp": "Invalid OCSF events sent to quarantine in the last {{hours}} h. Only measured in Quarantine mode with validation on: in the other modes invalid events do not go through quarantine.",
     "explicit": "set for the organization",
     "notMeasured": "Not measured in this mode",
+    "notMeasuredValidationOff": "Not measured: validation is off",
     "never": "Never changed",
     "changedBy": "{{who}} · {{when}}",
     "unknownActor": "author not recorded",

@@ -83,7 +83,8 @@
     "searchAriaLabel": "Search options",
     "selectAll": "Select all",
     "clearAll": "Clear all",
-    "noOptionsFound": "No options found"
+    "noOptionsFound": "No options found",
+    "required": "required"
   },
   "filtersToolbar": {
     "searchAriaLabel": "Search",

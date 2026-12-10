@@ -57,10 +57,12 @@ describe("Select — nome acessível = rótulo + valor", () => {
 })
 
 describe("Select — estados do campo", () => {
-  it("expõe aria-required, aria-invalid e descreve pelo erro", () => {
+  it("diz 'obrigatório' no nome (sem aria-required no button), aria-invalid e descreve pelo erro", () => {
     render(<Select label="Status" options={OPTIONS} required error="Obrigatório" helperText="Ajuda" />)
     const trigger = screen.getByRole("button", { name: /Status/ })
-    expect(trigger).toHaveAttribute("aria-required", "true")
+    // aria-required não é permitido no role button (axe aria-allowed-attr).
+    expect(trigger).not.toHaveAttribute("aria-required")
+    expect(trigger).toHaveAccessibleName(/^Status \(obrigatório\)/)
     expect(trigger).toHaveAttribute("aria-invalid", "true")
     expect(trigger).toHaveAccessibleDescription("Obrigatório")
   })
