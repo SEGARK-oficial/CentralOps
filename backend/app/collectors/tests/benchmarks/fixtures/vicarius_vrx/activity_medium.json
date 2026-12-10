@@ -1,0 +1,41 @@
+{
+  "_id": "te-00000002",
+  "actionStatusId": 3,
+  "analyticsEventCreatedAt": 1796112000000,
+  "analyticsEventUpdatedAt": 1796112000000,
+  "analyticsEventAnalyticsEventPair": {
+    "analyticsEventPairAnalyticsEventAction": "TaskEndpointsEvent",
+    "analyticsEventPairMessage": "Patch deployment"
+  },
+  "taskEndpointsEventActionStatus": {
+    "actionStatusName": "Notice"
+  },
+  "taskEndpointsEventEndpoint": {
+    "endpointId": 525002,
+    "endpointName": "WS-FIN-07",
+    "endpointHash": "9f3c0002e1b2a7d4c6f800002",
+    "endpointOrganization": {
+      "organizationName": "corpnet"
+    },
+    "endpointOperatingSystem": {
+      "operatingSystemName": "Windows 11 Pro"
+    }
+  },
+  "taskEndpointsEventOrganizationEndpointPatchPatchPackages": {
+    "organizationEndpointPatchPatchPackagesActionStatus": {
+      "actionStatusName": "Notice"
+    },
+    "organizationEndpointPatchPatchPackagesStatusMessage": "Completed",
+    "organizationEndpointPatchPatchPackagesPatch": {
+      "patchName": "2026-11 Cumulative Update for Windows 11 Version 24H2",
+      "patchDescription": "Security update for Windows 11",
+      "patchSensitivityLevel": {
+        "sensitivityLevelName": "High"
+      }
+    }
+  },
+  "vrxId": "te-00000002",
+  "vrxTime": "2026-12-01T08:00:00Z",
+  "vrxTaskStatus": "Notice",
+  "vrxOsFamily": "windows"
+}

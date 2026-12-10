@@ -1,0 +1,22 @@
+{
+  "_id": "ie-00000002",
+  "incidentEventIncidentEventType": "ProcessMemoryAbuseProtected",
+  "analyticsEventCreatedAtNano": 1796112000000000000,
+  "analyticsEventCreatedAt": 1796112000000,
+  "incidentEventEndpoint": {
+    "endpointId": 525002,
+    "endpointName": "WS-FIN-07",
+    "endpointHash": "9f3c0002e1b2a7d4c6f800002",
+    "endpointOrganization": {
+      "organizationName": "corpnet"
+    },
+    "endpointOperatingSystem": {
+      "operatingSystemName": "Windows 11 Pro"
+    }
+  },
+  "vrxId": "ie-00000002",
+  "vrxTime": "2026-12-01T08:00:00Z",
+  "vrxEventKind": "detection",
+  "vrxEventAction": "protected",
+  "vrxOsFamily": "windows"
+}

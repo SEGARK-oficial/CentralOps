@@ -1,0 +1,22 @@
+{
+  "_id": "te-00000001",
+  "analyticsEventCreatedAt": 1796112000000,
+  "taskEndpointsEventActionStatus": {
+    "actionStatusName": "Succeeded"
+  },
+  "taskEndpointsEventEndpoint": {
+    "endpointId": 525001,
+    "endpointName": "WS-FIN-07",
+    "endpointHash": "9f3c0001e1b2a7d4c6f800001",
+    "endpointOrganization": {
+      "organizationName": "corpnet"
+    },
+    "endpointOperatingSystem": {
+      "operatingSystemName": "Windows 11 Pro"
+    }
+  },
+  "vrxId": "te-00000001",
+  "vrxTime": "2026-12-01T08:00:00Z",
+  "vrxTaskStatus": "Succeeded",
+  "vrxOsFamily": "windows"
+}

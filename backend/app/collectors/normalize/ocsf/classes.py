@@ -15,6 +15,7 @@ CATEGORY_UID_SYSTEM_ACTIVITY = 1
 CATEGORY_UID_IAM = 3
 CATEGORY_UID_NETWORK_ACTIVITY = 4
 CATEGORY_UID_FINDINGS = 2
+CATEGORY_UID_DISCOVERY = 5
 CATEGORY_UID_APPLICATION_ACTIVITY = 6
 
 
@@ -43,6 +44,9 @@ CLASS_UID_SCHEDULED_JOB_ACTIVITY = 1006
 CLASS_UID_PROCESS_ACTIVITY = 1007
 
 # Findings (category 2)
+# Vulnerabilidade num ativo (gestão de vulnerabilidades, ex.: Vicarius vRx):
+# ``vulnerabilities[].cve`` com CVSS — não é detecção de ameaça.
+CLASS_UID_VULNERABILITY_FINDING = 2002
 CLASS_UID_DETECTION_FINDING = 2004
 CLASS_UID_INCIDENT_FINDING = 2005
 
@@ -58,6 +62,11 @@ CLASS_UID_HTTP_ACTIVITY = 4002
 # Consulta DNS vista no endpoint (EDR): ``query.hostname`` e o resolvedor.
 CLASS_UID_DNS_ACTIVITY = 4003
 
+# Discovery (category 5)
+# Retrato de inventário de um ativo (hostname, SO, agente) — ex.: o inventário
+# do Vicarius vRx. ``device`` é obrigatório.
+CLASS_UID_DEVICE_INVENTORY_INFO = 5001
+
 # Application Activity (category 6)
 CLASS_UID_API_ACTIVITY = 6003
 # Operação DENTRO de um banco (query, GRANT, CREATE USER) — auditoria do Cloud
@@ -70,6 +79,7 @@ CLASS_NAMES: Mapping[int, str] = {
     CLASS_UID_FILE_SYSTEM_ACTIVITY: "File System Activity",
     CLASS_UID_SCHEDULED_JOB_ACTIVITY: "Scheduled Job Activity",
     CLASS_UID_PROCESS_ACTIVITY: "Process Activity",
+    CLASS_UID_VULNERABILITY_FINDING: "Vulnerability Finding",
     CLASS_UID_DETECTION_FINDING: "Detection Finding",
     CLASS_UID_INCIDENT_FINDING: "Incident Finding",
     CLASS_UID_ACCOUNT_CHANGE: "Account Change",
@@ -77,6 +87,7 @@ CLASS_NAMES: Mapping[int, str] = {
     CLASS_UID_NETWORK_ACTIVITY: "Network Activity",
     CLASS_UID_HTTP_ACTIVITY: "HTTP Activity",
     CLASS_UID_DNS_ACTIVITY: "DNS Activity",
+    CLASS_UID_DEVICE_INVENTORY_INFO: "Device Inventory Info",
     CLASS_UID_API_ACTIVITY: "API Activity",
     CLASS_UID_DATASTORE_ACTIVITY: "Datastore Activity",
 }

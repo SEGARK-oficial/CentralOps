@@ -1,0 +1,37 @@
+{
+  "endpointId": 525003,
+  "endpointHash": "9f3c0003e1b2a7d4c6f800003",
+  "endpointName": "SRV-DB03",
+  "endpointAlive": true,
+  "endpointCreatedAt": 1772461800000,
+  "endpointUpdatedAt": 1789741800000,
+  "organizationId": 12,
+  "endpointOperatingSystem": {
+    "operatingSystemName": "Windows Server 2022 Datacenter",
+    "operatingSystemOperatingSystemFamily": {
+      "operatingSystemFamilyName": "Windows"
+    },
+    "operatingSystemOperatingSystemType": {
+      "operatingSystemTypeName": "Server"
+    }
+  },
+  "endpointVersion": {
+    "versionName": "4.2.1"
+  },
+  "endpointEndpointStatus": {
+    "endpointStatusName": "Connected",
+    "endpointStatusDescription": "Agent connected; last scan completedAgent connected; last scan completedAgent connected; last scan completedAgent connected; last scan completed"
+  },
+  "endpointEndpointScores": {
+    "endpointScoresScore": 712,
+    "endpointScoresSensitivityLevel": {
+      "sensitivityLevelName": "High"
+    }
+  },
+  "vrxId": "9f3c0003e1b2a7d4c6f800003",
+  "vrxTime": "2026-12-01T09:00:00Z",
+  "vrxSnapshotAt": "2026-12-01T09:00:00Z",
+  "vrxOsFamily": "windows",
+  "endpointCreatedAtIso": "2026-03-02T14:30:00Z",
+  "endpointUpdatedAtIso": "2026-09-18T14:30:00Z"
+}

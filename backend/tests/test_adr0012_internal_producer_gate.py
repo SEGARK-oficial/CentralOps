@@ -121,7 +121,7 @@ def test_vendor_events_are_not_gated_here(routed) -> None:
 def test_out_of_scope_class_passes_but_is_counted(routed) -> None:
     # Classe OCSF válida que o manifesto não vendoriza: o gate não tem como
     # julgar, então passa etiquetado — e conta, para a taxa de conformidade.
-    envelope = _internal_2004(class_uid=5001)
+    envelope = _internal_2004(class_uid=3003)  # Authorize Session: real, fora do manifesto
     pipeline._enqueue_dispatch([envelope], routes=[])
 
     assert routed == [envelope]

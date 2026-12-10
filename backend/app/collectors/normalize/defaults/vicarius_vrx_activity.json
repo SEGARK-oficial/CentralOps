@@ -1,0 +1,274 @@
+{
+  "_comment": "Vicarius vRx - resultado de tarefa por ativo (GET /vicarius-external-data-api/taskEndpointsEvent/filter) -> OCSF 1.8 Scheduled Job Activity (1006), como as sessoes do Veeam: job = patch/acao, device = ativo, status = Succeeded/Failed/Notice. vrxTime = analyticsEventCreatedAt (ms) em ISO; vrxTaskStatus e vrxOsFamily vem do coletor. Opcionais so via when.exists (sem null).",
+  "raw_reduction": [
+    {
+      "drop_nulls": true
+    }
+  ],
+  "rules": [
+    {
+      "target": "normalized.class_uid",
+      "const": 1006,
+      "required": true
+    },
+    {
+      "target": "normalized.class_name",
+      "const": "Scheduled Job Activity"
+    },
+    {
+      "target": "normalized.category_uid",
+      "const": 1,
+      "required": true
+    },
+    {
+      "target": "normalized.category_name",
+      "const": "System Activity"
+    },
+    {
+      "target": "normalized.activity_id",
+      "const": 6,
+      "required": true
+    },
+    {
+      "target": "normalized.activity_name",
+      "const": "Start"
+    },
+    {
+      "target": "normalized.type_uid",
+      "const": 100606,
+      "required": true
+    },
+    {
+      "target": "normalized.type_name",
+      "const": "Scheduled Job Activity: Start"
+    },
+    {
+      "target": "normalized.time",
+      "source": "vrxTime",
+      "type_cast": "iso_to_epoch",
+      "required": true
+    },
+    {
+      "_comment": "Falha de patch = Medium (o ativo segue vulneravel); Notice (ex.: aguardando reboot) = Low.",
+      "target": "normalized.severity_id",
+      "source": "vrxTaskStatus",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "succeeded": 1,
+        "success": 1,
+        "completed": 1,
+        "notice": 2,
+        "failed": 3,
+        "failure": 3,
+        "error": 3
+      },
+      "default": 1,
+      "required": true
+    },
+    {
+      "target": "normalized.severity",
+      "source": "vrxTaskStatus",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "succeeded": "Informational",
+        "success": "Informational",
+        "completed": "Informational",
+        "notice": "Low",
+        "failed": "Medium",
+        "failure": "Medium",
+        "error": "Medium"
+      },
+      "default": "Informational"
+    },
+    {
+      "target": "normalized.status_id",
+      "source": "vrxTaskStatus",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "succeeded": 1,
+        "success": 1,
+        "completed": 1,
+        "failed": 2,
+        "failure": 2,
+        "error": 2,
+        "notice": 99
+      },
+      "default": 0
+    },
+    {
+      "target": "normalized.status",
+      "source": "vrxTaskStatus",
+      "when": {
+        "exists": "vrxTaskStatus"
+      }
+    },
+    {
+      "target": "normalized.status_detail",
+      "source": "taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesStatusMessage",
+      "when": {
+        "exists": "taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesStatusMessage"
+      }
+    },
+    {
+      "target": "normalized.message",
+      "source": "join(' ', [taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesPatch.patchName || analyticsEventAnalyticsEventPair.analyticsEventPairMessage, vrxTaskStatus, taskEndpointsEventEndpoint.endpointName][?@])",
+      "default": "Vicarius vRx task"
+    },
+    {
+      "target": "normalized.job.name",
+      "source": "taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesPatch.patchName || analyticsEventAnalyticsEventPair.analyticsEventPairMessage",
+      "default": "Vicarius vRx task",
+      "required": true
+    },
+    {
+      "target": "normalized.job.desc",
+      "source": "taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesPatch.patchDescription",
+      "when": {
+        "exists": "taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesPatch.patchDescription"
+      }
+    },
+    {
+      "target": "normalized.job.last_run_time",
+      "source": "vrxTime",
+      "type_cast": "iso_to_epoch",
+      "when": {
+        "exists": "vrxTime"
+      }
+    },
+    {
+      "target": "normalized.device.type_id",
+      "const": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.device.type",
+      "const": "Unknown"
+    },
+    {
+      "target": "normalized.device.hostname",
+      "source": "taskEndpointsEventEndpoint.endpointName",
+      "when": {
+        "exists": "taskEndpointsEventEndpoint.endpointName"
+      }
+    },
+    {
+      "target": "normalized.device.name",
+      "source": "taskEndpointsEventEndpoint.endpointName",
+      "when": {
+        "exists": "taskEndpointsEventEndpoint.endpointName"
+      }
+    },
+    {
+      "target": "normalized.device.uid",
+      "source": "taskEndpointsEventEndpoint.endpointHash || to_string(taskEndpointsEventEndpoint.endpointId)",
+      "when": {
+        "exists": "taskEndpointsEventEndpoint.endpointHash || taskEndpointsEventEndpoint.endpointId"
+      }
+    },
+    {
+      "target": "normalized.device.os.name",
+      "source": "taskEndpointsEventEndpoint.endpointOperatingSystem.operatingSystemName",
+      "when": {
+        "exists": "taskEndpointsEventEndpoint.endpointOperatingSystem.operatingSystemName"
+      }
+    },
+    {
+      "target": "normalized.device.os.type_id",
+      "source": "vrxOsFamily",
+      "value_map": {
+        "windows": 100,
+        "linux": 200,
+        "macos": 300,
+        "other": 99
+      },
+      "default": 0,
+      "when": {
+        "exists": "taskEndpointsEventEndpoint.endpointOperatingSystem.operatingSystemName"
+      }
+    },
+    {
+      "target": "normalized.observables",
+      "source": "[taskEndpointsEventEndpoint.endpointName && {name: 'device.hostname', type: 'Hostname', type_id: `1`, value: taskEndpointsEventEndpoint.endpointName}][?@]",
+      "when": {
+        "exists": "taskEndpointsEventEndpoint.endpointName"
+      }
+    },
+    {
+      "target": "normalized.metadata.version",
+      "const": "1.8.0"
+    },
+    {
+      "target": "normalized.metadata.product.name",
+      "const": "Vicarius vRx"
+    },
+    {
+      "target": "normalized.metadata.product.vendor_name",
+      "const": "Vicarius"
+    },
+    {
+      "target": "normalized.metadata.uid",
+      "source": "vrxId",
+      "required": true
+    },
+    {
+      "target": "normalized.metadata.log_name",
+      "const": "activity"
+    },
+    {
+      "target": "normalized.metadata.event_code",
+      "source": "analyticsEventAnalyticsEventPair.analyticsEventPairAnalyticsEventAction",
+      "when": {
+        "exists": "analyticsEventAnalyticsEventPair.analyticsEventPairAnalyticsEventAction"
+      }
+    },
+    {
+      "target": "normalized.metadata.original_time",
+      "source": "to_string(analyticsEventCreatedAt)",
+      "when": {
+        "exists": "analyticsEventCreatedAt"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.task_status",
+      "source": "vrxTaskStatus",
+      "when": {
+        "exists": "vrxTaskStatus"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.action_status_id",
+      "source": "actionStatusId",
+      "when": {
+        "exists": "actionStatusId"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.event_message",
+      "source": "analyticsEventAnalyticsEventPair.analyticsEventPairMessage",
+      "when": {
+        "exists": "analyticsEventAnalyticsEventPair.analyticsEventPairMessage"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.patch_name",
+      "source": "taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesPatch.patchName",
+      "when": {
+        "exists": "taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesPatch.patchName"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.patch_sensitivity",
+      "source": "taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesPatch.patchSensitivityLevel.sensitivityLevelName",
+      "when": {
+        "exists": "taskEndpointsEventOrganizationEndpointPatchPatchPackages.organizationEndpointPatchPatchPackagesPatch.patchSensitivityLevel.sensitivityLevelName"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.endpoint_id",
+      "source": "taskEndpointsEventEndpoint.endpointId",
+      "when": {
+        "exists": "taskEndpointsEventEndpoint.endpointId"
+      }
+    }
+  ]
+}

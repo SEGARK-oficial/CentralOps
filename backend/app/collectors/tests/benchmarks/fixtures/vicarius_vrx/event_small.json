@@ -1,0 +1,22 @@
+{
+  "_id": "ie-00000001",
+  "incidentEventIncidentEventType": "NewAsset",
+  "analyticsEventCreatedAtNano": 1796112000000000000,
+  "analyticsEventCreatedAt": 1796112000000,
+  "incidentEventEndpoint": {
+    "endpointId": 525001,
+    "endpointName": "LNX-WEB03",
+    "endpointHash": "9f3c0001e1b2a7d4c6f800001",
+    "endpointOrganization": {
+      "organizationName": "corpnet"
+    },
+    "endpointOperatingSystem": {
+      "operatingSystemName": "Ubuntu 22.04.4 LTS"
+    }
+  },
+  "vrxId": "ie-00000001",
+  "vrxTime": "2026-12-01T08:00:00Z",
+  "vrxEventKind": "event",
+  "vrxEventAction": "detected",
+  "vrxOsFamily": "linux"
+}

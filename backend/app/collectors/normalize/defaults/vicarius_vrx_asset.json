@@ -1,0 +1,266 @@
+{
+  "_comment": "Vicarius vRx - retrato do inventario (GET /vicarius-external-data-api/endpoint/search) -> OCSF 1.8 Device Inventory Info (5001), activity Collect. Um evento por ativo por retrato (vrxSnapshotAt). vrxOsFamily e endpoint*AtIso vem do coletor. O vRx nao traz IP na consulta de ativos. Opcionais so via when.exists (sem null).",
+  "raw_reduction": [
+    {
+      "drop_nulls": true
+    }
+  ],
+  "rules": [
+    {
+      "target": "normalized.class_uid",
+      "const": 5001,
+      "required": true
+    },
+    {
+      "target": "normalized.class_name",
+      "const": "Device Inventory Info"
+    },
+    {
+      "target": "normalized.category_uid",
+      "const": 5,
+      "required": true
+    },
+    {
+      "target": "normalized.category_name",
+      "const": "Discovery"
+    },
+    {
+      "target": "normalized.activity_id",
+      "const": 2,
+      "required": true
+    },
+    {
+      "target": "normalized.activity_name",
+      "const": "Collect"
+    },
+    {
+      "target": "normalized.type_uid",
+      "const": 500102,
+      "required": true
+    },
+    {
+      "target": "normalized.type_name",
+      "const": "Device Inventory Info: Collect"
+    },
+    {
+      "target": "normalized.severity_id",
+      "const": 1,
+      "required": true
+    },
+    {
+      "target": "normalized.severity",
+      "const": "Informational"
+    },
+    {
+      "target": "normalized.time",
+      "source": "vrxTime",
+      "type_cast": "iso_to_epoch",
+      "required": true
+    },
+    {
+      "target": "normalized.message",
+      "source": "join(' ', ['Vicarius vRx inventory:', endpointName || to_string(endpointId)][?@])",
+      "default": "Vicarius vRx inventory"
+    },
+    {
+      "_comment": "Tipo do SO no vRx (Server/Workstation/...) -> device.type_id; sem ele, Unknown.",
+      "target": "normalized.device.type_id",
+      "source": "endpointOperatingSystem.operatingSystemOperatingSystemType.operatingSystemTypeName",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "server": 1,
+        "workstation": 2,
+        "desktop": 2,
+        "laptop": 3,
+        "virtual": 6
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.device.type",
+      "source": "endpointOperatingSystem.operatingSystemOperatingSystemType.operatingSystemTypeName",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "server": "Server",
+        "workstation": "Desktop",
+        "desktop": "Desktop",
+        "laptop": "Laptop",
+        "virtual": "Virtual"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.device.hostname",
+      "source": "endpointName",
+      "when": {
+        "exists": "endpointName"
+      }
+    },
+    {
+      "target": "normalized.device.name",
+      "source": "endpointName",
+      "when": {
+        "exists": "endpointName"
+      }
+    },
+    {
+      "target": "normalized.device.uid",
+      "source": "endpointHash || to_string(endpointId)",
+      "required": true
+    },
+    {
+      "target": "normalized.device.is_managed",
+      "const": true
+    },
+    {
+      "target": "normalized.device.first_seen_time",
+      "source": "endpointCreatedAtIso",
+      "type_cast": "iso_to_epoch",
+      "when": {
+        "exists": "endpointCreatedAtIso"
+      }
+    },
+    {
+      "target": "normalized.device.modified_time",
+      "source": "endpointUpdatedAtIso",
+      "type_cast": "iso_to_epoch",
+      "when": {
+        "exists": "endpointUpdatedAtIso"
+      }
+    },
+    {
+      "target": "normalized.device.os.name",
+      "source": "endpointOperatingSystem.operatingSystemName",
+      "when": {
+        "exists": "endpointOperatingSystem.operatingSystemName"
+      }
+    },
+    {
+      "target": "normalized.device.os.type_id",
+      "source": "vrxOsFamily",
+      "value_map": {
+        "windows": 100,
+        "linux": 200,
+        "macos": 300,
+        "other": 99
+      },
+      "default": 0,
+      "when": {
+        "exists": "endpointOperatingSystem.operatingSystemName"
+      }
+    },
+    {
+      "target": "normalized.device.risk_score",
+      "source": "endpointEndpointScores.endpointScoresScore",
+      "when": {
+        "exists": "endpointEndpointScores.endpointScoresScore"
+      }
+    },
+    {
+      "target": "normalized.device.risk_level",
+      "source": "endpointEndpointScores.endpointScoresSensitivityLevel.sensitivityLevelName",
+      "when": {
+        "exists": "endpointEndpointScores.endpointScoresSensitivityLevel.sensitivityLevelName"
+      }
+    },
+    {
+      "target": "normalized.device.risk_level_id",
+      "source": "endpointEndpointScores.endpointScoresSensitivityLevel.sensitivityLevelName",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "none": 0,
+        "informational": 0,
+        "low": 1,
+        "medium": 2,
+        "high": 3,
+        "critical": 4
+      },
+      "default": 99,
+      "when": {
+        "exists": "endpointEndpointScores.endpointScoresSensitivityLevel.sensitivityLevelName"
+      }
+    },
+    {
+      "target": "normalized.device.agent_list",
+      "source": "[merge({name: 'Vicarius vRx', vendor_name: 'Vicarius', type_id: `5`, type: 'Vulnerability Management'}, (endpointHash && {uid: endpointHash}) || `{}`)]"
+    },
+    {
+      "target": "normalized.observables",
+      "source": "[endpointName && {name: 'device.hostname', type: 'Hostname', type_id: `1`, value: endpointName}][?@]",
+      "when": {
+        "exists": "endpointName"
+      }
+    },
+    {
+      "target": "normalized.metadata.version",
+      "const": "1.8.0"
+    },
+    {
+      "target": "normalized.metadata.product.name",
+      "const": "Vicarius vRx"
+    },
+    {
+      "target": "normalized.metadata.product.vendor_name",
+      "const": "Vicarius"
+    },
+    {
+      "target": "normalized.metadata.uid",
+      "source": "join('@', [vrxId || to_string(endpointId), vrxSnapshotAt || ''])",
+      "required": true
+    },
+    {
+      "target": "normalized.metadata.log_name",
+      "const": "assets"
+    },
+    {
+      "target": "normalized.unmapped.vicarius.endpoint_id",
+      "source": "endpointId",
+      "when": {
+        "exists": "endpointId"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.alive",
+      "source": "endpointAlive",
+      "when": {
+        "exists": "endpointAlive"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.status",
+      "source": "endpointEndpointStatus.endpointStatusName",
+      "when": {
+        "exists": "endpointEndpointStatus.endpointStatusName"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.version",
+      "source": "endpointVersion.versionName",
+      "when": {
+        "exists": "endpointVersion.versionName"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.os_family",
+      "source": "endpointOperatingSystem.operatingSystemOperatingSystemFamily.operatingSystemFamilyName",
+      "when": {
+        "exists": "endpointOperatingSystem.operatingSystemOperatingSystemFamily.operatingSystemFamilyName"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.organization_id",
+      "source": "organizationId",
+      "when": {
+        "exists": "organizationId"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.snapshot_at",
+      "source": "vrxSnapshotAt",
+      "when": {
+        "exists": "vrxSnapshotAt"
+      }
+    }
+  ]
+}

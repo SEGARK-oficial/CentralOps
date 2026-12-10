@@ -1,0 +1,41 @@
+{
+  "_id": "te-00000003",
+  "actionStatusId": 2,
+  "analyticsEventCreatedAt": 1796112000000,
+  "analyticsEventUpdatedAt": 1796112000000,
+  "analyticsEventAnalyticsEventPair": {
+    "analyticsEventPairAnalyticsEventAction": "TaskEndpointsEvent",
+    "analyticsEventPairMessage": "Patch deployment"
+  },
+  "taskEndpointsEventActionStatus": {
+    "actionStatusName": "Failed"
+  },
+  "taskEndpointsEventEndpoint": {
+    "endpointId": 525003,
+    "endpointName": "WS-FIN-07",
+    "endpointHash": "9f3c0003e1b2a7d4c6f800003",
+    "endpointOrganization": {
+      "organizationName": "corpnet"
+    },
+    "endpointOperatingSystem": {
+      "operatingSystemName": "Windows 11 Pro"
+    }
+  },
+  "taskEndpointsEventOrganizationEndpointPatchPatchPackages": {
+    "organizationEndpointPatchPatchPackagesActionStatus": {
+      "actionStatusName": "Failed"
+    },
+    "organizationEndpointPatchPatchPackagesStatusMessage": "Installation failed with error 0x80070643",
+    "organizationEndpointPatchPatchPackagesPatch": {
+      "patchName": "2026-11 Cumulative Update for Windows 11 Version 24H2",
+      "patchDescription": "Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11Security update for Windows 11",
+      "patchSensitivityLevel": {
+        "sensitivityLevelName": "High"
+      }
+    }
+  },
+  "vrxId": "te-00000003",
+  "vrxTime": "2026-12-01T08:00:00Z",
+  "vrxTaskStatus": "Failed",
+  "vrxOsFamily": "windows"
+}

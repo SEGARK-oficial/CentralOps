@@ -1462,6 +1462,10 @@ def _run_lightweight_migrations() -> None:
                 # Classe decidida por evento (value_map); o seed anuncia a dominante.
                 ("kaspersky_ksc", "kaspersky_ksc.event", 2004, "Kaspersky Security Center — eventos pela Open API (detecção → Detection Finding; demais → Base Event)"),
                 ("kaspersky_ksc", "kaspersky_ksc.incident", 2005, "Kaspersky Security Center — incidentes do KSC pela Open API (Incident Finding)"),
+                # Classe decidida por evento (value_map); o seed anuncia a dominante.
+                ("vicarius_vrx", "vicarius_vrx.event", 2002, "Vicarius vRx — log de eventos (CVE → Vulnerability Finding; abuso de memória → Detection Finding; demais → Base Event)"),
+                ("vicarius_vrx", "vicarius_vrx.activity", 1006, "Vicarius vRx — resultado das tarefas de patch/script por ativo (Scheduled Job Activity)"),
+                ("vicarius_vrx", "vicarius_vrx.asset", 5001, "Vicarius vRx — retrato do inventário de ativos (Device Inventory Info)"),
                 ("google_workspace", "google_workspace.activity", 3002, "Google Workspace Reports API (login/SAML → Authentication; contas/admin → Account Change; demais → API Activity)"),
                 ("google_workspace", "google_workspace.alert", 2004, "Google Workspace Alert Center (Detection Finding)"),
                 ("microsoft_365", "microsoft_365.audit", 6003, "Microsoft 365 — auditoria unificada (Management Activity API): logon → Authentication; conta/papel → Account Change; demais → API Activity"),
