@@ -27,6 +27,14 @@ interface DateRangePickerProps {
   placeholder?: string
   className?: string
   "aria-label"?: string
+  /**
+   * Janela máxima aceita (ms). Atalhos maiores ficam desabilitados, com
+   * `maxRangeHint` explicando o motivo dentro do popover. Opcional: sem ele,
+   * todos os atalhos ficam disponíveis (comportamento anterior).
+   */
+  maxRangeMs?: number | null
+  /** Motivo exibido quando algum atalho passa de `maxRangeMs` (ex.: "Máximo destas fontes: 24 h"). */
+  maxRangeHint?: string
 }
 
 const POPOVER_WIDTH = 320
@@ -65,6 +73,8 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
   required = false,
   className,
   "aria-label": ariaLabel,
+  maxRangeMs = null,
+  maxRangeHint,
 }) => {
   const { t } = useTranslation("ui")
   const resolvedPlaceholder = placeholder ?? t("dateRangePicker.placeholder")
@@ -434,17 +444,27 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
             <div className="mb-3">
               <h4 className="mb-2 text-xs font-semibold uppercase text-text-secondary">{t("dateRangePicker.quickRanges")}</h4>
               <div className="flex flex-wrap gap-1">
-                {quickRanges.map((r) => (
-                  <button
-                    type="button"
-                    key={r.label}
-                    onClick={() => handleQuickSelect(r.ms)}
-                    className="rounded bg-surface-tertiary px-2 py-1 text-xs text-text-secondary transition-colors hover:bg-primary-50 hover:text-primary-700"
-                  >
-                    {r.label}
-                  </button>
-                ))}
+                {quickRanges.map((r) => {
+                  const overMax = maxRangeMs != null && r.ms > maxRangeMs
+                  return (
+                    <button
+                      type="button"
+                      key={r.label}
+                      onClick={() => handleQuickSelect(r.ms)}
+                      disabled={overMax}
+                      aria-describedby={overMax && maxRangeHint ? `${triggerId}-max-range` : undefined}
+                      className="rounded bg-surface-tertiary px-2 py-1 text-xs text-text-secondary transition-colors hover:bg-primary-50 hover:text-primary-700 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface-tertiary disabled:hover:text-text-secondary"
+                    >
+                      {r.label}
+                    </button>
+                  )
+                })}
               </div>
+              {maxRangeHint && maxRangeMs != null && quickRanges.some((r) => r.ms > maxRangeMs) && (
+                <p id={`${triggerId}-max-range`} className="mt-2 text-xs text-text-secondary">
+                  {maxRangeHint}
+                </p>
+              )}
             </div>
 
             {/* Time inputs */}

@@ -19,9 +19,11 @@ const DIFF_WITH_ALL: MappingVersionDiff = {
   removed: [{ target: "old.field", source: "of" }],
   modified: [
     {
+      key: "k1",
       target: "changed.field",
       before: { target: "changed.field", source: "old_source" },
       after: { target: "changed.field", source: "new_source" },
+      changedFields: ["source"],
     },
   ],
 }
@@ -89,6 +91,42 @@ describe("MappingDiffModal", () => {
   it("exibe versionLabel no título quando fornecido", () => {
     render(<MappingDiffModal open={true} onClose={vi.fn()} diff={DIFF_WITH_ALL} versionLabel="v1 → v2" />)
     expect(screen.getByText("Diff de versões: v1 → v2")).toBeInTheDocument()
+  })
+
+  it("regra modificada mostra só os campos que mudaram, antes → depois", () => {
+    render(<MappingDiffModal open={true} onClose={vi.fn()} diff={DIFF_WITH_ALL} />)
+    const row = screen.getByTestId("diff-field-source")
+    expect(row).toHaveTextContent("old_source")
+    expect(row).toHaveTextContent("new_source")
+    expect(screen.queryByTestId("diff-field-target")).not.toBeInTheDocument()
+  })
+
+  it("duas regras modificadas com o MESMO target renderizam separadas", () => {
+    const diff: MappingVersionDiff = {
+      ...DIFF_EMPTY,
+      modified: [
+        { key: "a", target: "t", before: { target: "t", source: "1" }, after: { target: "t", source: "1b" }, changedFields: ["source"] },
+        { key: "b", target: "t", before: { target: "t", source: "2" }, after: { target: "t", source: "2b" }, changedFields: ["source"] },
+      ],
+    }
+    render(<MappingDiffModal open={true} onClose={vi.fn()} diff={diff} />)
+    expect(screen.getAllByTestId("diff-modified-rule")).toHaveLength(2)
+  })
+
+  it("mostra a seção de pré-processamento quando ele mudou", () => {
+    render(
+      <MappingDiffModal
+        open={true}
+        onClose={vi.fn()}
+        diff={{
+          ...DIFF_EMPTY,
+          preprocess: { changed: true, before: [], after: [{ op: "json_parse", source: "raw", target: "_p", tolerant: true }] },
+          hasChanges: true,
+        }}
+      />,
+    )
+    expect(screen.getByTestId("diff-preprocess")).toBeInTheDocument()
+    expect(screen.queryByText("Sem alterações")).not.toBeInTheDocument()
   })
 
   it("chama onClose quando ESC é pressionado", () => {

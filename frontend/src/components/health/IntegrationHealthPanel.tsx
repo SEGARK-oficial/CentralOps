@@ -13,9 +13,11 @@ import { StatusCard } from "@/components/health/StatusCard"
 
 interface IntegrationHealthPanelProps {
   integrationId: number
+  /** Plataforma (= `vendor` do Drift) para o link filtrado do Drift. */
+  platform?: string | null
 }
 
-export const IntegrationHealthPanel: React.FC<IntegrationHealthPanelProps> = ({ integrationId }) => {
+export const IntegrationHealthPanel: React.FC<IntegrationHealthPanelProps> = ({ integrationId, platform }) => {
   const { t } = useTranslation("dashboard")
   const { data, isLoading, error, refetch } = useIntegrationHealth(integrationId)
 
@@ -81,7 +83,7 @@ export const IntegrationHealthPanel: React.FC<IntegrationHealthPanelProps> = ({ 
         <div className="space-y-4" aria-live="polite" aria-atomic="false">
           <StatusCard status={data.status} />
 
-          <MetricsGrid data={data} />
+          <MetricsGrid data={data} platform={platform} />
 
           <LastErrorPanel lastError={data.last_error} />
 

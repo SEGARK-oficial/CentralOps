@@ -90,35 +90,267 @@
   },
   "pipelineHealthPage": {
     "title": "Salud del pipeline",
-    "loadError": "Error al cargar",
-    "loadHealthError": "Error al cargar los datos de salud.",
-    "loading": "Cargando...",
-    "updatedAt": "Actualizado a las {{time}}",
-    "filters": {
+    "loading": "Cargando la salud del pipeline…",
+    "dataAsOf": "Datos de {{time}}",
+    "autoRefresh": "se actualiza cada 60 s",
+    "organization": {
+      "label": "Organización",
+      "all": "Todas las organizaciones"
+    },
+    "search": {
+      "label": "Buscar integración",
+      "placeholder": "Nombre de la integración u organización"
+    },
+    "verdict": {
+      "attention_one": "{{count}} de {{total}} integraciones requiere atención",
+      "attention_other": "{{count}} de {{total}} integraciones requieren atención",
+      "allGood_one": "{{count}} integración al día",
+      "allGood_other": "{{count}} integraciones al día",
+      "noneAttention": "Ninguna integración requiere atención",
+      "destinations_one": "{{count}} destino con problemas",
+      "destinations_other": "{{count}} destinos con problemas"
+    },
+    "counters": {
       "groupLabel": "Filtrar por estado",
-      "all": "Todos ({{count}})",
-      "healthy": "Saludables ({{count}})",
-      "problem": "Con problemas ({{count}})"
+      "unhealthy": "No disponible",
+      "degraded": "Degradado",
+      "no_reading": "Sin lectura",
+      "paused": "En pausa",
+      "awaiting": "Esperando 1.ª recolección",
+      "destinations": "Destinos con problemas"
     },
-    "empty": {
-      "title": "Ninguna integración encontrada",
-      "description": "Ajusta el filtro para ver otras integraciones."
+    "state": {
+      "unhealthy": "No disponible",
+      "degraded": "Degradado",
+      "no_reading": "Sin lectura",
+      "paused": "En pausa",
+      "awaiting": "Esperando 1.ª recolección",
+      "healthy": "Al día"
     },
-    "card": {
-      "eventsPerMinute": "Eventos/min",
+    "destinationState": {
+      "unhealthy": "No disponible",
+      "degraded": "Degradado",
+      "no_reading": "Sin lectura",
+      "disabled": "Desactivado",
+      "healthy": "Al día"
+    },
+    "reason": {
+      "staleStream": "Stream {{stream}} detenido hace {{duration}}",
+      "staleStreamNoLag": "Stream {{stream}} detenido",
+      "noRecentCollection": "Ninguna recolección completada hace {{duration}}",
+      "backlog": "Backlog: datos de hace {{duration}}",
+      "backlogNoLag": "Backlog: el último ciclo alcanzó el límite de páginas",
+      "lastError": "Error: {{message}}",
+      "repeatedFailures": "Recolección fallando repetidamente",
+      "degradedGeneric": "Recolección degradada",
+      "noReading": "La lectura de salud no incluyó esta integración",
+      "noReadingWithError": "No fue posible leer la salud: {{message}}",
+      "paused": "Recolección en pausa desde {{date}}",
+      "pausedNoDate": "Recolección en pausa",
+      "awaiting": "Ninguna recolección completada todavía",
+      "destBreakerOpen": "Circuit breaker abierto: entregas suspendidas",
+      "destDlq_one": "{{count}} evento en la cola de fallos en 24 h",
+      "destDlq_other": "{{count}} eventos en la cola de fallos en 24 h",
+      "destNoReading": "Sin lectura del circuit breaker",
+      "destUnhealthy": "Destino no disponible",
+      "destDegraded": "Entrega degradada"
+    },
+    "duration": {
+      "seconds": "{{value}} s",
+      "minutes": "{{value}} min",
+      "hours": "{{value}} h",
+      "days": "{{value}} d"
+    },
+    "columns": {
+      "status": "Estado",
+      "item": "Integración o destino",
+      "integration": "Integración",
+      "destination": "Destino",
+      "reason": "Motivo",
       "lastCollection": "Última recolección",
-      "lastCollectionTitle": "Cuándo se ejecutó el recolector por última vez.",
       "dataLag": "Retraso de los datos",
-      "dataLagTitle": "Edad del evento más nuevo. Revela al recolector que corre al día pero procesa ayer.",
-      "backlog": "Backlog",
-      "backlogTitle": "El último ciclo se detuvo en el tope de páginas: quedó trabajo para el siguiente.",
-      "drift24h": "Drift (24h)",
-      "quarantine24h": "Cuarentena (24h)"
+      "quarantine24h": "Cuarentena 24 h",
+      "drift24h": "Drift 24 h",
+      "throughput": "Caudal (eventos/min)",
+      "dlq24h": "Cola de fallos 24 h",
+      "breaker": "Circuit breaker"
+    },
+    "columnHelp": {
+      "lastCollection": "Cuándo el recolector terminó un ciclo por última vez. No dice de cuándo es el dato.",
+      "dataLag": "De cuándo es el evento más reciente ya recolectado. Revela el recolector que corre al día pero procesa datos antiguos."
+    },
+    "breaker": {
+      "closed": "Cerrado",
+      "open": "Abierto",
+      "halfOpen": "Semiabierto",
+      "unknown": "Sin lectura"
+    },
+    "values": {
+      "ago": "hace {{duration}}",
+      "never": "nunca",
+      "notMeasurable": "no medible",
+      "notMeasured": "sin medición",
+      "noReading": "sin lectura",
+      "notApplicable": "no aplica",
+      "global": "Global"
+    },
+    "links": {
+      "openStages": "{{name}}, abrir etapas",
+      "quarantine_one": "Abrir {{count}} evento en cuarentena de {{name}}",
+      "quarantine_other": "Abrir {{count}} eventos en cuarentena de {{name}}",
+      "drift_one": "Abrir {{count}} campo en drift de {{name}}",
+      "drift_other": "Abrir {{count}} campos en drift de {{name}}"
+    },
+    "sections": {
+      "attention": "Requieren atención",
+      "attentionEmpty": "Nada requiere atención ahora.",
+      "all": "Todas las integraciones",
+      "destinations": "Destinos"
+    },
+    "allTable": {
+      "helpLabel": "Cómo leer las columnas",
+      "help": "Última recolección: cuándo el recolector terminó un ciclo. Retraso de los datos: de cuándo es el evento más reciente ya recolectado; \"no medible\" cuando el proveedor no lo informa. Caudal en eventos por minuto, promedio de los últimos 5 minutos.",
+      "filteredBy": "Filtros activos: {{filters}}.",
+      "searchFilter": "búsqueda \"{{q}}\"",
+      "clearFilters": "Limpiar filtros",
+      "emptyFiltered": "Ninguna integración con estos filtros. Limpia los filtros para ver todas."
+    },
+    "firstUse": {
+      "title": "Ninguna integración para monitorear",
+      "description": "Registra una integración para seguir aquí la recolección, la normalización y la entrega.",
+      "action": "Ir a Integraciones"
     },
     "destinations": {
-      "title": "Salud por destino",
-      "show": "Ver destinos",
-      "hide": "Ocultar destinos"
+      "loading": "Cargando destinos…",
+      "noPermission": "No tienes acceso a la salud de los destinos.",
+      "empty": "Ningún destino configurado.",
+      "noProblems": "Ningún destino con problemas.",
+      "loadError": "No fue posible leer la salud de los destinos."
+    },
+    "errors": {
+      "integrationsLoad": "No fue posible cargar las integraciones.",
+      "integrationsStale": "No fue posible actualizar la lista de integraciones. Se muestra la última lista cargada.",
+      "healthLoad": "No fue posible leer la salud del pipeline. Las integraciones aparecen como \"Sin lectura\".",
+      "healthStale": "No fue posible actualizar. Se muestran datos de {{time}}."
+    },
+    "bulk": {
+      "selected_one": "{{count}} integración seleccionada",
+      "selected_other": "{{count}} integraciones seleccionadas",
+      "testConnection": "Probar conexión",
+      "runCollection": "Volver a recolectar",
+      "pause": "Pausar recolección",
+      "resume": "Reanudar recolección",
+      "needsWrite": "Requiere el permiso de editar integraciones.",
+      "needsPause": "Requiere el permiso de pausar integraciones.",
+      "allPaused": "Todas las seleccionadas ya están en pausa.",
+      "nonePaused": "Ninguna de las seleccionadas está en pausa.",
+      "destinationNotSelectable": "Las acciones en lote valen solo para integraciones.",
+      "itemsLabel": "Integraciones:",
+      "moreItems_one": "y {{count}} más",
+      "moreItems_other": "y {{count}} más",
+      "confirmTest": {
+        "title_one": "¿Probar la conexión de {{count}} integración?",
+        "title_other": "¿Probar la conexión de {{count}} integraciones?",
+        "description_one": "La prueba consulta al proveedor con la credencial guardada y actualiza el estado de autenticación.",
+        "description_other": "Cada prueba consulta al proveedor con la credencial guardada y actualiza el estado de autenticación. Son {{count}} consultas, 4 a la vez."
+      },
+      "confirmRun": {
+        "title_one": "¿Volver a recolectar {{count}} integración?",
+        "title_other": "¿Volver a recolectar {{count}} integraciones?",
+        "description": "Encola ahora una recolección por stream de cada integración. Cada recolección consume cuota de la API del proveedor.",
+        "streams_one": "Se encolará {{count}} recolección.",
+        "streams_other": "Se encolarán {{count}} recolecciones.",
+        "pausedExcluded_one": "{{count}} integración en pausa será rechazada: reanúdala antes.",
+        "pausedExcluded_other": "{{count}} integraciones en pausa serán rechazadas: reanúdalas antes."
+      },
+      "confirmPause": {
+        "title_one": "¿Pausar la recolección de {{count}} integración?",
+        "title_other": "¿Pausar la recolección de {{count}} integraciones?",
+        "description": "La recolección se detiene a partir del próximo ciclo. Credencial, cursor y programación quedan intactos, y lo ya recolectado se sigue procesando y entregando. Mientras esté en pausa, la integración aparece como \"En pausa\" y su retraso no cuenta como problema."
+      },
+      "confirmResume": {
+        "title_one": "¿Reanudar la recolección de {{count}} integración?",
+        "title_other": "¿Reanudar la recolección de {{count}} integraciones?",
+        "description": "El próximo ciclo continúa desde el cursor donde se detuvo. Tras una pausa larga, la recolección puede tardar algunos ciclos en ponerse al día."
+      },
+      "results": {
+        "testDone_one": "{{count}} conexión respondió.",
+        "testDone_other": "{{count}} conexiones respondieron.",
+        "testFailed": "La prueba respondió \"{{status}}\".",
+        "testFailedDetail": "La prueba respondió \"{{status}}\": {{detail}}",
+        "runQueued_one": "{{count}} recolección encolada en {{integrations}} integración(es).",
+        "runQueued_other": "{{count}} recolecciones encoladas en {{integrations}} integración(es).",
+        "runNothingQueued": "Ninguna recolección encolada.",
+        "runNotDone": "Encolada no es concluida: el resultado de cada recolección aparece en esta pantalla en los próximos minutos.",
+        "refused_one": "{{count}} integración rechazada.",
+        "refused_other": "{{count}} integraciones rechazadas.",
+        "streamRefusals": "Streams rechazados",
+        "streamRefusalItem": "{{integration}} · {{stream}}: {{message}}",
+        "pauseDone_one": "Recolección en pausa en {{count}} integración.",
+        "pauseDone_other": "Recolección en pausa en {{count}} integraciones.",
+        "pauseUnchanged_one": "{{count}} ya estaba en pausa.",
+        "pauseUnchanged_other": "{{count}} ya estaban en pausa.",
+        "resumeDone_one": "Recolección reanudada en {{count}} integración.",
+        "resumeDone_other": "Recolección reanudada en {{count}} integraciones.",
+        "resumeUnchanged_one": "{{count}} ya estaba recolectando.",
+        "resumeUnchanged_other": "{{count}} ya estaban recolectando.",
+        "failed_one": "{{count}} falló.",
+        "failed_other": "{{count}} fallaron."
+      }
+    },
+    "drawer": {
+      "close": "Cerrar detalles",
+      "firstDelay": "Primer retraso",
+      "noReadingTitle": "Sin lectura",
+      "noReading": "La lectura de salud no incluyó esta integración. Los conteos de las etapas no están disponibles; el estado de recolección por stream de abajo se lee aparte.",
+      "openFullHealth": "Abrir salud de {{name}}",
+      "stages": {
+        "collection": "Recolección",
+        "normalization": "Normalización",
+        "quarantine": "Cuarentena",
+        "delivery": "Entrega"
+      },
+      "openRecords": {
+        "collection": "Abrir registros de la recolección",
+        "normalization": "Abrir campos en drift",
+        "quarantine": "Abrir eventos en cuarentena",
+        "delivery": "Abrir destinos de la integración"
+      },
+      "collection": {
+        "loading": "Cargando streams…",
+        "loadError": "No fue posible leer el estado de recolección.",
+        "empty": "Ningún stream registró recolección todavía.",
+        "caption": "Estado de recolección por stream de {{name}}",
+        "stale": "detenido",
+        "capped": "límite de páginas alcanzado",
+        "columns": {
+          "stream": "Stream",
+          "lastSuccess": "Último éxito",
+          "dataLag": "Retraso de los datos",
+          "failures": "Fallos seguidos"
+        }
+      },
+      "normalization": {
+        "drift_one": "{{count}} campo nuevo sin mapeo en 24 h.",
+        "drift_other": "{{count}} campos nuevos sin mapeo en 24 h.",
+        "coverage": "Cobertura de campos: {{value}}.",
+        "coverageUnknown": "Cobertura no calculable (ningún mapping configurado)."
+      },
+      "quarantine": {
+        "count_one": "{{count}} evento en cuarentena en 24 h.",
+        "count_other": "{{count}} eventos en cuarentena en 24 h."
+      },
+      "delivery": {
+        "problems_one": "{{count}} destino con problemas en el entorno.",
+        "problems_other": "{{count}} destinos con problemas en el entorno.",
+        "none": "Ningún destino con problemas.",
+        "unknown": "Sin lectura de la salud de los destinos.",
+        "scopeNote": "La entrega se mide por destino, no por integración."
+      },
+      "lastError": {
+        "title": "Último error",
+        "none": "Ningún error registrado."
+      }
     }
   },
   "health": {
@@ -127,7 +359,9 @@
       "degraded": "Degradado",
       "unhealthy": "No disponible",
       "disabled": "Desactivado",
-      "unknown": "Esperando recolección"
+      "unknown": "Esperando recolección",
+      "awaitingFirst": "Esperando 1.ª recolección",
+      "paused": "En pausa"
     },
     "statusCard": {
       "title": "Estado del pipeline",
@@ -135,7 +369,8 @@
         "healthy": "Normalización operando sin errores.",
         "degraded": "Operando con degradación. Revisa los errores recientes.",
         "unhealthy": "Pipeline no disponible. Revisa el recolector ahora.",
-        "unknown": "Ninguna recolección aún. Esperando la primera ejecución."
+        "unknown": "Ninguna recolección aún. Esperando la primera ejecución.",
+        "paused": "Recolección pausada por un operador. El retraso es esperado y no cuenta como problema."
       },
       "statusAriaLabel": "Estado: {{status}}"
     },
@@ -214,25 +449,6 @@
       "refresh": "Actualizar",
       "refreshAriaLabel": "Actualizar métricas de salud",
       "lastSuccess": "Último éxito: {{time}}"
-    },
-    "destinationGrid": {
-      "ariaLabel": "Salud por destino",
-      "loadingAriaLabel": "Cargando destinos…",
-      "loadError": "Error al cargar destinos",
-      "empty": "Ningún destino configurado en esta organización.",
-      "disabled": "Destino deshabilitado",
-      "eps": "EPS",
-      "bytesPerMinute": "Bytes/min",
-      "dlq24h": "DLQ (24h)",
-      "circuitBreaker": "Circuit breaker",
-      "destinationAriaLabel": "Destino {{name}}",
-      "metricsAriaLabel": "Métricas del destino",
-      "breaker": {
-        "closed": "Cerrado",
-        "open": "Abierto",
-        "halfOpen": "Medio abierto",
-        "ariaLabel": "Circuit breaker: {{label}}"
-      }
     }
   },
   "flow": {

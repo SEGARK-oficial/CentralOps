@@ -22,18 +22,55 @@
       "eventType": "Event type",
       "rules": "Rules",
       "noVersion": "no version",
-      "noVersionTitle": "No current version"
+      "noVersionTitle": "No current version",
+      "ocsfClass": "OCSF class",
+      "version": "Version",
+      "simulation": "Simulation",
+      "noVersionExplanation": "No published version: events for this vendor and type go to quarantine until someone saves a version."
     },
     "editAriaLabel": "Edit mapping {{vendor}}/{{eventType}}",
     "emptyFiltered": {
       "title": "No mapping found with the applied filters.",
       "description": "Adjust the search or the vendor/event type filters, or clear them to see all mappings.",
-      "clearFilters": "Clear filters"
+      "clearFilters": "Clear filters",
+      "descriptionActiveOnly": "The list only shows vendors with an active integration. Search all available mappings or clear the filters.",
+      "searchAll": "Search all mappings"
     },
     "emptyNoActive": {
       "title": "No mappings for active integrations",
       "description": "Connect an integration and the default mappings show up here.",
       "showAll": "Show all available"
+    },
+    "open": "Open",
+    "openAriaLabel": "Open mapping {{vendor}}/{{eventType}}",
+    "reloadError": "Could not refresh the list",
+    "drift": {
+      "title": "New drift field: {{path}}",
+      "found": "Mapping {{vendor}}/{{eventType}} exists.",
+      "open": "Open with the rule pre-filled",
+      "notFound": "There is no mapping for {{vendor}}/{{eventType}}. Vendor mappings ship with the product; ask for it to be added or use a custom_json stream."
+    },
+    "bulk": {
+      "selected_one": "{{count}} mapping selected",
+      "selected_other": "{{count}} mappings selected",
+      "selectAll_one": "Select the filtered mapping",
+      "selectAll_other": "Select the {{count}} filtered mappings",
+      "export": "Export selected",
+      "simulate": "Simulate selected",
+      "simulateNeedsOrg": "Pick an organization in the top filter: samples are per organization.",
+      "noVersionToExport": "No published version to export.",
+      "exportDone_one": "{{count}} mapping exported",
+      "exportDone_other": "{{count}} mappings exported",
+      "simulateDone_one": "{{count}} mapping simulated",
+      "simulateDone_other": "{{count}} mappings simulated"
+    },
+    "sim": {
+      "running": "Simulating…",
+      "noVersion": "no version",
+      "error": "simulation error",
+      "noSamples": "no samples",
+      "result_one": "{{ok}}/{{count}} ok · {{failed}} failure",
+      "result_other": "{{ok}}/{{count}} ok · {{failed}} failures"
     }
   },
   "editor": {
@@ -52,7 +89,8 @@
       "before": "Adding a rule for the field",
       "after": "detected in drift. Fill in the",
       "targetField": "target",
-      "suffix": "field to complete the rule."
+      "suffix": "field to complete the rule.",
+      "text": "New rule for field {{path}}, from drift: fill in the target (OCSF field) and save."
     },
     "tabsAriaLabel": "Mapping editor sections",
     "tabs": {
@@ -64,7 +102,20 @@
       "title": "Discard changes?",
       "description": "All unsaved changes will be lost. This action cannot be undone.",
       "cancelLabel": "Keep editing"
-    }
+    },
+    "backToList": "Back to mappings",
+    "opensInNewTab": "(opens in a new tab)",
+    "reloadError": "Could not reload the mapping",
+    "noVersion": {
+      "title": "This mapping has no published version yet",
+      "description": "Events for this vendor and type go to quarantine until there is a version. Edit the rules and save to publish the first one."
+    },
+    "savedVersion": "v{{version}} published. It already normalizes events for every organization.",
+    "savedVersionUnknown": "New version published.",
+    "ruleFailedGeneric_one": "Failed on {{count}} sample.",
+    "ruleFailedGeneric_other": "Failed on {{count}} samples.",
+    "rulePosition": "Rule {{position}}",
+    "emptyTarget": "empty target. Enter the destination OCSF field."
   },
   "editorLayout": {
     "expandPayloadPanel": "Expand sample panel",
@@ -84,7 +135,9 @@
       "retry": "Try again",
       "sampleIndex": "Sample {{index}}",
       "pickOrgTitle": "Pick an organization",
-      "pickOrgDescription": "Samples are stored per organization. Use the filter at the top to choose which one to inspect."
+      "pickOrgDescription": "Samples are stored per organization. Use the filter at the top to choose which one to inspect.",
+      "useSample": "Use sample {{index}}",
+      "sampleInUse": "In use"
     },
     "manual": {
       "inputLabel": "Paste the event JSON here",
@@ -119,7 +172,10 @@
     "searchAriaLabel": "Search rule by target or source",
     "filters": {
       "required": "Required",
-      "group": "Group"
+      "group": "Group",
+      "groupByObject": "Group by OCSF object",
+      "withIssues_one": "With issues ({{count}})",
+      "withIssues_other": "With issues ({{count}})"
     },
     "expandAll": "⊞ Expand all",
     "expandAllAriaLabel": "Expand all rules",
@@ -144,6 +200,40 @@
       "arrayBuilderHint": "Builds an array of OCSF observables",
       "loadTemplate": "Load OCSF template…",
       "loadTemplateHint": "Pre-fills the class's required rules"
+    },
+    "rootGroup": "(class attributes)",
+    "undo": "Undo",
+    "undone": "Change undone.",
+    "deleted_one": "Rule {{target}} deleted from the draft.",
+    "deleted_other": "{{count}} rules deleted from the draft.",
+    "duplicated_one": "Rule duplicated in the draft.",
+    "duplicated_other": "{{count}} rules duplicated in the draft.",
+    "templateLoaded": "Template loaded into the draft.",
+    "pathApplied": "{{path}} applied as the source of {{target}}.",
+    "pathNewRule": "New rule created with source {{path}}. Fill in the target.",
+    "bulk": {
+      "selected_one": "{{count}} rule selected",
+      "selected_other": "{{count}} rules selected",
+      "selectAll_one": "Select the rule",
+      "selectAll_other": "Select all {{count}} rules",
+      "selectFiltered_one": "Select the filtered rule",
+      "selectFiltered_other": "Select the {{count}} filtered rules",
+      "edit": "Bulk edit…",
+      "moveTop": "Move to top",
+      "moveBottom": "Move to bottom",
+      "duplicate": "Duplicate",
+      "delete": "Delete",
+      "onlyArrayBuilders": "The selection only has array_builders; condition, required and type_cast do not apply to them.",
+      "deleteConfirmTitle_one": "Delete {{count}} rule from the draft?",
+      "deleteConfirmTitle_other": "Delete {{count}} rules from the draft?",
+      "deleteConfirmDescription_one": "The rule leaves the draft. You can undo right after; nothing changes in the mapping until you save a new version.",
+      "deleteConfirmDescription_other": "The {{count}} rules leave the draft. You can undo right after; nothing changes in the mapping until you save a new version.",
+      "edited_one": "{{count}} rule changed in the draft.",
+      "edited_other": "{{count}} rules changed in the draft.",
+      "movedTop_one": "{{count}} rule moved to the top.",
+      "movedTop_other": "{{count}} rules moved to the top.",
+      "movedBottom_one": "{{count}} rule moved to the bottom.",
+      "movedBottom_other": "{{count}} rules moved to the bottom."
     }
   },
   "ruleRow": {
@@ -164,11 +254,6 @@
     "typeCastNone": "None",
     "moveUp": "Move rule up",
     "moveDown": "Move rule down",
-    "removeConfirm": {
-      "title": "Remove rule?",
-      "before": "The rule",
-      "after": "will be removed from this mapping. This action cannot be undone."
-    },
     "sections": {
       "identification": "Identification",
       "valueOrigin": "Value origin",
@@ -179,7 +264,10 @@
     "fields": {
       "source": "source (JMESPath)",
       "defaultOptional": "default (optional)",
-      "valueMapOptional": "value_map (optional JSON)"
+      "valueMapOptional": "value_map (optional JSON)",
+      "target": "target (OCSF field)",
+      "const": "Constant value",
+      "fallbackSource": "fallback_source (optional)"
     },
     "placeholders": {
       "target": "e.g.: event.action",
@@ -215,6 +303,12 @@
       },
       "required": {
         "description": "If checked and the value ends null, the event goes to quarantine, not the SIEM."
+      },
+      "fallbackSource": {
+        "description": "Alternative paths, tried in order when the source does not resolve."
+      },
+      "preCast": {
+        "description": "Runs BEFORE value_map (e.g. lowercase to match the map keys)."
       }
     },
     "castSignatureTitle": "{{description}}. Signature: {{signature}}",
@@ -225,6 +319,30 @@
     "whenCondition": {
       "label": "Condition (when)",
       "description": "If false, the rule is skipped. Unlike default, the field is absent from the output."
+    },
+    "expandRuleNamed": "Open rule {{target}} (position {{position}})",
+    "collapseRuleNamed": "Close rule {{target}} (position {{position}})",
+    "actionsLabel": "Actions for rule {{target}} (position {{position}})",
+    "selectRule": "Select rule {{target}} (position {{position}})",
+    "noSource": "(no source)",
+    "whenChip": "conditional",
+    "whenLabel": "when:",
+    "fallbackLabel": "fallback_source:",
+    "preCastLabel": "pre_cast:",
+    "itemsLabel": "items:",
+    "invalidField": "invalid field",
+    "failedInSimulation": "failed in simulation",
+    "alwaysDefault": "always default",
+    "errorLabel": "{{field}} of {{target}}",
+    "valueMapNotObject": "value_map must be a JSON object {\"original\": \"mapped\"}.",
+    "targetHint": "Start typing: suggestions come from the OCSF fields used by the factory mappings.",
+    "fallbackHint": "One JMESPath per line, tried in order when the source is empty.",
+    "effect": {
+      "label": "In the sample:",
+      "absent": "field missing from the envelope (the rule wrote nothing)",
+      "noSimulation": "Pick a sample to see the value this rule produces.",
+      "sharedTarget_one": "Another rule writes the same field; the last one that resolves wins.",
+      "sharedTarget_other": "{{count}} other rules write the same field; the last one that resolves wins."
     }
   },
   "arrayBuilder": {
@@ -257,10 +375,10 @@
     "existsSourceAriaLabel": "JMESPath for exists",
     "equalsSourceAriaLabel": "JMESPath for equals.source",
     "equalsValueAriaLabel": "Literal value for equals.value",
-    "equalsValuePlaceholder": "e.g.: high (or 4 for integer)",
+    "equalsValuePlaceholder": "e.g. high",
     "inSourceAriaLabel": "JMESPath for in.source",
     "inValuesAriaLabel": "Values for in.values (one per line)",
-    "inValuesHint": "One value per line. Numbers are detected automatically.",
+    "inValuesHint": "One value per line. 4, true and null become number, boolean and null; use quotes (\"4\") for text.",
     "operators": {
       "exists": {
         "label": "exists: field exists in the payload",
@@ -278,7 +396,11 @@
         "label": "not: negates a sub-condition",
         "description": "Negates the sub-condition. Useful for expressing \"field does not exist\" or \"value is not X\"."
       }
-    }
+    },
+    "remove": "Remove",
+    "removeSubCondition": "Remove sub-condition",
+    "equalsValueField": "equals value",
+    "errorLabel": "condition of {{rule}}"
   },
   "preprocessEditor": {
     "heading": "Preprocessing",
@@ -326,7 +448,9 @@
     "description": "Null in 100% of samples. Check the JMESPath, or mark it intentional.",
     "noWarnings": "No warnings.",
     "hitRatio": "{{hitCount}}/{{sampleSize}} samples fell back to default",
-    "markIntentional": "Mark as intentional"
+    "markIntentional": "Mark as intentional",
+    "descriptionView": "Null in every simulated sample. Check the JMESPath; to mark it as intentional, edit the rules.",
+    "markIntentionalAriaLabel": "Mark {{target}} as intentional default"
   },
   "envelopePreview": {
     "heading": "Normalized envelope",
@@ -340,7 +464,17 @@
     "empty": {
       "title": "Provide a sample to see the normalization.",
       "description": "Pick a sample in the Payload panel or paste an event in Manual mode."
-    }
+    },
+    "sourceSelected": "Envelope of the selected sample (1 event).",
+    "sourceReservoir": "Envelope of the most recent reservoir sample (1 event). Statistics over many samples appear when saving.",
+    "staleResult": "The envelope below is from the previous simulation and does not reflect the current draft.",
+    "staleLabel": "Outdated: previous simulation",
+    "focusedField": "Field in focus:",
+    "focusedAbsent": "missing from the envelope",
+    "openRule": "Open rule",
+    "openRuleAriaLabel": "Open rule {{target}}",
+    "moreFailures_one": "And {{count}} more failing rule (filter by \"With issues\").",
+    "moreFailures_other": "And {{count}} more failing rules (filter by \"With issues\")."
   },
   "templatePicker": {
     "title": "Load OCSF template",
@@ -365,10 +499,11 @@
     "unknownError": "Unknown error while saving.",
     "highFailRate": {
       "title": "High failure rate in the simulation",
-      "description": "More than 50% of the samples fail with these rules. Consider reviewing before saving."
+      "description_one": "{{failed}} of {{count}} recent sample fails with these rules. Review before saving.",
+      "description_other": "{{failed}} of {{count}} recent samples fail with these rules. Review before saving."
     },
     "saveErrorTitle": "Save error",
-    "diffSummary": "Summary of changes (v{{version}} → new)",
+    "diffSummary": "Summary of changes ({{from}} → new)",
     "viewFullDiff": "View full diff",
     "noChanges": "No changes compared to the current version.",
     "diffAdded_one": "{{count}} added",
@@ -381,7 +516,36 @@
     "commitMessageLabel": "Commit message",
     "commitMessagePlaceholder": "Describe what changed in this version...",
     "confirmSave": "Save new version",
-    "diffVersionLabel": "v{{version}} → new"
+    "diffVersionLabel": "{{from}} → new",
+    "noVersion": "no version",
+    "diffPreprocess": "preprocessing changed",
+    "scope": {
+      "title": "Reach",
+      "description": "Starts normalizing events for every organization immediately."
+    },
+    "conflict": {
+      "title": "Someone else published a version while you were editing",
+      "description": "Nothing was saved and your draft is still here. Reload the current version to see what changed against your draft before saving again.",
+      "reload": "Reload the current version and see the differences",
+      "reloaded": "Current version reloaded ({{version}}). The summary and diff now compare your draft with it.",
+      "reloadFailed": "Could not reload the current version. Your draft is still here; try again.",
+      "reloadUnchanged": "The reload did not bring a new version: the server still reports the same version. Try again in a moment.",
+      "retryReload": "Try reloading again"
+    },
+    "openInvalidRule": "Open rule {{position}}",
+    "blocked": {
+      "title_one": "Fix {{count}} field before saving",
+      "title_other": "Fix {{count}} fields before saving"
+    },
+    "stat": {
+      "heading": "Simulation on recent samples",
+      "loading": "Simulating…",
+      "error": "Could not simulate: {{message}}",
+      "noSamples": "No recent samples yet; saving will have no events to validate.",
+      "pickOrg": "Pick an organization in the top filter to simulate on its samples.",
+      "summary_one": "{{count}} recent sample: {{ok}} normalized, {{failed}} failed.",
+      "summary_other": "{{count}} recent samples: {{ok}} normalized, {{failed}} failed."
+    }
   },
   "versionsTable": {
     "authorUnknown": "System",
@@ -401,16 +565,22 @@
       "createdAt": "Created at"
     },
     "rollback": {
-      "messageTooShort": "The message must be at least 10 characters long.",
-      "success": "Rolled back to v{{version}}.",
-      "error": "Rollback failed.",
-      "errorTitle": "Rollback error",
-      "confirmTitle": "Make v{{version}} the current version?",
-      "confirmDescription": "This action will promote v{{version}} to the current version of the mapping. Existing versions will not be deleted.",
+      "messageTooShort": "The message must be at least {{min}} characters.",
+      "success": "v{{version}} restored as the current version.",
+      "error": "Could not restore.",
+      "errorTitle": "Restore failed",
+      "confirmTitle": "Restore v{{version}}?",
+      "confirmDescription": "v{{version}} becomes the current version again and starts normalizing events for every organization immediately. No version is deleted.",
+      "discardsDraft": "You have unsaved changes in the editor. Restoring discards that draft; cancelling keeps it as it is.",
       "commitMessageLabel": "Commit message",
-      "commitMessagePlaceholder": "Reason for the rollback (min. 10 characters)...",
-      "confirmLabel": "Confirm rollback"
-    }
+      "commitMessagePlaceholder": "Reason for restoring (min. {{min}} characters)…",
+      "confirmLabel": "Restore v{{version}}"
+    },
+    "restore": "Restore",
+    "restoreAriaLabel": "Restore v{{version}}",
+    "compareWithCurrent": "Compare with current",
+    "compareWithCurrentAriaLabel": "Compare v{{version}} with the current version",
+    "compareNeedsTwo": "Select two versions to compare."
   },
   "diffModal": {
     "title": "Version diff",
@@ -425,7 +595,11 @@
     "removed": "Removed",
     "modified": "Modified",
     "before": "Before",
-    "after": "After"
+    "after": "After",
+    "preprocess": "Preprocessing",
+    "field": "Field",
+    "changedFieldsCaption": "Changed fields in {{target}}",
+    "alsoReordered": "The rule order also changed."
   },
   "auditTable": {
     "columns": {
@@ -447,13 +621,104 @@
     "emptyMessage": "No audit records found",
     "actions": {
       "create_version": "Version created",
-      "rollback": "Rollback",
+      "rollback": "Restore",
       "ignore_field": "Field ignored",
       "mark_mapped": "Field mapped",
       "delete_field": "Field deleted"
-    }
+    },
+    "reloadErrorTitle": "Could not refresh the audit log",
+    "showingOf_one": "{{shown}} of {{count}} entry",
+    "showingOf_other": "{{shown}} of {{count}} entries"
   },
   "jmespathInput": {
     "suggestionsAriaLabel": "JMESPath field suggestions"
+  },
+  "literalInput": {
+    "types": {
+      "unset": "(no value)",
+      "string": "Text",
+      "number": "Number",
+      "boolean": "Boolean",
+      "null": "Null",
+      "json": "JSON (list/object)"
+    },
+    "typeAriaLabel": "Value type of {{field}}",
+    "booleanAriaLabel": "Boolean value of {{field}}",
+    "unsetHint": "No value: the field is left out of the rule.",
+    "errors": {
+      "number": "Invalid number. Use digits with an optional decimal point (e.g. 2005 or 4.5).",
+      "json": "Invalid JSON.",
+      "jsonNotContainer": "Use a list [ ] or an object { }. For text, number or boolean pick that type.",
+      "numberNotFinite": "Number out of the representable range. Use a smaller value.",
+      "numberUnsafeInteger": "Integer too large to be stored exactly (limit ±9007199254740991). If you need the exact value, use the Text type."
+    }
+  },
+  "ruleActions": {
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "moveTop": "Move to top",
+    "moveBottom": "Move to bottom",
+    "duplicate": "Duplicate rule",
+    "delete": "Delete rule",
+    "shortcuts": {
+      "moveUp": "Alt+ArrowUp",
+      "moveDown": "Alt+ArrowDown",
+      "moveTop": "Alt+Shift+ArrowUp",
+      "moveBottom": "Alt+Shift+ArrowDown",
+      "duplicate": "Alt+D",
+      "delete": "Delete"
+    },
+    "shortcutHints": {
+      "moveUp": "Alt+↑",
+      "moveDown": "Alt+↓",
+      "moveTop": "Alt+Shift+↑",
+      "moveBottom": "Alt+Shift+↓",
+      "duplicate": "Alt+D",
+      "delete": "Del"
+    },
+    "unavailable": "Not available here.",
+    "noVisibleAbove": "No visible rule above (the filter hides the others).",
+    "noVisibleBelow": "No visible rule below (the filter hides the others).",
+    "alreadyFirst": "Already the first rule.",
+    "alreadyLast": "Already the last rule."
+  },
+  "bulkEdit": {
+    "title_one": "Edit {{count}} rule",
+    "title_other": "Edit {{count}} rules",
+    "keep": "Keep as is",
+    "yes": "Yes",
+    "no": "No",
+    "whenHeading": "Condition (when)",
+    "whenSet": "Apply the same condition",
+    "whenRemove": "Remove the condition",
+    "whenOverwrite_one": "{{count}} selected rule already has a condition; it will be replaced.",
+    "whenOverwrite_other": "{{count}} selected rules already have a condition; it will be replaced.",
+    "intentionalDefault": "Intentional default value",
+    "arrayBuilderSkipped_one": "{{count}} array_builder in the selection will be skipped (it has no such fields).",
+    "arrayBuilderSkipped_other": "{{count}} array_builders in the selection will be skipped (they have no such fields).",
+    "draftOnly": "Only the draft changes. You can undo, and nothing is published until you save a new version.",
+    "apply_one": "Apply to {{count}} rule",
+    "apply_other": "Apply to {{count}} rules"
+  },
+  "samplePaths": {
+    "heading_one": "Sample paths ({{count}})",
+    "heading_other": "Sample paths ({{count}})",
+    "hintEdit": "\"Use\" writes the path into the source of the open rule, or creates a new rule.",
+    "hintView": "Fields of the chosen raw event, as JMESPath.",
+    "searchPlaceholder": "Filter path or value…",
+    "searchAriaLabel": "Filter sample paths",
+    "empty": "No path matches the filter.",
+    "use": "Use",
+    "useAriaLabel": "Use path {{path}}",
+    "truncated_one": "Showing {{shown}} of {{count}} path. Filter to find the rest.",
+    "truncated_other": "Showing {{shown}} of {{count}} paths. Filter to find the rest.",
+    "types": {
+      "string": "text",
+      "number": "number",
+      "boolean": "boolean",
+      "null": "null",
+      "array": "list",
+      "object": "object"
+    }
   }
 }

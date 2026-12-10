@@ -24,6 +24,7 @@ import { EmptyState } from "@/components/ui/EmptyState/EmptyState"
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner/LoadingSpinner"
 import { JsonViewer } from "@/components/shared/JsonViewer"
 import { getMappingSamples } from "@/services/api"
+import { SamplePathBrowser } from "@/components/mappings/SamplePathBrowser"
 
 type PayloadMode = "reservoir" | "manual"
 
@@ -44,6 +45,11 @@ interface PayloadPanelProps {
    * sem provider de autenticação).
    */
   needsOrgChoice?: boolean
+  /**
+   * "Usar este caminho": recebe o JMESPath de uma folha da amostra. Ausente em
+   * modo leitura (a lista de caminhos vira só consulta).
+   */
+  onUsePath?: (path: string) => void
   className?: string
 }
 
@@ -53,6 +59,7 @@ export const PayloadPanel: React.FC<PayloadPanelProps> = ({
   eventType,
   orgId,
   needsOrgChoice = false,
+  onUsePath,
   className,
 }) => {
   const { t } = useTranslation("mappings")
@@ -106,6 +113,8 @@ export const PayloadPanel: React.FC<PayloadPanelProps> = ({
   )
 
   const headingId = useId()
+  const activeSample: Record<string, unknown> | null =
+    mode === "manual" ? parsedJson : selectedSample !== null ? samples[selectedSample] ?? null : null
 
   const handleTextChange = (value: string) => {
     setRawText(value)
@@ -150,13 +159,23 @@ export const PayloadPanel: React.FC<PayloadPanelProps> = ({
         {t("payloadPanel.heading")}
       </h2>
 
-      <Tabs value={mode} onValueChange={(v) => setMode(v as PayloadMode)}>
+      <Tabs
+        value={mode}
+        onValueChange={(v) => {
+          const next = v as PayloadMode
+          setMode(next)
+          // A simulação acompanha a aba visível: cada aba guarda o próprio evento.
+          onRawEventChange(
+            next === "manual" ? parsedJson : selectedSample !== null ? samples[selectedSample] ?? null : null,
+          )
+        }}
+      >
         <TabsList ariaLabel={t("payloadPanel.modeAriaLabel")}>
           <TabsTrigger value="reservoir">{t("payloadPanel.tabs.reservoir")}</TabsTrigger>
           <TabsTrigger value="manual">{t("payloadPanel.tabs.manual")}</TabsTrigger>
         </TabsList>
 
-        <TabsPanel value="reservoir">
+        <TabsPanel value="reservoir" keepMounted>
           {needsOrgChoice ? (
             <EmptyState
               icon={<DatabaseIcon size={32} />}
@@ -183,34 +202,44 @@ export const PayloadPanel: React.FC<PayloadPanelProps> = ({
               description={t("payloadPanel.reservoir.description")}
             />
           ) : (
+            /* A amostra é escolhida por um botão próprio; o JSON fica FORA dele
+               (antes o JsonViewer inteiro, com seus controles, morava dentro de um
+               <button> — HTML inválido e um nome acessível do tamanho do evento). */
             <ul className="flex flex-col gap-2" data-testid="reservoir-samples">
               {samples.map((sample, index) => (
-                <li key={index}>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectSample(index)}
-                    aria-pressed={selectedSample === index}
-                    className={cn(
-                      "w-full rounded-md border p-2 text-left transition-colors focus-ring",
-                      selectedSample === index
-                        ? "border-primary-500 bg-surface-tertiary"
-                        : "border-border hover:border-border-hover",
-                    )}
-                  >
-                    <span className="mb-1 block font-mono text-xs text-text-tertiary">
+                <li
+                  key={index}
+                  className={cn(
+                    "rounded-md border p-2 transition-colors",
+                    selectedSample === index ? "border-primary-500 bg-surface-tertiary" : "border-border",
+                  )}
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs text-text-tertiary">
                       {t("payloadPanel.reservoir.sampleIndex", { index: index + 1 })}
                     </span>
-                    {/* collapseLevel=1: a lista é para ESCOLHER uma amostra, não para
-                        ler o evento inteiro. O JSON completo aparece no dry-run. */}
-                    <JsonViewer data={sample} collapseLevel={1} />
-                  </button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={selectedSample === index ? "primary" : "outline"}
+                      onClick={() => handleSelectSample(index)}
+                      aria-pressed={selectedSample === index}
+                      data-testid="reservoir-sample-select"
+                    >
+                      {selectedSample === index
+                        ? t("payloadPanel.reservoir.sampleInUse")
+                        : t("payloadPanel.reservoir.useSample", { index: index + 1 })}
+                    </Button>
+                  </div>
+                  {/* collapseLevel=1: a lista é para ESCOLHER uma amostra. */}
+                  <JsonViewer data={sample} collapseLevel={1} />
                 </li>
               ))}
             </ul>
           )}
         </TabsPanel>
 
-        <TabsPanel value="manual">
+        <TabsPanel value="manual" keepMounted>
           <div className="flex flex-col gap-3">
             <Textarea
               data-testid="payload-manual-input"
@@ -240,6 +269,8 @@ export const PayloadPanel: React.FC<PayloadPanelProps> = ({
           </div>
         </TabsPanel>
       </Tabs>
+
+      {activeSample && <SamplePathBrowser sample={activeSample} onUsePath={onUsePath} />}
     </section>
   )
 }

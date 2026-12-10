@@ -100,7 +100,8 @@ def test_dispatch_due_filters_by_next_run() -> None:
         result = scheduler_tasks.dispatch_due_scheduled_queries.run()
 
     assert sorted(enqueued) == [1, 2]
-    assert result == {"dispatched": 2, "skipped": 1}
+    # ``paused`` conta os agendamentos pausados (fora do tick sem mexer em next_run).
+    assert result == {"dispatched": 2, "skipped": 1, "paused": 0}
 
 
 def test_run_scheduled_query_handles_missing_sched_id() -> None:

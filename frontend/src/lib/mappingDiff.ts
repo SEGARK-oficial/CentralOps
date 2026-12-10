@@ -1,63 +1,82 @@
 /**
- * mappingDiff — computação client-side de diff entre versões de MappingRule[].
- * Produz a mesma shape que o endpoint GET /api/mappings/{id}/versions/{a}/diff/{b}.
+ * mappingDiff — diff client-side entre duas listas de regras (e entre dois
+ * payloads v2 inteiros, com o pré-processamento).
+ *
+ * Usado na revisão antes de salvar (versão atual → rascunho) e na comparação de
+ * versões (antiga → nova), sempre no MESMO formato.
+ *
+ * Casamento de regras (por que não por `target`): dez dos 41 mappings de fábrica
+ * repetem target. Indexar por target fazia a alteração de uma das repetidas virar
+ * "Nenhuma alteração" (a última sobrescrevia as anteriores no Map). Agora:
+ *   1. casa pelo id ESTÁVEL da regra (`mappingRuleIds`) — é o caso do rascunho,
+ *      que nasce das mesmas referências da versão atual;
+ *   2. o que sobrar casa por (target, ordem de ocorrência entre as que sobraram)
+ *      — é o caso de duas versões vindas do servidor, objetos independentes;
+ *   3. o resto é adicionado/removido.
  */
 
-import type { MappingRule } from "@/types"
+import { ruleIdOf } from "@/lib/mappingRuleIds"
+import type { MappingPayload, MappingRule, PreprocessOp } from "@/types"
 
 export type RuleSnapshot = MappingRule
 
 export interface ModifiedRule {
+  /** Chave de casamento (estável dentro deste diff) — use como React key. */
+  key: string
   target: string
   before: RuleSnapshot
   after: RuleSnapshot
+  /** Campos que mudaram (ex.: ["source", "when"]), na ordem de leitura. */
+  changedFields: string[]
 }
 
 export interface MappingVersionDiff {
+  /** Só a ordem mudou (nenhuma regra entrou, saiu ou mudou). */
   reordered_only: boolean
+  /** A ordem das regras em comum mudou (pode coexistir com outras mudanças). */
+  reordered?: boolean
   added: RuleSnapshot[]
   removed: RuleSnapshot[]
   modified: ModifiedRule[]
 }
 
-/**
- * deepEqual — igualdade profunda tolerante a undefined/null.
- * Trata undefined e null como distintos para campos de regra (source, const, etc.).
- */
+export interface PreprocessDiff {
+  changed: boolean
+  before: PreprocessOp[]
+  after: PreprocessOp[]
+}
+
+export interface MappingPayloadDiff extends MappingVersionDiff {
+  preprocess: PreprocessDiff
+  /** Há qualquer diferença (regras, ordem ou pré-processamento). */
+  hasChanges: boolean
+}
+
+/** Igualdade profunda; `undefined` e `null` são distintos. */
 function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (a === null || b === null) return a === b
   if (a === undefined || b === undefined) return a === b
   if (typeof a !== typeof b) return false
   if (typeof a !== "object") return a === b
+  if (Array.isArray(a) !== Array.isArray(b)) return false
 
   const aObj = a as Record<string, unknown>
   const bObj = b as Record<string, unknown>
-
   const aKeys = Object.keys(aObj)
   const bKeys = Object.keys(bObj)
-
   if (aKeys.length !== bKeys.length) return false
-
   for (const key of aKeys) {
     if (!Object.prototype.hasOwnProperty.call(bObj, key)) return false
     if (!deepEqual(aObj[key], bObj[key])) return false
   }
-
   return true
 }
 
 /**
- * normalizeRule — projeta uma MappingRule num shape plano, com narrowing
- * por `kind` e defaults explícitos, para que `undefined` (campo ausente)
- * seja tratado como equivalente ao default documentado do backend.
- *
- * BUG-01: a versão anterior de `rulesEqual` só olhava para os campos de
- * ScalarMappingRule (source/const/default/value_map/type_cast/required) e
- * ignorava por completo ArrayBuilderRule (items/skip_null/dedup_by) e os
- * campos DSL v2 de scalar (pre_cast/fallback_source/when/
- * expected_always_default) — edições reais nesses campos apareciam como
- * "sem alterações" no SaveModal.
+ * Projeta a regra num shape plano com os defaults do backend explícitos, para
+ * `undefined` (ausente) equivaler ao default documentado. Cobre scalar (com os
+ * campos DSL v2) e array_builder.
  */
 function normalizeRule(r: MappingRule): Record<string, unknown> {
   if (r.kind === "array_builder") {
@@ -85,54 +104,129 @@ function normalizeRule(r: MappingRule): Record<string, unknown> {
   }
 }
 
-/**
- * rulesEqual — compara duas regras por todas as chaves relevantes,
- * narrowing por `kind` antes de comparar (ver `normalizeRule`).
- */
+/** Campos alterados entre duas regras, na ordem do shape normalizado. */
+export function changedRuleFields(a: MappingRule, b: MappingRule): string[] {
+  const na = normalizeRule(a)
+  const nb = normalizeRule(b)
+  const keys = [...new Set([...Object.keys(na), ...Object.keys(nb)])]
+  return keys.filter((k) => !deepEqual(na[k], nb[k]))
+}
+
 function rulesEqual(a: MappingRule, b: MappingRule): boolean {
   return deepEqual(normalizeRule(a), normalizeRule(b))
 }
 
 /**
- * computeDiff — calcula diferenças entre versão a (antes) e b (depois).
- *
- * Comportamento:
- * - added: regras em b cujo target não existe em a.
- * - removed: regras em a cujo target não existe em b.
- * - modified: regras em ambos com payload diferente (por target).
- * - reordered_only: mesmos targets, modified vazio, mas ordem difere.
+ * computeDiff — diferenças entre `a` (antes/antiga) e `b` (depois/nova).
  */
 export function computeDiff(a: MappingRule[], b: MappingRule[]): MappingVersionDiff {
-  const aByTarget = new Map<string, MappingRule>(a.map((r) => [r.target, r]))
-  const bByTarget = new Map<string, MappingRule>(b.map((r) => [r.target, r]))
+  // pairs[i] = índice em `b` casado com a[i] (ou -1).
+  const aToB = new Array<number>(a.length).fill(-1)
+  const bMatched = new Array<boolean>(b.length).fill(false)
+  const pairKey = new Array<string>(a.length).fill("")
 
-  const added: RuleSnapshot[] = []
+  // 1) id estável
+  const bIndexById = new Map<string, number>()
+  b.forEach((rule, j) => {
+    const id = ruleIdOf(rule)
+    if (!bIndexById.has(id)) bIndexById.set(id, j)
+  })
+  a.forEach((rule, i) => {
+    const id = ruleIdOf(rule)
+    const j = bIndexById.get(id)
+    if (j !== undefined && !bMatched[j]) {
+      aToB[i] = j
+      bMatched[j] = true
+      pairKey[i] = id
+    }
+  })
+
+  // 2) (target, ocorrência) entre as que sobraram
+  const occurrenceKeys = (rules: MappingRule[], skip: (i: number) => boolean) => {
+    const seen = new Map<string, number>()
+    const keys: Array<string | null> = rules.map((rule, i) => {
+      if (skip(i)) return null
+      const n = seen.get(rule.target) ?? 0
+      seen.set(rule.target, n + 1)
+      return `${rule.target}\u0000${n}`
+    })
+    return keys
+  }
+  const aKeys = occurrenceKeys(a, (i) => aToB[i] !== -1)
+  const bKeys = occurrenceKeys(b, (j) => bMatched[j])
+  const bIndexByKey = new Map<string, number>()
+  bKeys.forEach((k, j) => {
+    if (k !== null) bIndexByKey.set(k, j)
+  })
+  aKeys.forEach((k, i) => {
+    if (k === null) return
+    const j = bIndexByKey.get(k)
+    if (j !== undefined && !bMatched[j]) {
+      aToB[i] = j
+      bMatched[j] = true
+      pairKey[i] = `occ:${k}`
+    }
+  })
+
+  // 3) classificação
   const removed: RuleSnapshot[] = []
+  const modifiedByB = new Map<number, ModifiedRule>()
+  a.forEach((rule, i) => {
+    const j = aToB[i]
+    if (j === -1) {
+      removed.push(rule)
+      return
+    }
+    const after = b[j]
+    if (!rulesEqual(rule, after)) {
+      modifiedByB.set(j, {
+        key: pairKey[i],
+        target: after.target,
+        before: rule,
+        after,
+        changedFields: changedRuleFields(rule, after),
+      })
+    }
+  })
+  const added: RuleSnapshot[] = []
   const modified: ModifiedRule[] = []
+  b.forEach((rule, j) => {
+    if (!bMatched[j]) added.push(rule)
+    const mod = modifiedByB.get(j)
+    if (mod) modified.push(mod)
+  })
 
-  // Detectar adicionadas e modificadas
-  for (const [target, bRule] of bByTarget) {
-    const aRule = aByTarget.get(target)
-    if (!aRule) {
-      added.push(bRule)
-    } else if (!rulesEqual(aRule, bRule)) {
-      modified.push({ target, before: aRule, after: bRule })
+  // Ordem relativa das regras casadas: se os índices em `b` (na ordem de `a`)
+  // não forem crescentes, houve reordenação.
+  let reordered = false
+  let last = -1
+  for (const j of aToB) {
+    if (j === -1) continue
+    if (j < last) {
+      reordered = true
+      break
     }
+    last = j
   }
 
-  // Detectar removidas
-  for (const [target, aRule] of aByTarget) {
-    if (!bByTarget.has(target)) {
-      removed.push(aRule)
-    }
-  }
-
-  // reordered_only: mesmos targets, sem adicionadas/removidas/modificadas, mas ordem diferente
   const noContentChanges = added.length === 0 && removed.length === 0 && modified.length === 0
-  const aTargets = a.map((r) => r.target)
-  const bTargets = b.map((r) => r.target)
-  const orderDiffers = noContentChanges && !aTargets.every((t, i) => t === bTargets[i])
-  const reordered_only = orderDiffers
+  return { reordered_only: noContentChanges && reordered, reordered, added, removed, modified }
+}
 
-  return { reordered_only, added, removed, modified }
+/** Diff de payload v2 inteiro: regras + pré-processamento. */
+export function computePayloadDiff(
+  a: Pick<MappingPayload, "rules" | "preprocess"> | null | undefined,
+  b: Pick<MappingPayload, "rules" | "preprocess"> | null | undefined,
+): MappingPayloadDiff {
+  const rulesDiff = computeDiff(a?.rules ?? [], b?.rules ?? [])
+  const before = a?.preprocess ?? []
+  const after = b?.preprocess ?? []
+  const preprocess: PreprocessDiff = { changed: !deepEqual(before, after), before, after }
+  const hasChanges =
+    rulesDiff.added.length > 0 ||
+    rulesDiff.removed.length > 0 ||
+    rulesDiff.modified.length > 0 ||
+    Boolean(rulesDiff.reordered) ||
+    preprocess.changed
+  return { ...rulesDiff, preprocess, hasChanges }
 }

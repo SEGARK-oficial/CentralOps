@@ -22,18 +22,55 @@
       "eventType": "Tipo de evento",
       "rules": "Reglas",
       "noVersion": "sin versión",
-      "noVersionTitle": "Sin versión actual"
+      "noVersionTitle": "Sin versión actual",
+      "ocsfClass": "Clase OCSF",
+      "version": "Versión",
+      "simulation": "Simulación",
+      "noVersionExplanation": "Sin versión publicada: los eventos de este vendor y tipo van a la cuarentena hasta que alguien guarde una versión."
     },
     "editAriaLabel": "Editar mapping {{vendor}}/{{eventType}}",
     "emptyFiltered": {
       "title": "No se encontró ningún mapping con los filtros aplicados.",
       "description": "Ajuste la búsqueda o los filtros de proveedor y tipo de evento, o límpielos para ver todos los mappings.",
-      "clearFilters": "Limpiar filtros"
+      "clearFilters": "Limpiar filtros",
+      "descriptionActiveOnly": "La lista solo muestra vendors con integración activa. Busca en todos los mappings disponibles o limpia los filtros.",
+      "searchAll": "Buscar en todos los mappings"
     },
     "emptyNoActive": {
       "title": "No hay mappings para integraciones activas",
       "description": "Conecte una integración y los mappings predeterminados aparecen aquí.",
       "showAll": "Mostrar todos los disponibles"
+    },
+    "open": "Abrir",
+    "openAriaLabel": "Abrir mapping {{vendor}}/{{eventType}}",
+    "reloadError": "No se pudo actualizar la lista",
+    "drift": {
+      "title": "Campo nuevo del drift: {{path}}",
+      "found": "El mapping {{vendor}}/{{eventType}} existe.",
+      "open": "Abrir con la regla prellenada",
+      "notFound": "No hay mapping para {{vendor}}/{{eventType}}. Los mappings de vendor vienen de fábrica; pide que se agregue o usa un stream custom_json."
+    },
+    "bulk": {
+      "selected_one": "{{count}} mapping seleccionado",
+      "selected_other": "{{count}} mappings seleccionados",
+      "selectAll_one": "Seleccionar el mapping filtrado",
+      "selectAll_other": "Seleccionar los {{count}} mappings filtrados",
+      "export": "Exportar seleccionados",
+      "simulate": "Simular seleccionados",
+      "simulateNeedsOrg": "Elige una organización en el filtro superior: las muestras son por organización.",
+      "noVersionToExport": "Sin versión publicada para exportar.",
+      "exportDone_one": "{{count}} mapping exportado",
+      "exportDone_other": "{{count}} mappings exportados",
+      "simulateDone_one": "{{count}} mapping simulado",
+      "simulateDone_other": "{{count}} mappings simulados"
+    },
+    "sim": {
+      "running": "Simulando…",
+      "noVersion": "sin versión",
+      "error": "error en la simulación",
+      "noSamples": "sin muestras",
+      "result_one": "{{ok}}/{{count}} ok · {{failed}} fallo",
+      "result_other": "{{ok}}/{{count}} ok · {{failed}} fallos"
     }
   },
   "editor": {
@@ -52,7 +89,8 @@
       "before": "Agregando regla para el campo",
       "after": "detectado en el drift. Complete el campo",
       "targetField": "target",
-      "suffix": "para completar la regla."
+      "suffix": "para completar la regla.",
+      "text": "Regla nueva para el campo {{path}}, desde el drift: completa el target (campo OCSF) y guarda."
     },
     "tabsAriaLabel": "Secciones del editor de mapping",
     "tabs": {
@@ -64,7 +102,20 @@
       "title": "¿Descartar cambios?",
       "description": "Todos los cambios sin guardar se perderán. Esta acción no se puede deshacer.",
       "cancelLabel": "Seguir editando"
-    }
+    },
+    "backToList": "Volver a mappings",
+    "opensInNewTab": "(se abre en una pestaña nueva)",
+    "reloadError": "No se pudo recargar el mapping",
+    "noVersion": {
+      "title": "Este mapping aún no tiene versión publicada",
+      "description": "Los eventos de este vendor y tipo van a la cuarentena hasta que haya una versión. Edita las reglas y guarda para publicar la primera."
+    },
+    "savedVersion": "v{{version}} publicada. Ya normaliza eventos de todas las organizaciones.",
+    "savedVersionUnknown": "Nueva versión publicada.",
+    "ruleFailedGeneric_one": "Falló en {{count}} muestra.",
+    "ruleFailedGeneric_other": "Falló en {{count}} muestras.",
+    "rulePosition": "Regla {{position}}",
+    "emptyTarget": "target vacío. Indica el campo OCSF de destino."
   },
   "editorLayout": {
     "expandPayloadPanel": "Expandir panel de muestra",
@@ -84,7 +135,9 @@
       "retry": "Intentar de nuevo",
       "sampleIndex": "Muestra {{index}}",
       "pickOrgTitle": "Elige una organización",
-      "pickOrgDescription": "Las muestras se guardan por organización. Usa el filtro de arriba para elegir cuál inspeccionar."
+      "pickOrgDescription": "Las muestras se guardan por organización. Usa el filtro de arriba para elegir cuál inspeccionar.",
+      "useSample": "Usar muestra {{index}}",
+      "sampleInUse": "En uso"
     },
     "manual": {
       "inputLabel": "Pegue aquí el JSON del evento",
@@ -119,7 +172,10 @@
     "searchAriaLabel": "Buscar regla por target o source",
     "filters": {
       "required": "Obligatorias",
-      "group": "Agrupar"
+      "group": "Agrupar",
+      "groupByObject": "Agrupar por objeto OCSF",
+      "withIssues_one": "Con problemas ({{count}})",
+      "withIssues_other": "Con problemas ({{count}})"
     },
     "expandAll": "⊞ Expandir todo",
     "expandAllAriaLabel": "Expandir todas las reglas",
@@ -144,6 +200,40 @@
       "arrayBuilderHint": "Construye un array de observables OCSF",
       "loadTemplate": "Cargar plantilla OCSF…",
       "loadTemplateHint": "Precompleta las reglas obligatorias de la clase"
+    },
+    "rootGroup": "(atributos de la clase)",
+    "undo": "Deshacer",
+    "undone": "Cambio deshecho.",
+    "deleted_one": "Regla {{target}} eliminada del borrador.",
+    "deleted_other": "{{count}} reglas eliminadas del borrador.",
+    "duplicated_one": "Regla duplicada en el borrador.",
+    "duplicated_other": "{{count}} reglas duplicadas en el borrador.",
+    "templateLoaded": "Plantilla cargada en el borrador.",
+    "pathApplied": "{{path}} aplicado como source de {{target}}.",
+    "pathNewRule": "Nueva regla creada con source {{path}}. Completa el target.",
+    "bulk": {
+      "selected_one": "{{count}} regla seleccionada",
+      "selected_other": "{{count}} reglas seleccionadas",
+      "selectAll_one": "Seleccionar la regla",
+      "selectAll_other": "Seleccionar las {{count}} reglas",
+      "selectFiltered_one": "Seleccionar la regla filtrada",
+      "selectFiltered_other": "Seleccionar las {{count}} reglas filtradas",
+      "edit": "Editar en lote…",
+      "moveTop": "Mover al inicio",
+      "moveBottom": "Mover al final",
+      "duplicate": "Duplicar",
+      "delete": "Eliminar",
+      "onlyArrayBuilders": "La selección solo tiene array_builders; condición, obligatoria y type_cast no se aplican a ellos.",
+      "deleteConfirmTitle_one": "¿Eliminar {{count}} regla del borrador?",
+      "deleteConfirmTitle_other": "¿Eliminar {{count}} reglas del borrador?",
+      "deleteConfirmDescription_one": "La regla sale del borrador. Puedes deshacer enseguida; nada cambia en el mapping hasta guardar una nueva versión.",
+      "deleteConfirmDescription_other": "Las {{count}} reglas salen del borrador. Puedes deshacer enseguida; nada cambia en el mapping hasta guardar una nueva versión.",
+      "edited_one": "{{count}} regla modificada en el borrador.",
+      "edited_other": "{{count}} reglas modificadas en el borrador.",
+      "movedTop_one": "{{count}} regla movida al inicio.",
+      "movedTop_other": "{{count}} reglas movidas al inicio.",
+      "movedBottom_one": "{{count}} regla movida al final.",
+      "movedBottom_other": "{{count}} reglas movidas al final."
     }
   },
   "ruleRow": {
@@ -164,11 +254,6 @@
     "typeCastNone": "Ninguno",
     "moveUp": "Mover regla hacia arriba",
     "moveDown": "Mover regla hacia abajo",
-    "removeConfirm": {
-      "title": "¿Eliminar regla?",
-      "before": "La regla",
-      "after": "se eliminará de este mapping. Esta acción no se puede deshacer."
-    },
     "sections": {
       "identification": "Identificación",
       "valueOrigin": "Origen del valor",
@@ -179,7 +264,10 @@
     "fields": {
       "source": "source (JMESPath)",
       "defaultOptional": "default (opcional)",
-      "valueMapOptional": "value_map (JSON opcional)"
+      "valueMapOptional": "value_map (JSON opcional)",
+      "target": "target (campo OCSF)",
+      "const": "Valor constante",
+      "fallbackSource": "fallback_source (opcional)"
     },
     "placeholders": {
       "target": "ej.: event.action",
@@ -215,6 +303,12 @@
       },
       "required": {
         "description": "Si está marcado y el valor queda null, el evento va a cuarentena, no al SIEM."
+      },
+      "fallbackSource": {
+        "description": "Rutas alternativas, probadas en orden cuando el source no resuelve."
+      },
+      "preCast": {
+        "description": "Se ejecuta ANTES de value_map (p. ej. lowercase para coincidir con las claves del mapa)."
       }
     },
     "castSignatureTitle": "{{description}}. Firma: {{signature}}",
@@ -225,6 +319,30 @@
     "whenCondition": {
       "label": "Condición (when)",
       "description": "Si da false, la regla se omite. A diferencia de default, el campo no sale."
+    },
+    "expandRuleNamed": "Abrir regla {{target}} (posición {{position}})",
+    "collapseRuleNamed": "Cerrar regla {{target}} (posición {{position}})",
+    "actionsLabel": "Acciones de la regla {{target}} (posición {{position}})",
+    "selectRule": "Seleccionar regla {{target}} (posición {{position}})",
+    "noSource": "(sin source)",
+    "whenChip": "condicional",
+    "whenLabel": "when:",
+    "fallbackLabel": "fallback_source:",
+    "preCastLabel": "pre_cast:",
+    "itemsLabel": "items:",
+    "invalidField": "campo inválido",
+    "failedInSimulation": "falló en la simulación",
+    "alwaysDefault": "siempre en default",
+    "errorLabel": "{{field}} de {{target}}",
+    "valueMapNotObject": "value_map debe ser un objeto JSON {\"original\": \"mapeado\"}.",
+    "targetHint": "Empieza a escribir: las sugerencias vienen de los campos OCSF que usan los mappings de fábrica.",
+    "fallbackHint": "Un JMESPath por línea, probados en orden cuando el source viene vacío.",
+    "effect": {
+      "label": "En la muestra:",
+      "absent": "campo ausente en el envelope (la regla no escribió nada)",
+      "noSimulation": "Elige una muestra para ver el valor que produce esta regla.",
+      "sharedTarget_one": "Otra regla escribe el mismo campo; vale la última que resuelva.",
+      "sharedTarget_other": "Otras {{count}} reglas escriben el mismo campo; vale la última que resuelva."
     }
   },
   "arrayBuilder": {
@@ -257,10 +375,10 @@
     "existsSourceAriaLabel": "JMESPath para exists",
     "equalsSourceAriaLabel": "JMESPath para equals.source",
     "equalsValueAriaLabel": "Valor literal para equals.value",
-    "equalsValuePlaceholder": "ej.: high (o 4 para entero)",
+    "equalsValuePlaceholder": "p. ej. high",
     "inSourceAriaLabel": "JMESPath para in.source",
     "inValuesAriaLabel": "Valores para in.values (uno por línea)",
-    "inValuesHint": "Un valor por línea. Los números se detectan automáticamente.",
+    "inValuesHint": "Un valor por línea. 4, true y null se vuelven número, booleano y nulo; usa comillas (\"4\") para texto.",
     "operators": {
       "exists": {
         "label": "exists: el campo existe en el payload",
@@ -278,7 +396,11 @@
         "label": "not: niega la subcondición",
         "description": "Niega la subcondición. Útil para expresar \"el campo no existe\" o \"el valor no es X\"."
       }
-    }
+    },
+    "remove": "Quitar",
+    "removeSubCondition": "Quitar subcondición",
+    "equalsValueField": "valor de equals",
+    "errorLabel": "condición de {{rule}}"
   },
   "preprocessEditor": {
     "heading": "Preprocesamiento",
@@ -326,7 +448,9 @@
     "description": "Null en el 100% de las muestras. Revise el JMESPath o márquelo como intencional.",
     "noWarnings": "Sin avisos.",
     "hitRatio": "{{hitCount}}/{{sampleSize}} muestras cayeron en el default",
-    "markIntentional": "Marcar como intencional"
+    "markIntentional": "Marcar como intencional",
+    "descriptionView": "Null en todas las muestras simuladas. Revisa el JMESPath; para marcarlo como intencional, edita las reglas.",
+    "markIntentionalAriaLabel": "Marcar {{target}} como default intencional"
   },
   "envelopePreview": {
     "heading": "Envelope normalizado",
@@ -340,7 +464,17 @@
     "empty": {
       "title": "Proporcione una muestra para ver la normalización.",
       "description": "Elige una muestra en el panel Payload o pega un evento en modo Manual."
-    }
+    },
+    "sourceSelected": "Envelope de la muestra seleccionada (1 evento).",
+    "sourceReservoir": "Envelope de la muestra más reciente del reservoir (1 evento). La estadística sobre varias muestras aparece al guardar.",
+    "staleResult": "El envelope de abajo es de la simulación anterior y no refleja el borrador actual.",
+    "staleLabel": "Desactualizado: simulación anterior",
+    "focusedField": "Campo en foco:",
+    "focusedAbsent": "ausente en el envelope",
+    "openRule": "Abrir regla",
+    "openRuleAriaLabel": "Abrir la regla {{target}}",
+    "moreFailures_one": "Y {{count}} regla más con fallo (filtra por \"Con problemas\").",
+    "moreFailures_other": "Y {{count}} reglas más con fallo (filtra por \"Con problemas\")."
   },
   "templatePicker": {
     "title": "Cargar plantilla OCSF",
@@ -365,10 +499,11 @@
     "unknownError": "Error desconocido al guardar.",
     "highFailRate": {
       "title": "Alto índice de fallas en la simulación",
-      "description": "Más del 50% de las muestras fallan con estas reglas. Considere revisarlas antes de guardar."
+      "description_one": "{{failed}} de {{count}} muestra reciente falla con estas reglas. Revisa antes de guardar.",
+      "description_other": "{{failed}} de {{count}} muestras recientes fallan con estas reglas. Revisa antes de guardar."
     },
     "saveErrorTitle": "Error al guardar",
-    "diffSummary": "Resumen de cambios (v{{version}} → nueva)",
+    "diffSummary": "Resumen de los cambios ({{from}} → nueva)",
     "viewFullDiff": "Ver diff completo",
     "noChanges": "Sin cambios respecto a la versión actual.",
     "diffAdded_one": "{{count}} agregada",
@@ -381,7 +516,36 @@
     "commitMessageLabel": "Mensaje del commit",
     "commitMessagePlaceholder": "Describa lo que cambió en esta versión...",
     "confirmSave": "Guardar nueva versión",
-    "diffVersionLabel": "v{{version}} → nueva"
+    "diffVersionLabel": "{{from}} → nueva",
+    "noVersion": "sin versión",
+    "diffPreprocess": "preprocesamiento modificado",
+    "scope": {
+      "title": "Alcance",
+      "description": "Pasa a normalizar eventos de todas las organizaciones inmediatamente."
+    },
+    "conflict": {
+      "title": "Otra persona publicó una versión mientras editabas",
+      "description": "No se guardó nada y tu borrador sigue aquí. Recarga la versión actual para ver qué cambió respecto a tu borrador antes de guardar de nuevo.",
+      "reload": "Recargar la versión actual y ver las diferencias",
+      "reloaded": "Versión actual recargada ({{version}}). El resumen y el diff ahora comparan tu borrador con ella.",
+      "reloadFailed": "No se pudo recargar la versión actual. Tu borrador sigue aquí; inténtalo de nuevo.",
+      "reloadUnchanged": "La recarga no trajo una versión nueva: el servidor sigue informando la misma versión. Inténtalo de nuevo en unos instantes.",
+      "retryReload": "Intentar recargar de nuevo"
+    },
+    "openInvalidRule": "Abrir regla {{position}}",
+    "blocked": {
+      "title_one": "Corrige {{count}} campo antes de guardar",
+      "title_other": "Corrige {{count}} campos antes de guardar"
+    },
+    "stat": {
+      "heading": "Simulación en las muestras recientes",
+      "loading": "Simulando…",
+      "error": "No se pudo simular: {{message}}",
+      "noSamples": "Aún no hay muestras recientes; al guardar no habrá eventos para validar.",
+      "pickOrg": "Elige una organización en el filtro superior para simular en sus muestras.",
+      "summary_one": "{{count}} muestra reciente: {{ok}} normalizada, {{failed}} con fallo.",
+      "summary_other": "{{count}} muestras recientes: {{ok}} normalizadas, {{failed}} con fallo."
+    }
   },
   "versionsTable": {
     "authorUnknown": "Sistema",
@@ -401,16 +565,22 @@
       "createdAt": "Creado el"
     },
     "rollback": {
-      "messageTooShort": "El mensaje debe tener al menos 10 caracteres.",
-      "success": "Rollback a v{{version}} completado.",
-      "error": "El rollback falló.",
-      "errorTitle": "Error en el rollback",
-      "confirmTitle": "¿Hacer que v{{version}} sea la versión actual?",
-      "confirmDescription": "Esta acción promoverá la v{{version}} como versión vigente del mapping. Las versiones existentes no se eliminarán.",
+      "messageTooShort": "El mensaje debe tener al menos {{min}} caracteres.",
+      "success": "v{{version}} restaurada como versión actual.",
+      "error": "No se pudo restaurar.",
+      "errorTitle": "Error al restaurar",
+      "confirmTitle": "¿Restaurar la v{{version}}?",
+      "confirmDescription": "La v{{version}} vuelve a ser la versión actual y pasa a normalizar eventos de todas las organizaciones inmediatamente. No se elimina ninguna versión.",
+      "discardsDraft": "Tienes cambios sin guardar en el editor. Restaurar descarta ese borrador; cancelar lo mantiene como está.",
       "commitMessageLabel": "Mensaje del commit",
-      "commitMessagePlaceholder": "Motivo del rollback (mín. 10 caracteres)...",
-      "confirmLabel": "Confirmar rollback"
-    }
+      "commitMessagePlaceholder": "Motivo de la restauración (mín. {{min}} caracteres)…",
+      "confirmLabel": "Restaurar v{{version}}"
+    },
+    "restore": "Restaurar",
+    "restoreAriaLabel": "Restaurar la v{{version}}",
+    "compareWithCurrent": "Comparar con la actual",
+    "compareWithCurrentAriaLabel": "Comparar la v{{version}} con la versión actual",
+    "compareNeedsTwo": "Selecciona dos versiones para comparar."
   },
   "diffModal": {
     "title": "Diff de versiones",
@@ -425,7 +595,11 @@
     "removed": "Eliminadas",
     "modified": "Modificadas",
     "before": "Antes",
-    "after": "Después"
+    "after": "Después",
+    "preprocess": "Preprocesamiento",
+    "field": "Campo",
+    "changedFieldsCaption": "Campos modificados en {{target}}",
+    "alsoReordered": "El orden de las reglas también cambió."
   },
   "auditTable": {
     "columns": {
@@ -447,13 +621,104 @@
     "emptyMessage": "No se encontraron registros de auditoría",
     "actions": {
       "create_version": "Versión creada",
-      "rollback": "Rollback",
+      "rollback": "Restauración",
       "ignore_field": "Campo ignorado",
       "mark_mapped": "Campo mapeado",
       "delete_field": "Campo eliminado"
-    }
+    },
+    "reloadErrorTitle": "No se pudo actualizar la auditoría",
+    "showingOf_one": "{{shown}} de {{count}} registro",
+    "showingOf_other": "{{shown}} de {{count}} registros"
   },
   "jmespathInput": {
     "suggestionsAriaLabel": "Sugerencias de campos JMESPath"
+  },
+  "literalInput": {
+    "types": {
+      "unset": "(sin valor)",
+      "string": "Texto",
+      "number": "Número",
+      "boolean": "Booleano",
+      "null": "Nulo (null)",
+      "json": "JSON (lista/objeto)"
+    },
+    "typeAriaLabel": "Tipo del valor de {{field}}",
+    "booleanAriaLabel": "Valor booleano de {{field}}",
+    "unsetHint": "Sin valor: el campo queda fuera de la regla.",
+    "errors": {
+      "number": "Número inválido. Usa dígitos con punto decimal opcional (p. ej. 2005 o 4.5).",
+      "json": "JSON inválido.",
+      "jsonNotContainer": "Usa una lista [ ] o un objeto { }. Para texto, número o booleano elige ese tipo.",
+      "numberNotFinite": "Número fuera del rango representable. Usa un valor menor.",
+      "numberUnsafeInteger": "Entero demasiado grande para guardarse con exactitud (límite ±9007199254740991). Si necesitas el valor exacto, usa el tipo Texto."
+    }
+  },
+  "ruleActions": {
+    "moveUp": "Mover arriba",
+    "moveDown": "Mover abajo",
+    "moveTop": "Mover al inicio",
+    "moveBottom": "Mover al final",
+    "duplicate": "Duplicar regla",
+    "delete": "Eliminar regla",
+    "shortcuts": {
+      "moveUp": "Alt+ArrowUp",
+      "moveDown": "Alt+ArrowDown",
+      "moveTop": "Alt+Shift+ArrowUp",
+      "moveBottom": "Alt+Shift+ArrowDown",
+      "duplicate": "Alt+D",
+      "delete": "Delete"
+    },
+    "shortcutHints": {
+      "moveUp": "Alt+↑",
+      "moveDown": "Alt+↓",
+      "moveTop": "Alt+Shift+↑",
+      "moveBottom": "Alt+Shift+↓",
+      "duplicate": "Alt+D",
+      "delete": "Supr"
+    },
+    "unavailable": "No disponible aquí.",
+    "noVisibleAbove": "No hay regla visible arriba (el filtro oculta las demás).",
+    "noVisibleBelow": "No hay regla visible abajo (el filtro oculta las demás).",
+    "alreadyFirst": "Ya es la primera regla.",
+    "alreadyLast": "Ya es la última regla."
+  },
+  "bulkEdit": {
+    "title_one": "Editar {{count}} regla",
+    "title_other": "Editar {{count}} reglas",
+    "keep": "Mantener como está",
+    "yes": "Sí",
+    "no": "No",
+    "whenHeading": "Condición (when)",
+    "whenSet": "Aplicar la misma condición",
+    "whenRemove": "Quitar la condición",
+    "whenOverwrite_one": "{{count}} regla seleccionada ya tiene condición; será reemplazada.",
+    "whenOverwrite_other": "{{count}} reglas seleccionadas ya tienen condición; será reemplazada.",
+    "intentionalDefault": "Valor por defecto intencional",
+    "arrayBuilderSkipped_one": "{{count}} array_builder de la selección se omitirá (no tiene esos campos).",
+    "arrayBuilderSkipped_other": "{{count}} array_builders de la selección se omitirán (no tienen esos campos).",
+    "draftOnly": "Solo cambia el borrador. Se puede deshacer y nada se publica hasta guardar una nueva versión.",
+    "apply_one": "Aplicar a {{count}} regla",
+    "apply_other": "Aplicar a {{count}} reglas"
+  },
+  "samplePaths": {
+    "heading_one": "Rutas de la muestra ({{count}})",
+    "heading_other": "Rutas de la muestra ({{count}})",
+    "hintEdit": "\"Usar\" escribe la ruta en el source de la regla abierta, o crea una regla nueva.",
+    "hintView": "Campos del evento bruto elegido, como JMESPath.",
+    "searchPlaceholder": "Filtrar ruta o valor…",
+    "searchAriaLabel": "Filtrar rutas de la muestra",
+    "empty": "Ninguna ruta coincide con el filtro.",
+    "use": "Usar",
+    "useAriaLabel": "Usar la ruta {{path}}",
+    "truncated_one": "Mostrando {{shown}} de {{count}} ruta. Filtra para encontrar el resto.",
+    "truncated_other": "Mostrando {{shown}} de {{count}} rutas. Filtra para encontrar el resto.",
+    "types": {
+      "string": "texto",
+      "number": "número",
+      "boolean": "booleano",
+      "null": "nulo",
+      "array": "lista",
+      "object": "objeto"
+    }
   }
 }

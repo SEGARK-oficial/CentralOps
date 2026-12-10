@@ -1,349 +1,487 @@
+/**
+ * /pipeline-health — o operador do SOC precisa saber em segundos se a coleta
+ * está em dia, quais integrações e destinos exigem ação, por quê, e chegar ao
+ * erro ou aos registros.
+ *
+ * Composição (revisão de UI/UX, seção 8, "Composição-alvo"):
+ *   1. Cabeçalho: organização, "Dados de HH:MM:SS" (do `cached_at` do
+ *      servidor), "atualiza a cada 60 s", Atualizar (integrações E destinos).
+ *   2. Faixa-resumo: frase-veredito + contadores que são os filtros.
+ *   3. "Exigem atenção": severidade, depois atraso; inclui destinos.
+ *   4. Drawer por etapas (Coleta → Normalização → Quarentena → Entrega).
+ *   5. "Todas as integrações": tabela densa e ordenável.
+ *   6. "Destinos": tabela pelo endpoint em lote, sempre visível.
+ * Filtros, organização, busca e item aberto vivem na URL.
+ */
 import type React from "react"
-import { useCallback, useEffect, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useCallback, useId, useMemo } from "react"
+import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { ActivityIcon, RefreshCwIcon, ServerIcon } from "lucide-react"
+import { ActivityIcon, RefreshCwIcon } from "lucide-react"
 import * as api from "@/services/api"
-import type { Integration, IntegrationPipelineHealth, PipelineHealthStatus } from "@/types"
-import { DestinationHealthGrid } from "@/components/health/DestinationHealthGrid"
-import { HealthBadge } from "@/components/health/HealthBadge"
-import { formatLag } from "@/components/health/MetricsGrid"
-import { Badge } from "@/components/ui/Badge/Badge"
+import { useAuth } from "@/contexts/AuthContext"
 import { Button } from "@/components/ui/Button/Button"
-import { Card } from "@/components/ui/Card/Card"
+import { BulkActionBar } from "@/components/ui/BulkActionBar/BulkActionBar"
 import EmptyState from "@/components/ui/EmptyState/EmptyState"
 import { ErrorState } from "@/components/ui/ErrorState"
+import { HelpTooltip } from "@/components/ui/HelpTooltip"
+import { Input } from "@/components/ui/Input/Input"
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner/LoadingSpinner"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { PageHeader } from "@/components/ui/PageHeader/PageHeader"
-import { cn } from "@/lib/utils"
-import { formatDateTime } from "@/lib/intl"
+import { Select } from "@/components/ui/Select/Select"
+import { useAsyncResource } from "@/hooks/useAsyncResource"
+import { useBulkSelection } from "@/hooks/useBulkSelection"
+import { enumListParam, optionalStringParam, stringParam, useUrlState } from "@/hooks/useUrlState"
+import { formatDateTime, formatNumber } from "@/lib/intl"
+import {
+  ATTENTION_STATES,
+  buildDestinationRow,
+  buildIntegrationRow,
+  compareBySeverity,
+  isCollectingIntegration,
+  parseIntegrationKey,
+  integrationKey,
+  type AttentionRow,
+  type DestinationRow,
+  type IntegrationRow,
+} from "@/components/health/pipelineHealthModel"
+import { PipelineSummaryStrip, SUMMARY_FILTERS, type SummaryFilter } from "@/components/health/PipelineSummaryStrip"
+import { AttentionTable, DestinationsTable, IntegrationsTable } from "@/components/health/PipelineTables"
+import { IntegrationHealthDrawer } from "@/components/health/IntegrationHealthDrawer"
+import { usePipelineBulkActions } from "@/components/health/usePipelineBulkActions"
 
-/**
- * Health sintético para integrações ainda sem dados de coleta: assim elas
- * permanecem visíveis na grade (status 'unknown') em vez de sumirem da tela.
- */
-function buildUnknownHealth(integrationId: number): IntegrationPipelineHealth {
-  return {
-    integration_id: integrationId,
-    status: "unknown",
-    events_per_minute: null,
-    lag_seconds: null,
-    // Integração sem dado de coleta não tem atraso MEDÍVEL — `null` faz a linha
-    // sumir do card, em vez de afirmar "em dia" com um zero.
-    watermark_lag_seconds: null,
-    backlog_detected: false,
-    last_error: null,
-    last_success_at: null,
-    mapped_field_ratio: null,
-    drift_count_24h: 0,
-    quarantine_count_24h: 0,
-    cached_at: "",
-  }
-}
+/** Cadência do auto-refresh — igual ao cache do servidor (60 s). */
+export const PIPELINE_POLL_MS = 60_000
 
-type FilterTab = "all" | "healthy" | "problem"
-
-interface HealthCardProps {
-  integration: Integration
-  health: IntegrationPipelineHealth
-}
-
-const HealthCard: React.FC<HealthCardProps> = ({ integration, health }) => {
-  const { t } = useTranslation("dashboard")
-  const navigate = useNavigate()
-  return (
-    <Card padding="md" className="flex flex-col gap-4">
-      {/* Nome numa linha inteira, selos na de baixo: com dois selos ao lado, o
-          nome truncava em "Firewall bo…" — e o card existe para identificar
-          QUAL integração está com problema. */}
-      <div>
-        {/* LAY-27: truncate sem title deixa o nome cortado ilegível. */}
-        <h3 className="truncate font-semibold text-text" title={integration.name}>
-          {integration.name}
-        </h3>
-        <p className="truncate font-mono text-xs text-text-tertiary" title={integration.organization_name || undefined}>
-          {integration.organization_name || "—"}
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-1">
-          {/* Backlog não é o mesmo que "não saudável": o coletor está coletando,
-              só não está dando conta. Badge própria, ao lado do status. */}
-          {health.backlog_detected && (
-            <Badge
-              variant="warning"
-              size="sm"
-              title={t("pipelineHealthPage.card.backlogTitle")}
-              data-testid={`health-backlog-${integration.id}`}
-            >
-              {t("pipelineHealthPage.card.backlog")}
-            </Badge>
-          )}
-          <HealthBadge status={health.status} size="sm" />
-        </div>
-      </div>
-
-      {/* O número é o conteúdo: a vazão em Archivo grande, a unidade em mono ao
-          lado. O resto do card é contexto e fica um degrau abaixo. */}
-      <div className="flex items-baseline gap-1.5">
-        <span className="font-display text-3xl leading-none text-text">
-          {health.events_per_minute !== null ? String(health.events_per_minute) : "—"}
-        </span>
-        <span className="font-mono text-[11px] uppercase tracking-[0.1em] text-text-tertiary">
-          {t("pipelineHealthPage.card.eventsPerMinute")}
-        </span>
-      </div>
-
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-xs">
-        {/* Dois atrasos, dois nomes. "Última coleta" responde quando o coletor
-            rodou; "Atraso dos dados" responde de quando é o dado. Foi por só
-            existir o primeiro que um coletor 15h atrasado passou por saudável. */}
-        <dt className="text-text-tertiary" title={t("pipelineHealthPage.card.lastCollectionTitle")}>
-          {t("pipelineHealthPage.card.lastCollection")}
-        </dt>
-        <dd className="text-right text-text" data-testid={`health-last-collection-${integration.id}`}>
-          {formatLag(health.lag_seconds, t)}
-        </dd>
-
-        {/* Ausente (`null`, ou campo que a API antiga nem manda) = não medível ⇒
-            a linha inteira some. Nunca "0" nem "—" aqui: os dois se leem como
-            "em dia". */}
-        {health.watermark_lag_seconds != null && (
-          <>
-            <dt className="text-text-tertiary" title={t("pipelineHealthPage.card.dataLagTitle")}>
-              {t("pipelineHealthPage.card.dataLag")}
-            </dt>
-            <dd className="text-right text-text" data-testid={`health-data-lag-${integration.id}`}>
-              {formatLag(health.watermark_lag_seconds, t)}
-            </dd>
-          </>
-        )}
-
-        <dt className="text-text-tertiary">{t("pipelineHealthPage.card.drift24h")}</dt>
-        <dd className="text-right text-text">{String(health.drift_count_24h)}</dd>
-
-        <dt className="text-text-tertiary">{t("pipelineHealthPage.card.quarantine24h")}</dt>
-        <dd className="text-right text-text">{String(health.quarantine_count_24h)}</dd>
-      </dl>
-
-      <Button
-        variant="outline"
-        size="sm"
-        className="mt-auto"
-        onClick={() => navigate(`/integrations/${integration.id}`)}
-      >
-        {t("common:actions.details")}
-      </Button>
-    </Card>
-  )
-}
+const timeOpts = { hour: "2-digit", minute: "2-digit", second: "2-digit" } as const
 
 const PipelineHealthPage: React.FC = () => {
   const { t } = useTranslation("dashboard")
-  const [integrations, setIntegrations] = useState<Integration[]>([])
-  const [healthMap, setHealthMap] = useState<Map<number, IntegrationPipelineHealth>>(new Map())
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [filterTab, setFilterTab] = useState<FilterTab>("all")
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
-  const [showDestinations, setShowDestinations] = useState(false)
+  const { user, hasPermission } = useAuth()
+  const isAdmin = user?.role === "admin"
+  const canReadDestinations = hasPermission("destination.read")
+  const canTest = hasPermission("integration.write")
+  const canPause = hasPermission("integration.pause")
 
-  const load = useCallback(async () => {
-    setIsLoading(true)
-    setError(null)
-    try {
-      const list = await api.listIntegrations()
-      setIntegrations(list)
+  const allTableId = useId()
+  const destinationsId = useId()
 
-      // Attempt bulk endpoint first; fall back to parallel individual requests.
-      let healthItems: IntegrationPipelineHealth[]
-      try {
-        healthItems = await api.listPipelineHealth()
-      } catch {
-        const results = await Promise.allSettled(
-          list.map((i) => api.getIntegrationPipelineHealth(i.id)),
-        )
-        healthItems = results
-          .filter((r): r is PromiseFulfilledResult<IntegrationPipelineHealth> => r.status === "fulfilled")
-          .map((r) => r.value)
-      }
+  const [url, setUrl] = useUrlState({
+    org: optionalStringParam(),
+    status: enumListParam(SUMMARY_FILTERS),
+    q: stringParam(),
+    open: optionalStringParam({ history: "push" }),
+  })
+  const orgId = url.org != null && /^\d+$/.test(url.org) ? Number(url.org) : null
 
-      const map = new Map<number, IntegrationPipelineHealth>()
-      for (const item of healthItems) {
-        map.set(item.integration_id, item)
-      }
-      setHealthMap(map)
-      setUpdatedAt(new Date())
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t("pipelineHealthPage.loadHealthError"))
-    } finally {
-      setIsLoading(false)
-    }
-  }, [t])
+  // ── Dados (três leituras independentes; erro numa não apaga as outras) ────
+  const integrations = useAsyncResource(() => api.listIntegrations(), [], { pollIntervalMs: PIPELINE_POLL_MS })
+  const health = useAsyncResource((signal) => api.listPipelineHealthBatch({ signal }), [], {
+    pollIntervalMs: PIPELINE_POLL_MS,
+  })
+  const destinations = useAsyncResource(
+    async (signal) => {
+      const [healthRes, listRes] = await Promise.allSettled([
+        api.listDestinationsHealth({ signal }),
+        api.listDestinations({ include_disabled: true }, { signal }),
+      ])
+      if (healthRes.status === "rejected") throw healthRes.reason
+      const orgById = new Map<string, number | null>(
+        listRes.status === "fulfilled" ? listRes.value.map((d) => [d.id, d.organization_id]) : [],
+      )
+      return { items: healthRes.value.items ?? [], orgById, orgKnown: listRes.status === "fulfilled" }
+    },
+    [],
+    { enabled: canReadDestinations, pollIntervalMs: PIPELINE_POLL_MS },
+  )
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  // ── Linhas ────────────────────────────────────────────────────────────────
+  const allRows = useMemo<IntegrationRow[]>(() => {
+    const healthById = new Map((health.data?.items ?? []).map((h) => [h.integration_id, h]))
+    const readError = health.data ? null : (health.error?.message ?? null)
+    return (integrations.data ?? [])
+      .filter(isCollectingIntegration)
+      .map((i) => buildIntegrationRow(i, health.data ? (healthById.get(i.id) ?? null) : null, readError))
+  }, [health.data, health.error, integrations.data])
 
-  // Resolve o health de cada integração: usa o real quando existe, senão
-  // 'unknown' sintético — garantindo que nenhuma integração desapareça.
-  const resolveHealth = (integrationId: number): IntegrationPipelineHealth =>
-    healthMap.get(integrationId) ?? buildUnknownHealth(integrationId)
+  const orgOptions = useMemo(() => {
+    const byId = new Map<number, string>()
+    for (const r of allRows) byId.set(r.organizationId, r.organizationName || `#${r.organizationId}`)
+    return [...byId.entries()].sort((a, b) => a[1].localeCompare(b[1])).map(([value, label]) => ({ value: String(value), label }))
+  }, [allRows])
+  const orgNameById = useMemo(() => new Map(orgOptions.map((o) => [Number(o.value), o.label])), [orgOptions])
 
-  const statuses = integrations.map((i) => resolveHealth(i.id).status)
-  const counts = {
-    healthy: statuses.filter((s) => s === "healthy").length,
-    degraded: statuses.filter((s) => s === "degraded").length,
-    unhealthy: statuses.filter((s) => s === "unhealthy").length,
-    unknown: statuses.filter((s) => s === "unknown").length,
+  const scopedRows = useMemo(
+    () => (orgId == null ? allRows : allRows.filter((r) => r.organizationId === orgId)),
+    [allRows, orgId],
+  )
+
+  const destinationRows = useMemo<DestinationRow[]>(() => {
+    const data = destinations.data
+    if (!data) return []
+    return data.items
+      .map((d) => buildDestinationRow(d, data.orgById.get(d.destination_id) ?? null))
+      .filter((d) => orgId == null || !data.orgKnown || d.organizationId == null || d.organizationId === orgId)
+      .sort((a, b) => a.stateRank - b.stateRank || a.name.localeCompare(b.name))
+  }, [destinations.data, orgId])
+
+  const destinationOrgLabel = useCallback(
+    (row: DestinationRow) =>
+      row.organizationId == null
+        ? t("pipelineHealthPage.values.global")
+        : (orgNameById.get(row.organizationId) ?? `#${row.organizationId}`),
+    [orgNameById, t],
+  )
+
+  const counts = useMemo(() => {
+    const c: Record<SummaryFilter, number> = { unhealthy: 0, degraded: 0, no_reading: 0, paused: 0, awaiting: 0, destinations: 0 }
+    for (const r of scopedRows) if (r.state !== "healthy") c[r.state] += 1
+    c.destinations = destinationRows.filter((d) => d.problem).length
+    return c
+  }, [destinationRows, scopedRows])
+  const attentionCount = scopedRows.filter((r) => ATTENTION_STATES.has(r.state)).length
+  const healthyCount = scopedRows.filter((r) => r.state === "healthy").length
+
+  const attentionRows = useMemo<AttentionRow[]>(
+    () =>
+      [...scopedRows.filter((r) => ATTENTION_STATES.has(r.state)), ...destinationRows.filter((d) => d.problem)].sort(
+        compareBySeverity,
+      ),
+    [destinationRows, scopedRows],
+  )
+
+  const stateFilters = url.status.filter((s): s is Exclude<SummaryFilter, "destinations"> => s !== "destinations")
+  const destinationsOnlyProblems = url.status.includes("destinations")
+  const query = url.q.trim().toLowerCase()
+  const tableRows = useMemo(
+    () =>
+      scopedRows
+        .filter((r) => stateFilters.length === 0 || (stateFilters as string[]).includes(r.state))
+        .filter((r) => !query || r.name.toLowerCase().includes(query) || r.organizationName.toLowerCase().includes(query))
+        .sort(compareBySeverity),
+    // `stateFilters` deriva de `url.status` (identidade estável por URL).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scopedRows, url.status, query],
+  )
+  const visibleDestinationRows = destinationsOnlyProblems ? destinationRows.filter((d) => d.problem) : destinationRows
+
+  // ── Seleção e lote (só integrações) ───────────────────────────────────────
+  const rowsById = useMemo(() => new Map(allRows.map((r) => [r.id, r])), [allRows])
+  const getRowKey = useCallback((r: IntegrationRow) => r.key, [])
+  const bulk = useBulkSelection<IntegrationRow, string>({
+    visibleItems: tableRows,
+    getId: getRowKey,
+    scopeItems: scopedRows,
+  })
+  const selectedIds = useMemo(
+    () => [...bulk.selected].map(parseIntegrationKey).filter((id): id is number => id != null && rowsById.has(id)),
+    [bulk.selected, rowsById],
+  )
+  const { setSelection } = bulk
+  const keepSelected = useCallback((ids: number[]) => setSelection(ids.map(integrationKey)), [setSelection])
+
+  const refreshAll = useCallback(() => {
+    void integrations.refetch()
+    void health.refetch()
+    if (canReadDestinations) void destinations.refetch()
+  }, [canReadDestinations, destinations, health, integrations])
+
+  const bulkActions = usePipelineBulkActions({
+    selectedIds,
+    rowsById,
+    canTest,
+    canPause,
+    keepSelected,
+    onDone: refreshAll,
+  })
+
+  const attentionSelection = {
+    selectedIds: bulk.selected as ReadonlySet<string>,
+    onChange: (next: Set<string>) => bulk.setSelection(next),
+    getRowId: (r: AttentionRow) => r.key,
+    getRowLabel: (r: AttentionRow) => r.name,
+    isSelectable: (r: AttentionRow) =>
+      r.kind === "integration" ? true : { selectable: false as const, reason: t("pipelineHealthPage.bulk.destinationNotSelectable") },
+  }
+  const integrationSelection = {
+    ...bulk.tableSelection,
+    getRowLabel: (r: IntegrationRow) => r.name,
   }
 
-  const problemStatuses: PipelineHealthStatus[] = ["degraded", "unhealthy", "unknown"]
-  const problemCount = counts.degraded + counts.unhealthy + counts.unknown
+  // ── Drawer ────────────────────────────────────────────────────────────────
+  const openRow = url.open != null ? (rowsById.get(Number(url.open)) ?? null) : null
+  const openDrawer = useCallback((row: IntegrationRow) => setUrl({ open: String(row.id) }), [setUrl])
+  const closeDrawer = useCallback(() => setUrl({ open: null }, { history: "replace" }), [setUrl])
 
-  const filtered = integrations.filter((i) => {
-    const status = resolveHealth(i.id).status
-    if (filterTab === "healthy") return status === "healthy"
-    if (filterTab === "problem") return problemStatuses.includes(status)
-    return true
-  })
+  const toggleFilter = (filter: SummaryFilter) => {
+    const next = url.status.includes(filter) ? url.status.filter((s) => s !== filter) : [...url.status, filter]
+    setUrl({ status: next })
+  }
+  const clearFilters = () => setUrl({ status: [], q: "" })
+
+  // ── Estados de carga ──────────────────────────────────────────────────────
+  const isInitialLoading = integrations.isInitialLoading || (health.isInitialLoading && !health.error)
+  const isRefreshing = integrations.isRefreshing || health.isRefreshing || destinations.isRefreshing
+  const dataTime = health.data?.cached_at ? formatDateTime(health.data.cached_at, timeOpts) : null
+  const destinationProblems = canReadDestinations && destinations.data ? counts.destinations : null
+
+  const activeFilterLabels = [
+    ...stateFilters.map((s) => t(`pipelineHealthPage.counters.${s}`)),
+    ...(url.q ? [t("pipelineHealthPage.allTable.searchFilter", { q: url.q })] : []),
+  ]
+
+  const header = (
+    <PageHeader
+      icon={<ActivityIcon size={24} />}
+      title={t("pipelineHealthPage.title")}
+      actions={
+        <div className="flex flex-wrap items-center gap-3">
+          {orgOptions.length > 1 && (
+            <Select
+              label={t("pipelineHealthPage.organization.label")}
+              size="sm"
+              className="min-w-[14rem]"
+              options={[{ value: "", label: t("pipelineHealthPage.organization.all") }, ...orgOptions]}
+              value={url.org ?? ""}
+              onChange={(value) => setUrl({ org: value === "" ? null : String(value) })}
+              data-testid="pipeline-org-select"
+            />
+          )}
+          <p className="text-xs text-text-tertiary" data-testid="pipeline-data-time">
+            {dataTime ? t("pipelineHealthPage.dataAsOf", { time: dataTime }) : null}
+            {dataTime ? " · " : null}
+            {t("pipelineHealthPage.autoRefresh")}
+          </p>
+          <Button
+            variant="outline"
+            leftIcon={<RefreshCwIcon size={14} />}
+            onClick={refreshAll}
+            loading={isRefreshing}
+            aria-busy={isRefreshing}
+            data-testid="pipeline-refresh"
+          >
+            {t("common:actions.refresh")}
+          </Button>
+        </div>
+      }
+    />
+  )
+
+  if (integrations.error && !integrations.data) {
+    return (
+      <div className="space-y-6">
+        {header}
+        <ErrorState
+          title={t("pipelineHealthPage.errors.integrationsLoad")}
+          message={integrations.error.message}
+          onRetry={() => void integrations.refetch()}
+          headingLevel={2}
+        />
+      </div>
+    )
+  }
+
+  if (isInitialLoading) {
+    return (
+      <div className="space-y-6">
+        {header}
+        <LoadingSpinner size="lg" text={t("pipelineHealthPage.loading")} className="py-20" />
+      </div>
+    )
+  }
+
+  if (allRows.length === 0) {
+    return (
+      <div className="space-y-6">
+        {header}
+        <EmptyState
+          icon={<ActivityIcon size={32} />}
+          headingLevel={2}
+          title={t("pipelineHealthPage.firstUse.title")}
+          description={t("pipelineHealthPage.firstUse.description")}
+          action={
+            <Link
+              to="/integrations"
+              className="inline-flex min-h-[32px] items-center rounded-md bg-primary-600 px-3 text-sm font-medium text-text-inverse hover:bg-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+            >
+              {t("pipelineHealthPage.firstUse.action")}
+            </Link>
+          }
+        />
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        icon={<ActivityIcon size={24} />}
-        title={t("pipelineHealthPage.title")}
-        actions={
-          <div className="flex items-center gap-3">
-            {updatedAt && !isLoading && (
-              <span className="font-mono text-xs text-text-tertiary">
-                {t("pipelineHealthPage.updatedAt", {
-                  time: formatDateTime(updatedAt, { hour: "2-digit", minute: "2-digit" }),
-                })}
-              </span>
-            )}
-            <Button
-              variant="outline"
-              leftIcon={<RefreshCwIcon size={14} />}
-              onClick={() => void load()}
-              disabled={isLoading}
-              aria-busy={isLoading}
-            >
-              {t("common:actions.refresh")}
-            </Button>
-          </div>
-        }
-      />
+      {header}
 
-      {/* R2-6.4: erro no load INICIAL (nada na tela ainda) ocupa o corpo com
-          ErrorState + retry; erro num REFRESH (já tem integrações visíveis)
-          não pode apagar o que já estava na tela — vira aviso não-bloqueante
-          acima do conteúdo, com retry embutido (regra reforçada da R2). */}
-      {error && integrations.length > 0 && (
+      {/* Falha de leitura da saúde: SEM dado anterior, tudo vira "Sem leitura"
+          (nunca zeros); COM dado anterior, ele fica e o aviso diz de quando é. */}
+      {health.error && (
         <Notice
-          variant="danger"
-          title={t("pipelineHealthPage.loadError")}
-          live="assertive"
+          variant={health.data ? "warning" : "danger"}
+          title={
+            health.data
+              ? t("pipelineHealthPage.errors.healthStale", { time: dataTime ?? "" })
+              : t("pipelineHealthPage.errors.healthLoad")
+          }
           action={
-            <Button variant="ghost" size="xs" onClick={() => void load()}>
+            <Button variant="ghost" size="xs" onClick={() => void health.refetch()}>
+              {t("common:actions.retry")}
+            </Button>
+          }
+          data-testid="pipeline-health-error"
+        >
+          {health.error.message}
+        </Notice>
+      )}
+      {integrations.error && integrations.data && (
+        <Notice
+          variant="warning"
+          title={t("pipelineHealthPage.errors.integrationsStale")}
+          action={
+            <Button variant="ghost" size="xs" onClick={() => void integrations.refetch()}>
               {t("common:actions.retry")}
             </Button>
           }
         >
-          {error}
+          {integrations.error.message}
         </Notice>
       )}
 
-      {error && integrations.length === 0 && !isLoading ? (
-        <ErrorState
-          title={t("pipelineHealthPage.loadError")}
-          message={error}
-          onRetry={() => void load()}
-        />
-      ) : isLoading && integrations.length === 0 ? (
-        <LoadingSpinner size="lg" text={t("pipelineHealthPage.loading")} className="py-20" />
-      ) : (
-        <>
-          {/* Filtro de status: grupo de botões com aria-pressed (não são abas de
-              conteúdo distinto, então role=tab/tabpanel seria contrato ARIA incorreto). */}
-          <div role="group" aria-label={t("pipelineHealthPage.filters.groupLabel")} className="flex flex-wrap gap-2">
-            {([
-              { value: "all", label: t("pipelineHealthPage.filters.all", { count: integrations.length }) },
-              { value: "healthy", label: t("pipelineHealthPage.filters.healthy", { count: counts.healthy }) },
-              { value: "problem", label: t("pipelineHealthPage.filters.problem", { count: problemCount }) },
-            ] as const).map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                aria-pressed={filterTab === f.value}
-                onClick={() => setFilterTab(f.value as FilterTab)}
-                className={cn(
-                  "rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500",
-                  filterTab === f.value
-                    ? "bg-primary-600 text-text-inverse"
-                    : "border border-border bg-surface text-text-secondary hover:bg-surface-hover hover:text-text",
-                )}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
+      <PipelineSummaryStrip
+        total={scopedRows.length}
+        attention={attentionCount}
+        healthy={healthyCount}
+        counts={counts}
+        destinationsKnown={destinationProblems != null}
+        active={url.status}
+        onToggle={toggleFilter}
+        controlsId={allTableId}
+        destinationsControlsId={destinationsId}
+      />
 
-          <div className="mt-4">
-            {filtered.length === 0 ? (
-              <EmptyState
-                icon={<ActivityIcon size={32} />}
-                title={t("pipelineHealthPage.empty.title")}
-                description={t("pipelineHealthPage.empty.description")}
-              />
-            ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                {filtered.map((integration) => (
-                  <HealthCard
-                    key={integration.id}
-                    integration={integration}
-                    health={resolveHealth(integration.id)}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
+      {bulkActions.notice}
 
-          {/* ── Seção: Saúde por destino ──────────────────────────────── */}
-          <section aria-labelledby="dest-health-heading" className="space-y-3 pt-4 border-t border-border">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ServerIcon size={15} className="text-stage-route" aria-hidden="true" />
-                <h2
-                  id="dest-health-heading"
-                  className="font-mono text-xs uppercase tracking-[0.1em] text-text-secondary"
-                >
-                  {t("pipelineHealthPage.destinations.title")}
-                </h2>
-              </div>
-              <button
-                type="button"
-                aria-expanded={showDestinations}
-                aria-controls="dest-health-grid"
-                onClick={() => setShowDestinations((v) => !v)}
-                className={cn(
-                  "rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500",
-                  showDestinations
-                    ? "bg-primary-600 text-text-inverse"
-                    : "border border-border bg-surface text-text-secondary hover:bg-surface-hover hover:text-text",
-                )}
-              >
-                {showDestinations ? t("pipelineHealthPage.destinations.hide") : t("pipelineHealthPage.destinations.show")}
-              </button>
-            </div>
-
-            {showDestinations && (
-              <div id="dest-health-grid">
-                <DestinationHealthGrid />
-              </div>
-            )}
-          </section>
-        </>
+      {bulk.selected.size > 0 && (
+        <div className="sticky top-2 z-20">
+          <BulkActionBar
+            count={selectedIds.length}
+            selectionLabel={t("pipelineHealthPage.bulk.selected", { count: selectedIds.length })}
+            outOfScopeCount={bulk.outOfScopeCount}
+            actions={bulkActions.actions}
+            onClear={bulk.clearSelection}
+          />
+        </div>
       )}
+
+      <section aria-labelledby="pipeline-attention-heading" className="space-y-3">
+        <h2 id="pipeline-attention-heading" className="text-lg font-semibold text-text">
+          {t("pipelineHealthPage.sections.attention")}{" "}
+          <span className="font-normal tabular-nums text-text-tertiary">({formatNumber(attentionRows.length)})</span>
+        </h2>
+        {attentionRows.length === 0 ? (
+          <p className="text-sm text-text-secondary" data-testid="pipeline-attention-empty">
+            {t("pipelineHealthPage.sections.attentionEmpty")}
+          </p>
+        ) : (
+          <AttentionTable
+            rows={attentionRows}
+            selection={attentionSelection}
+            onOpen={openDrawer}
+            refreshing={isRefreshing}
+            canOpenDestination={isAdmin}
+            organizationLabel={destinationOrgLabel}
+          />
+        )}
+      </section>
+
+      <section id={allTableId} aria-labelledby="pipeline-all-heading" className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <h2 id="pipeline-all-heading" className="inline-flex items-center gap-1.5 text-lg font-semibold text-text">
+            {t("pipelineHealthPage.sections.all")}{" "}
+            <span className="font-normal tabular-nums text-text-tertiary">({formatNumber(tableRows.length)})</span>
+            <HelpTooltip
+              label={t("pipelineHealthPage.allTable.helpLabel")}
+              description={t("pipelineHealthPage.allTable.help")}
+            />
+          </h2>
+          <div className="w-full sm:w-72">
+            <Input
+              type="search"
+              label={t("pipelineHealthPage.search.label")}
+              placeholder={t("pipelineHealthPage.search.placeholder")}
+              value={url.q}
+              onChange={(e) => setUrl({ q: e.target.value })}
+              data-testid="pipeline-search"
+            />
+          </div>
+        </div>
+        {activeFilterLabels.length > 0 && (
+          <p className="flex flex-wrap items-center gap-2 text-sm text-text-secondary" data-testid="pipeline-active-filters">
+            {t("pipelineHealthPage.allTable.filteredBy", { filters: activeFilterLabels.join(", ") })}
+            <Button variant="ghost" size="xs" onClick={clearFilters}>
+              {t("pipelineHealthPage.allTable.clearFilters")}
+            </Button>
+          </p>
+        )}
+        <IntegrationsTable
+          rows={tableRows}
+          selection={integrationSelection}
+          onOpen={openDrawer}
+          refreshing={isRefreshing}
+          emptyMessage={t("pipelineHealthPage.allTable.emptyFiltered")}
+        />
+      </section>
+
+      <section id={destinationsId} aria-labelledby="pipeline-destinations-heading" className="space-y-3">
+        <h2 id="pipeline-destinations-heading" className="text-lg font-semibold text-text">
+          {t("pipelineHealthPage.sections.destinations")}
+        </h2>
+        {!canReadDestinations ? (
+          <p className="text-sm text-text-secondary" data-testid="pipeline-destinations-no-access">
+            {t("pipelineHealthPage.destinations.noPermission")}
+          </p>
+        ) : destinations.isInitialLoading ? (
+          <LoadingSpinner size="sm" text={t("pipelineHealthPage.destinations.loading")} className="py-6" />
+        ) : (
+          <>
+            {destinations.error && (
+              <Notice
+                variant={destinations.data ? "warning" : "danger"}
+                title={t("pipelineHealthPage.destinations.loadError")}
+                action={
+                  <Button variant="ghost" size="xs" onClick={() => void destinations.refetch()}>
+                    {t("common:actions.retry")}
+                  </Button>
+                }
+                data-testid="pipeline-destinations-error"
+              >
+                {destinations.error.message}
+              </Notice>
+            )}
+            {destinations.data &&
+              (destinationRows.length === 0 ? (
+                <p className="text-sm text-text-secondary" data-testid="pipeline-destinations-empty">
+                  {t("pipelineHealthPage.destinations.empty")}
+                </p>
+              ) : (
+                <DestinationsTable
+                  rows={visibleDestinationRows}
+                  refreshing={isRefreshing}
+                  canOpenDestination={isAdmin}
+                  organizationLabel={destinationOrgLabel}
+                  emptyMessage={t("pipelineHealthPage.destinations.noProblems")}
+                />
+              ))}
+          </>
+        )}
+      </section>
+
+      <IntegrationHealthDrawer row={openRow} onClose={closeDrawer} destinationProblems={destinationProblems} />
+      {bulkActions.dialogs}
     </div>
   )
 }

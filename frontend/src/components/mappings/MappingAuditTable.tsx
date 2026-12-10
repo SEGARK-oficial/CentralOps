@@ -1,10 +1,11 @@
 /**
  * MappingAuditTable
- * Tabela read-only de auditoria de um mapping com filtros.
- * Sprint 2.
+ * Auditoria de um mapping: filtros, paginação no servidor ("50 de N") e erro de
+ * carga DISTINTO de "nenhum registro", com "Tentar de novo". O filtro de
+ * usuário tem debounce (antes cada tecla disparava uma consulta).
  */
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type React from "react"
 import { useTranslation } from "react-i18next"
 import { DataTable } from "@/components/ui/DataTable/DataTable"
@@ -12,8 +13,10 @@ import { Input } from "@/components/ui/Input/Input"
 import { Select } from "@/components/ui/Select/Select"
 import { DateRangePicker } from "@/components/ui/DateRangePicker/DateRangePicker"
 import { Notice } from "@/components/ui/Notice/Notice"
+import { Button } from "@/components/ui/Button/Button"
+import { ErrorState } from "@/components/ui/ErrorState"
 import { useMappingAudit } from "@/hooks/useMappingAudit"
-import { truncateText } from "@/lib/utils"
+import { TruncatedText } from "@/components/ui/TruncatedText/TruncatedText"
 import { formatDateTime } from "@/lib/intl"
 import type { TableColumn } from "@/types"
 
@@ -31,14 +34,29 @@ export const MappingAuditTable: React.FC<MappingAuditTableProps> = ({ mappingId 
   const [actionFilter, setActionFilter] = useState("")
   const [usernameFilter, setUsernameFilter] = useState("")
   const [dateRange, setDateRange] = useState<DateRange>({ from: null, to: null })
+  const [debouncedUsername, setDebouncedUsername] = useState("")
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(50)
 
-  const { entries, isLoading, error, availableActions } = useMappingAudit(mappingId, {
+  useEffect(() => {
+    const h = window.setTimeout(() => setDebouncedUsername(usernameFilter.trim()), 350)
+    return () => window.clearTimeout(h)
+  }, [usernameFilter])
+
+  // Filtro novo volta para a primeira página.
+  useEffect(() => {
+    setPage(1)
+  }, [actionFilter, debouncedUsername, dateRange.from, dateRange.to])
+
+  const { entries, total, isLoading, isRefreshing, error, availableActions, refetch } = useMappingAudit(mappingId, {
     action: actionFilter || undefined,
-    username: usernameFilter || undefined,
+    username: debouncedUsername || undefined,
     from_ts: dateRange.from?.toISOString() || undefined,
     to_ts: dateRange.to?.toISOString() || undefined,
-    limit: 100,
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
   })
+  const hasData = entries.length > 0 || total > 0
 
   // O seletor é montado a partir do que o BACKEND declara devolver
   // (`available_actions`), não de uma lista mantida aqui. A lista local anterior
@@ -70,7 +88,7 @@ export const MappingAuditTable: React.FC<MappingAuditTableProps> = ({ mappingId 
       width: 140,
       render: (value: unknown) => (
         <span className="font-mono text-xs bg-surface-tertiary px-1.5 py-0.5 rounded">
-          {value as string}
+          {t(`auditTable.actions.${value as string}`, { defaultValue: value as string })}
         </span>
       ),
     },
@@ -97,11 +115,16 @@ export const MappingAuditTable: React.FC<MappingAuditTableProps> = ({ mappingId 
       title: t("auditTable.columns.detail"),
       dataIndex: "detail",
       render: (value: unknown) => {
-        const text = (value as string) ?? ""
+        // Corte só visual (2 linhas): o texto inteiro fica no DOM e abre por
+        // teclado/toque — antes o resto (após 80 caracteres) só existia no `title`.
+        const text = ((value as string) ?? "").trim()
         return (
-          <span className="text-sm text-text-secondary" title={text}>
-            {truncateText(text, 80, "—")}
-          </span>
+          <TruncatedText
+            text={text || "—"}
+            lines={2}
+            className="max-w-md text-sm text-text-secondary"
+            data-testid="audit-detail"
+          />
         )
       },
     },
@@ -161,18 +184,43 @@ export const MappingAuditTable: React.FC<MappingAuditTableProps> = ({ mappingId 
         </div>
       </div>
 
-      {error && (
-        <Notice variant="danger" title={t("auditTable.loadErrorTitle")}>
-          {error.message}
-        </Notice>
+      {error && !hasData ? (
+        <ErrorState title={t("auditTable.loadErrorTitle")} message={error.message} onRetry={refetch} headingLevel={3} />
+      ) : (
+        <>
+          {error && (
+            <Notice
+              variant="danger"
+              title={t("auditTable.reloadErrorTitle")}
+              action={
+                <Button variant="outline" size="xs" type="button" onClick={refetch}>
+                  {t("common:actions.retry")}
+                </Button>
+              }
+            >
+              {error.message}
+            </Notice>
+          )}
+          {total > 0 && (
+            <p className="text-xs text-text-secondary" aria-live="polite" data-testid="audit-count">
+              {t("auditTable.showingOf", { shown: entries.length, count: total })}
+            </p>
+          )}
+          <DataTable
+            data={tableData}
+            columns={columns}
+            loading={isLoading}
+            refreshing={isRefreshing}
+            emptyMessage={t("auditTable.emptyMessage")}
+            serverSide
+            pagination={{ current: page, pageSize, total, showSizeChanger: true, showTotal: true }}
+            onPaginationChange={(p) => {
+              setPage(p.current)
+              setPageSize(p.pageSize)
+            }}
+          />
+        </>
       )}
-
-      <DataTable
-        data={tableData}
-        columns={columns}
-        loading={isLoading}
-        emptyMessage={t("auditTable.emptyMessage")}
-      />
     </div>
   )
 }

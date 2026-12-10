@@ -76,7 +76,7 @@ def _start_legacy_thread() -> None:
                 now = datetime.utcnow()
                 SearchResultRetentionService(db).prune_expired_entries()
                 for sched in repository.ScheduledQueryRepository(db).list():
-                    if sched.next_run <= now:
+                    if not getattr(sched, "paused", False) and sched.next_run <= now:
                         try:
                             _execute_schedule(db, sched)
                         except Exception:

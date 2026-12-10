@@ -97,5 +97,13 @@
   },
   "clientsHook": {
     "loadError": "Falha ao carregar clientes"
+  },
+  "healthStatus": {
+    "healthy": "Saudável",
+    "degraded": "Degradado",
+    "unhealthy": "Com falha",
+    "unknown": "Desconhecido",
+    "no_data": "Sem dados",
+    "paused": "Pausado"
   }
 }

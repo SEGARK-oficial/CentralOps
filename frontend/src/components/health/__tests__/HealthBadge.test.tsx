@@ -25,9 +25,15 @@ describe("HealthBadge", () => {
     expect(screen.getByText("Indisponível")).toBeInTheDocument()
   })
 
-  it("renderiza label 'Aguardando coleta' para status unknown", () => {
+  it("renderiza label 'Aguardando 1ª coleta' para status unknown (nunca coletou)", () => {
     render(<HealthBadge status="unknown" />)
-    expect(screen.getByText("Aguardando coleta")).toBeInTheDocument()
+    expect(screen.getByText("Aguardando 1ª coleta")).toBeInTheDocument()
+  })
+
+  it("renderiza 'Pausada' para status paused, com ícone (não só cor)", () => {
+    const { container } = render(<HealthBadge status="paused" />)
+    expect(screen.getByText("Pausada")).toBeInTheDocument()
+    expect(container.querySelector("svg")).not.toBeNull()
   })
 
   // Saudável NÃO ganha matiz: num grid de dezenas de integrações em ordem, o

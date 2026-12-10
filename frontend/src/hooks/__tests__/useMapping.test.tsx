@@ -94,9 +94,37 @@ describe("useMapping", () => {
 
     expect(mockedApi.getMapping).toHaveBeenCalledTimes(1)
 
-    act(() => result.current.refetch())
+    // `act` async aguardado: um `act(() => promessa)` sem await deixa o escopo
+    // do act aberto e trava os testes seguintes.
+    await act(async () => {
+      await result.current.refetch()
+    })
     await waitFor(() => expect(result.current.isLoading).toBe(false))
 
     expect(mockedApi.getMapping).toHaveBeenCalledTimes(2)
+  })
+
+  it("reload devolve o resultado DESTA recarga (o refetch engole o erro)", async () => {
+    mockedApi.getMapping.mockResolvedValueOnce(MAPPING)
+    const { result } = renderHook(() => useMapping("m1"))
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+
+    mockedApi.getMapping.mockRejectedValueOnce(new Error("rede caiu"))
+    let failed: Awaited<ReturnType<NonNullable<typeof result.current.reload>>> | undefined
+    await act(async () => {
+      failed = await result.current.reload!()
+    })
+    expect(failed).toEqual({ ok: false, error: expect.objectContaining({ message: "rede caiu" }) })
+    // O mapping anterior continua na tela.
+    expect(result.current.data).toEqual(MAPPING)
+
+    const NEWER = { ...MAPPING, current_version_id: "v2" }
+    mockedApi.getMapping.mockResolvedValueOnce(NEWER)
+    let ok: Awaited<ReturnType<NonNullable<typeof result.current.reload>>> | undefined
+    await act(async () => {
+      ok = await result.current.reload!()
+    })
+    expect(ok).toEqual({ ok: true, data: NEWER })
+    await waitFor(() => expect(result.current.data?.current_version_id).toBe("v2"))
   })
 })

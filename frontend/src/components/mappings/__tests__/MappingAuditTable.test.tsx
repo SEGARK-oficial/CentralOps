@@ -1,9 +1,12 @@
 /**
  * Testes de MappingAuditTable
  * Cobre: render de entries, filtros por ação e username.
+ * Revisão de UI/UX: erro de carga separado de vazio (com tentar de novo),
+ * erro de recarga mantém as linhas, paginação no servidor com "N de M",
+ * filtro de usuário com debounce.
  */
 
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { MappingAuditTable } from "@/components/mappings/MappingAuditTable"
 import * as auditHooks from "@/hooks/useMappingAudit"
 import type { MappingAuditEntry } from "@/types"
@@ -46,17 +49,32 @@ const ENTRIES: MappingAuditEntry[] = [
   },
 ]
 
+type AuditReturn = ReturnType<typeof auditHooks.useMappingAudit>
+function auditState(overrides: Partial<AuditReturn> = {}): AuditReturn {
+  return {
+    entries: ENTRIES,
+    total: ENTRIES.length,
+    isLoading: false,
+    isRefreshing: false,
+    error: null,
+    availableActions: AVAILABLE,
+    refetch: vi.fn(),
+    ...overrides,
+  }
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
-  mockedUseAudit.mockReturnValue({ entries: ENTRIES, isLoading: false, error: null, availableActions: AVAILABLE })
+  mockedUseAudit.mockReturnValue(auditState())
 })
 
 describe("MappingAuditTable", () => {
   it("renderiza entradas de auditoria", () => {
     render(<MappingAuditTable mappingId="m1" />)
 
-    expect(screen.getByText("create_version")).toBeInTheDocument()
-    expect(screen.getByText("rollback")).toBeInTheDocument()
+    // Ação traduzida (o identificador cru é só fallback).
+    expect(screen.getByText("Versão criada")).toBeInTheDocument()
+    expect(screen.getByText("Restauração")).toBeInTheDocument()
     expect(screen.getByText("alice")).toBeInTheDocument()
     expect(screen.getByText("bob")).toBeInTheDocument()
   })
@@ -72,21 +90,21 @@ describe("MappingAuditTable", () => {
     expect(screen.getByText("Criou versão v1")).toBeInTheDocument()
   })
 
-  it("filtro por username chama hook com username correto", () => {
+  it("filtro por username chama hook com username correto (com debounce)", async () => {
     render(<MappingAuditTable mappingId="m1" />)
 
     const usernameInput = screen.getByPlaceholderText("Filtrar por usuário...")
     fireEvent.change(usernameInput, { target: { value: "alice" } })
 
-    // O hook deve ter sido chamado com username: "alice"
-    expect(mockedUseAudit).toHaveBeenLastCalledWith(
-      "m1",
-      expect.objectContaining({ username: "alice" }),
+    // Uma requisição por tecla não: só depois da pausa de digitação.
+    expect(mockedUseAudit).not.toHaveBeenLastCalledWith("m1", expect.objectContaining({ username: "alice" }))
+    await waitFor(() =>
+      expect(mockedUseAudit).toHaveBeenLastCalledWith("m1", expect.objectContaining({ username: "alice", offset: 0 })),
     )
   })
 
   it("exibe loading spinner quando isLoading=true", () => {
-    mockedUseAudit.mockReturnValue({ entries: [], isLoading: true, error: null, availableActions: AVAILABLE })
+    mockedUseAudit.mockReturnValue(auditState({ entries: [], total: 0, isLoading: true }))
     render(<MappingAuditTable mappingId="m1" />)
     // O DataTable não escreve mais "Carregando dados..." ao lado do spinner:
     // o spinner já diz isso. O anúncio para leitor de tela continua, via o
@@ -98,19 +116,36 @@ describe("MappingAuditTable", () => {
   })
 
   it("exibe notice de erro quando error está presente", () => {
-    mockedUseAudit.mockReturnValue({
-      entries: [],
-      availableActions: AVAILABLE,
-      isLoading: false,
-      error: new Error("Falha ao carregar"),
-    })
+    const refetch = vi.fn()
+    mockedUseAudit.mockReturnValue(auditState({ entries: [], total: 0, error: new Error("Falha ao carregar"), refetch }))
     render(<MappingAuditTable mappingId="m1" />)
     expect(screen.getByText("Erro ao carregar auditoria")).toBeInTheDocument()
     expect(screen.getByText("Falha ao carregar")).toBeInTheDocument()
+    // erro NÃO é apresentado como "nenhum registro"
+    expect(screen.queryByText("Nenhum registro de auditoria encontrado")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: /tentar/i }))
+    expect(refetch).toHaveBeenCalled()
+  })
+
+  it("erro de recarga mantém as linhas e oferece tentar de novo", () => {
+    mockedUseAudit.mockReturnValue(auditState({ error: new Error("timeout") }))
+    render(<MappingAuditTable mappingId="m1" />)
+    expect(screen.getByText("Não foi possível atualizar a auditoria")).toBeInTheDocument()
+    expect(screen.getByText("alice")).toBeInTheDocument()
+  })
+
+  it("mostra 'N de M' e pagina no servidor", async () => {
+    mockedUseAudit.mockReturnValue(auditState({ total: 120 }))
+    render(<MappingAuditTable mappingId="m1" />)
+    expect(screen.getByTestId("audit-count")).toHaveTextContent("2 de 120 registros")
+    fireEvent.click(screen.getByRole("button", { name: "Próxima página" }))
+    await waitFor(() =>
+      expect(mockedUseAudit).toHaveBeenLastCalledWith("m1", expect.objectContaining({ limit: 50, offset: 50 })),
+    )
   })
 
   it("exibe mensagem de vazio quando sem entries", () => {
-    mockedUseAudit.mockReturnValue({ entries: [], isLoading: false, error: null, availableActions: AVAILABLE })
+    mockedUseAudit.mockReturnValue(auditState({ entries: [], total: 0 }))
     render(<MappingAuditTable mappingId="m1" />)
     expect(screen.getByText("Nenhum registro de auditoria encontrado")).toBeInTheDocument()
   })
@@ -135,12 +170,7 @@ describe("MappingAuditTable", () => {
 
   it("não quebra quando o backend não serve available_actions", () => {
     // Backend antigo (campo ausente) → só a opção "todas", sem crash.
-    mockedUseAudit.mockReturnValue({
-      entries: ENTRIES,
-      isLoading: false,
-      error: null,
-      availableActions: [],
-    })
+    mockedUseAudit.mockReturnValue(auditState({ availableActions: [] }))
     render(<MappingAuditTable mappingId="m1" />)
     expect(screen.getByLabelText("Filtrar por ação")).toBeInTheDocument()
   })

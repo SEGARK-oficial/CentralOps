@@ -11,12 +11,13 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..api import schemas
+from ..api.bulk import BulkItemError
 from ..core import auth as app_auth
 from ..core import ee_hooks
 from ..core import tenant
@@ -96,6 +97,8 @@ def _serialize(
         last_tenant_sync_at=integration.last_tenant_sync_at,
         tenant_sync_status=integration.tenant_sync_status,
         auto_managed=bool(integration.auto_managed),
+        collection_paused=bool(getattr(integration, "collection_paused", False)),
+        collection_paused_at=getattr(integration, "collection_paused_at", None),
         created_at=integration.created_at,
         updated_at=integration.updated_at,
     )
@@ -1606,6 +1609,159 @@ def bulk_deactivate_integrations(
         processed=len(unique_ids),
         deactivated=deactivated_count,
         errors=errors,
+    )
+
+
+# ── Pausar / retomar coleta (``integration.pause``) ───────────────────────────
+
+
+class BulkPauseRequest(BaseModel):
+    ids: List[int] = Field(..., min_length=1, max_length=_BULK_DEACTIVATE_LIMIT)
+
+
+class BulkPauseResponse(BaseModel):
+    processed: int
+    #: Mudaram de estado (pausadas em ``/pause``, retomadas em ``/resume``).
+    updated: int
+    #: Já estavam no estado pedido.
+    unchanged: int
+    #: ``not_found`` (inexistente/outro tenant/desativada) ou ``not_collectable``
+    #: (fonte push ou agregadora de tenants — não tem ciclo próprio de coleta).
+    errors: List[BulkItemError]
+    #: Estado final das integrações alteradas.
+    items: List[schemas.IntegrationRead]
+
+
+def _set_collection_paused(
+    body: BulkPauseRequest,
+    *,
+    paused: bool,
+    request: Request,
+    db: Session,
+    repo: repository.IntegrationRepository,
+    current_user: models.AppUser,
+) -> BulkPauseResponse:
+    from ..api.bulk import dedupe, item_error
+    from ..collectors.registry import is_push_platform
+
+    ids = dedupe(body.ids)
+    allowed_org_ids = tenant.accessible_org_ids(current_user, db)
+    not_found = {
+        "pt": "Integração não encontrada.",
+        "en": "Integration not found.",
+        "es": "Integración no encontrada.",
+    }
+    errors = []
+    changed: list[models.Integration] = []
+    unchanged = 0
+    now = datetime.utcnow()
+    audit = AuditService(db)
+    action = "integration_collection_pause" if paused else "integration_collection_resume"
+
+    for integration_id in ids:
+        integration = repo.get(integration_id)
+        # Desativada (soft-delete) também é ``not_found``: some das telas e não
+        # tem coleta para pausar — tratá-la como "pausável" ressuscitaria a linha.
+        if (
+            integration is None
+            or not integration.is_active
+            or (allowed_org_ids is not None and integration.organization_id not in allowed_org_ids)
+        ):
+            errors.append(item_error(integration_id, "not_found", not_found))
+            continue
+        if is_push_platform(integration.platform) or integration_has_capability(
+            integration, CAP_DISCOVER_CHILDREN
+        ):
+            errors.append(
+                item_error(
+                    integration_id,
+                    "not_collectable",
+                    {
+                        "pt": "Esta integração não tem ciclo de coleta próprio para pausar.",
+                        "en": "This integration has no collection cycle of its own to pause.",
+                        "es": "Esta integración no tiene ciclo de recolección propio para pausar.",
+                    },
+                )
+            )
+            continue
+        if bool(integration.collection_paused) == paused:
+            unchanged += 1
+            continue
+        integration.collection_paused = paused
+        integration.collection_paused_at = now if paused else None
+        changed.append(integration)
+        audit.log_event(
+            action=action,
+            endpoint=request.url.path,
+            method=request.method,
+            status_code=200,
+            user=current_user,
+            detail=json.dumps(
+                {
+                    "integration_id": integration.id,
+                    "integration_name": integration.name,
+                    "organization_id": integration.organization_id,
+                    "paused": paused,
+                }
+            ),
+            commit=False,
+        )
+
+    if changed:
+        db.commit()
+        for integration in changed:
+            db.refresh(integration)
+    logger.info(
+        "integrations.%s processed=%d updated=%d unchanged=%d errors=%d by=%s",
+        action, len(ids), len(changed), unchanged, len(errors),
+        getattr(current_user, "username", None),
+    )
+    return BulkPauseResponse(
+        processed=len(ids),
+        updated=len(changed),
+        unchanged=unchanged,
+        errors=errors,
+        items=[_serialize(i, current_user) for i in changed],
+    )
+
+
+@router.post("/bulk/pause", response_model=BulkPauseResponse)
+def bulk_pause_integrations(
+    body: BulkPauseRequest,
+    request: Request,
+    db: Session = Depends(database.get_session),
+    repo: repository.IntegrationRepository = Depends(get_repo),
+    current_user: models.AppUser = Depends(
+        app_auth.require_permission(app_auth.Permission.INTEGRATION_PAUSE)
+    ),
+) -> BulkPauseResponse:
+    """Pausa a COLETA de até 500 integrações (não é desativação).
+
+    A integração continua listada, com credencial, cursor e entradas do Beat
+    intactos; o ciclo de coleta é pulado na porta, antes de tocar o cursor. O
+    que já foi coletado segue sendo processado e entregue. A Saúde do pipeline
+    passa a responder ``status: "paused"``. Auditado por item
+    (``integration_collection_pause``), um commit."""
+    return _set_collection_paused(
+        body, paused=True, request=request, db=db, repo=repo, current_user=current_user
+    )
+
+
+@router.post("/bulk/resume", response_model=BulkPauseResponse)
+def bulk_resume_integrations(
+    body: BulkPauseRequest,
+    request: Request,
+    db: Session = Depends(database.get_session),
+    repo: repository.IntegrationRepository = Depends(get_repo),
+    current_user: models.AppUser = Depends(
+        app_auth.require_permission(app_auth.Permission.INTEGRATION_PAUSE)
+    ),
+) -> BulkPauseResponse:
+    """Retoma a coleta de até 500 integrações pausadas: o próximo tick do Beat
+    continua do cursor em que parou. Auditado por item
+    (``integration_collection_resume``), um commit."""
+    return _set_collection_paused(
+        body, paused=False, request=request, db=db, repo=repo, current_user=current_user
     )
 
 

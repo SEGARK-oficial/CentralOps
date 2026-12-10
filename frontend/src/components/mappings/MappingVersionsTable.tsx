@@ -1,10 +1,23 @@
 /**
  * MappingVersionsTable
- * Tabela de versões de um mapping com rollback e comparação de diff.
- * Sprint 2.
+ * Versões de um mapping: comparar (diff) e restaurar.
+ *
+ * - Diff calculado no cliente a partir das regras de cada versão (o detalhe do
+ *   mapping já traz o payload de todas), sempre ANTIGA → NOVA, com
+ *   pré-processamento e campo alterado destacado — o endpoint de diff casava
+ *   regras por target e não via preprocess.
+ * - Vocabulário único: "Restaurar" (antes "Tornar atual", "Rollback",
+ *   "Reverter" e "Confirmar rollback" conviviam).
+ * - Selecionar duas versões → barra de lote com "Comparar". Nomes únicos por
+ *   versão.
+ * - Restaurar com rascunho aberto: a própria confirmação avisa que o rascunho
+ *   será descartado, e o descarte só acontece depois que a restauração dá
+ *   certo (`onRollbackSuccess`). Cancelar ou falhar mantém o rascunho.
+ * - O aviso de sucesso continua visível depois da recarga (a página não
+ *   desmonta a tabela ao recarregar).
  */
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import type React from "react"
 import { useTranslation } from "react-i18next"
 import { DataTable } from "@/components/ui/DataTable/DataTable"
@@ -13,90 +26,103 @@ import { Button } from "@/components/ui/Button/Button"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog/ConfirmDialog"
 import { Textarea } from "@/components/ui/Textarea/Textarea"
+import { BulkActionBar } from "@/components/ui/BulkActionBar/BulkActionBar"
 import { MappingDiffModal } from "@/components/mappings/MappingDiffModal"
-import { useMappingDiff } from "@/hooks/useMappingDiff"
 import { usePermission } from "@/hooks/usePermission"
 import { rollbackMapping } from "@/services/api"
 import { formatDateTime } from "@/lib/intl"
-import type { MappingVersion } from "@/types"
-import type { TableColumn } from "@/types"
+import { computePayloadDiff } from "@/lib/mappingDiff"
+import type { MappingVersion, TableColumn } from "@/types"
 
 interface MappingVersionsTableProps {
   mappingId: string
   versions: MappingVersion[]
   currentVersionId: string | null
-  onRefetch: () => void
+  onRefetch: () => void | Promise<void>
+  /**
+   * Há rascunho não salvo no editor. A confirmação de restaurar avisa que ele
+   * será descartado — o descarte só acontece DEPOIS que a restauração dá certo
+   * (`onRollbackSuccess`); cancelar ou falhar mantém o rascunho.
+   */
+  hasUnsavedDraft?: boolean
+  /** Restauração concluída no servidor (a página sai do modo edição aqui). */
+  onRollbackSuccess?: () => void
 }
+
+const MIN_MESSAGE = 10
 
 export const MappingVersionsTable: React.FC<MappingVersionsTableProps> = ({
   mappingId,
   versions,
   currentVersionId,
   onRefetch,
+  hasUnsavedDraft = false,
+  onRollbackSuccess,
 }) => {
   const { t } = useTranslation("mappings")
   const canRollback = usePermission("mapping.rollback")
 
-  // Multi-select para comparar
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-
-  // Rollback
   const [rollbackTarget, setRollbackTarget] = useState<MappingVersion | null>(null)
   const [rollbackMessage, setRollbackMessage] = useState("")
   const [rollbackMessageError, setRollbackMessageError] = useState<string | null>(null)
   const [isRollingBack, setIsRollingBack] = useState(false)
   const [rollbackError, setRollbackError] = useState<string | null>(null)
   const [rollbackSuccess, setRollbackSuccess] = useState<string | null>(null)
-
-  // Diff modal
   const [diffPair, setDiffPair] = useState<[string, string] | null>(null)
 
-  const { diff: fetchedDiff, isLoading: diffLoading } = useMappingDiff(
-    mappingId,
-    diffPair ? diffPair[0] : null,
-    diffPair ? diffPair[1] : null,
-  )
+  const byId = useMemo(() => new Map(versions.map((v) => [v.id, v])), [versions])
+
+  /** Ordena o par como antiga → nova. */
+  function openDiff(a: string, b: string) {
+    const va = byId.get(a)
+    const vb = byId.get(b)
+    if (!va || !vb) return
+    setDiffPair(va.version_number <= vb.version_number ? [a, b] : [b, a])
+  }
+
+  const diff = useMemo(() => {
+    if (!diffPair) return null
+    const older = byId.get(diffPair[0])
+    const newer = byId.get(diffPair[1])
+    if (!older || !newer) return null
+    return computePayloadDiff(older.rules, newer.rules)
+  }, [diffPair, byId])
+
+  const diffVersionLabel = diffPair
+    ? `v${byId.get(diffPair[0])?.version_number} → v${byId.get(diffPair[1])?.version_number}`
+    : undefined
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
-      prev.includes(id)
-        ? prev.filter((x) => x !== id)
-        : prev.length < 2
-          ? [...prev, id]
-          : [prev[1], id],
+      prev.includes(id) ? prev.filter((x) => x !== id) : prev.length < 2 ? [...prev, id] : [prev[1], id],
     )
   }
 
-  function handleCompareSelected() {
-    if (selectedIds.length === 2) {
-      setDiffPair([selectedIds[0], selectedIds[1]])
-    }
-  }
-
-  function handleCompareVersion(version: MappingVersion) {
-    if (!currentVersionId || version.id === currentVersionId) return
-    setDiffPair([currentVersionId, version.id])
+  function askRollback(version: MappingVersion) {
+    setRollbackTarget(version)
+    setRollbackMessage("")
+    setRollbackMessageError(null)
+    setRollbackError(null)
   }
 
   async function handleRollbackConfirm() {
     if (!rollbackTarget) return
-    if (!rollbackMessage.trim() || rollbackMessage.trim().length < 10) {
-      setRollbackMessageError(t("versionsTable.rollback.messageTooShort"))
+    if (rollbackMessage.trim().length < MIN_MESSAGE) {
+      setRollbackMessageError(t("versionsTable.rollback.messageTooShort", { min: MIN_MESSAGE }))
       return
     }
     setRollbackMessageError(null)
     setIsRollingBack(true)
     setRollbackError(null)
-
     try {
-      await rollbackMapping(mappingId, {
-        version_id: rollbackTarget.id,
-        commit_message: rollbackMessage.trim(),
-      })
+      await rollbackMapping(mappingId, { version_id: rollbackTarget.id, commit_message: rollbackMessage.trim() })
       setRollbackSuccess(t("versionsTable.rollback.success", { version: rollbackTarget.version_number }))
       setRollbackTarget(null)
       setRollbackMessage("")
-      onRefetch()
+      // Só agora o rascunho pode ir embora: a versão restaurada é a atual.
+      onRollbackSuccess?.()
+      await onRefetch()
     } catch (e: unknown) {
       setRollbackError(e instanceof Error ? e.message : t("versionsTable.rollback.error"))
     } finally {
@@ -118,7 +144,7 @@ export const MappingVersionsTable: React.FC<MappingVersionsTableProps> = ({
             aria-label={t("versionsTable.selectVersionAriaLabel", { version: row.version_number })}
             checked={selectedIds.includes(id)}
             onChange={() => toggleSelect(id)}
-            className="h-4 w-4 rounded border-border text-primary-600 focus:ring-primary-500"
+            className="h-4 w-4 rounded border-border text-primary-600"
           />
         )
       },
@@ -127,15 +153,14 @@ export const MappingVersionsTable: React.FC<MappingVersionsTableProps> = ({
       key: "version_number",
       title: t("versionsTable.columns.version"),
       dataIndex: "version_number",
-      width: 80,
+      width: 90,
       render: (value: unknown, row: Record<string, unknown>) => (
         <div className="flex items-center gap-2">
           <span className="font-mono text-sm">v{value as number}</span>
-          {/* R3-6.4: violeta é a cor do ESTÁGIO "normalizado" no pipeline
-              (dado, não UI) — usar aqui só porque a página é de "mappings"
-              era decoração por associação de nome, não sinal de dado. */}
           {row.id === currentVersionId && (
-            <Badge variant="default" size="sm">{t("versionsTable.current")}</Badge>
+            <Badge variant="default" size="sm">
+              {t("versionsTable.current")}
+            </Badge>
           )}
         </div>
       ),
@@ -154,11 +179,7 @@ export const MappingVersionsTable: React.FC<MappingVersionsTableProps> = ({
       key: "commit_message",
       title: t("versionsTable.columns.message"),
       dataIndex: "commit_message",
-      render: (value: unknown) => (
-        <span className="text-sm max-w-xs truncate block" title={value as string}>
-          {(value as string) || "—"}
-        </span>
-      ),
+      render: (value: unknown) => <span className="block max-w-md text-sm break-words">{(value as string) || "—"}</span>,
     },
     {
       key: "created_at",
@@ -175,130 +196,105 @@ export const MappingVersionsTable: React.FC<MappingVersionsTableProps> = ({
       key: "actions",
       title: t("common:fields.actions"),
       dataIndex: "id",
-      width: 160,
+      width: 200,
       render: (_: unknown, row: Record<string, unknown>) => {
         const id = row.id as string
+        const version = byId.get(id)
         const isCurrent = id === currentVersionId
-
+        if (!version) return null
         return (
           <div className="flex items-center gap-1">
             {!isCurrent && currentVersionId && (
               <Button
                 variant="ghost"
                 size="xs"
-                onClick={() => handleCompareVersion(row as unknown as MappingVersion)}
+                onClick={() => openDiff(currentVersionId, id)}
                 type="button"
+                aria-label={t("versionsTable.compareWithCurrentAriaLabel", { version: version.version_number })}
+                data-testid={`compare-${id}`}
               >
-                {t("versionsTable.compare")}
+                {t("versionsTable.compareWithCurrent")}
               </Button>
             )}
             {!isCurrent && canRollback && (
               <Button
                 variant="ghost"
                 size="xs"
-                onClick={() => {
-                  setRollbackTarget(row as unknown as MappingVersion)
-                  setRollbackMessage("")
-                  setRollbackMessageError(null)
-                }}
+                onClick={() => askRollback(version)}
                 data-testid={`rollback-${id}`}
+                aria-label={t("versionsTable.restoreAriaLabel", { version: version.version_number })}
                 type="button"
               >
-                {t("versionsTable.makeCurrent")}
+                {t("versionsTable.restore")}
               </Button>
             )}
-            {isCurrent && (
-              <span className="text-xs text-text-tertiary">—</span>
-            )}
+            {isCurrent && <span className="text-xs text-text-tertiary">—</span>}
           </div>
         )
       },
     },
   ]
 
-  // Converter MappingVersion[] para Record<string,unknown>[] para o DataTable genérico
   const tableData: Record<string, unknown>[] = versions.map((v) => ({
     id: v.id,
     version_number: v.version_number,
-    // Rótulo resolvido pelo backend (usuário, ``sa:<nome>`` de service account
-    // ou null p/ versões de seed). NUNCA o id cru: a coluna é "Autor".
     author_label: v.author_label ?? null,
     commit_message: v.commit_message,
     created_at: v.created_at,
   }))
 
-  // Para diff modal: converter MappingVersionDiffResponse para MappingVersionDiff shape
-  const diffForModal = fetchedDiff
-    ? {
-        reordered_only: fetchedDiff.reordered_only,
-        added: fetchedDiff.added,
-        removed: fetchedDiff.removed,
-        modified: fetchedDiff.modified,
-      }
-    : null
-
-  const diffVersionLabel = diffPair
-    ? (() => {
-        const vA = versions.find((v) => v.id === diffPair[0])
-        const vB = versions.find((v) => v.id === diffPair[1])
-        return vA && vB ? `v${vA.version_number} → v${vB.version_number}` : undefined
-      })()
-    : undefined
-
   return (
     <div className="flex flex-col gap-4">
       {rollbackSuccess && (
-        <Notice variant="success">{rollbackSuccess}</Notice>
+        <Notice variant="success" announce="action" onDismiss={() => setRollbackSuccess(null)} data-testid="rollback-success">
+          {rollbackSuccess}
+        </Notice>
       )}
-      {rollbackError && (
-        // R2-8.2: reage ao clique em "Reverter" — precisa interromper o leitor de tela.
-        <Notice variant="danger" title={t("versionsTable.rollback.errorTitle")} live="assertive">{rollbackError}</Notice>
-      )}
-
-      {selectedIds.length === 2 && (
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-text-secondary">
-            {t("versionsTable.selectedCount", { count: selectedIds.length })}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCompareSelected}
-            type="button"
-          >
-            {t("versionsTable.compareSelected")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setSelectedIds([])}
-            type="button"
-          >
-            {t("versionsTable.clearSelection")}
-          </Button>
-        </div>
+      {rollbackError && !rollbackTarget && (
+        <Notice variant="danger" title={t("versionsTable.rollback.errorTitle")} announce="action">
+          {rollbackError}
+        </Notice>
       )}
 
-      <DataTable
-        data={tableData}
-        columns={columns}
-        emptyMessage={t("versionsTable.emptyMessage")}
+      <BulkActionBar
+        count={selectedIds.length}
+        onClear={() => setSelectedIds([])}
+        selectionLabel={t("versionsTable.selectedCount", { count: selectedIds.length })}
+        actions={[
+          {
+            key: "compare",
+            label: t("versionsTable.compareSelected"),
+            onClick: () => selectedIds.length === 2 && openDiff(selectedIds[0], selectedIds[1]),
+            disabled: selectedIds.length !== 2,
+            disabledReason: t("versionsTable.compareNeedsTwo"),
+            "data-testid": "compare-selected",
+          },
+        ]}
       />
 
-      {/* Rollback confirm dialog */}
+      <DataTable data={tableData} columns={columns} emptyMessage={t("versionsTable.emptyMessage")} />
+
       <ConfirmDialog
         open={rollbackTarget !== null}
         title={t("versionsTable.rollback.confirmTitle", { version: rollbackTarget?.version_number })}
         description={
           <div className="flex flex-col gap-3">
-            <p>
-              {t("versionsTable.rollback.confirmDescription", { version: rollbackTarget?.version_number })}
-            </p>
+            <p>{t("versionsTable.rollback.confirmDescription", { version: rollbackTarget?.version_number })}</p>
+            {hasUnsavedDraft && (
+              <Notice variant="warning" data-testid="rollback-discards-draft">
+                {t("versionsTable.rollback.discardsDraft")}
+              </Notice>
+            )}
+            {rollbackError && (
+              <Notice variant="danger" announce="action">
+                {rollbackError}
+              </Notice>
+            )}
             <Textarea
               label={t("versionsTable.rollback.commitMessageLabel")}
               required
               rows={2}
-              placeholder={t("versionsTable.rollback.commitMessagePlaceholder")}
+              placeholder={t("versionsTable.rollback.commitMessagePlaceholder", { min: MIN_MESSAGE })}
               value={rollbackMessage}
               onChange={(e) => {
                 setRollbackMessage(e.target.value)
@@ -309,7 +305,7 @@ export const MappingVersionsTable: React.FC<MappingVersionsTableProps> = ({
             />
           </div>
         }
-        confirmLabel={t("versionsTable.rollback.confirmLabel")}
+        confirmLabel={t("versionsTable.rollback.confirmLabel", { version: rollbackTarget?.version_number })}
         cancelLabel={t("common:actions.cancel")}
         confirmVariant="primary"
         loading={isRollingBack}
@@ -319,18 +315,12 @@ export const MappingVersionsTable: React.FC<MappingVersionsTableProps> = ({
             setRollbackTarget(null)
             setRollbackMessage("")
             setRollbackMessageError(null)
+            setRollbackError(null)
           }
         }}
       />
 
-      {/* Diff modal */}
-      <MappingDiffModal
-        open={diffPair !== null}
-        onClose={() => setDiffPair(null)}
-        diff={diffForModal}
-        versionLabel={diffVersionLabel}
-        isLoading={diffLoading}
-      />
+      <MappingDiffModal open={diffPair !== null} onClose={() => setDiffPair(null)} diff={diff} versionLabel={diffVersionLabel} />
     </div>
   )
 }

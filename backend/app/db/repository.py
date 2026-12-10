@@ -1746,12 +1746,13 @@ class SearchResultRepository:
             models.SearchResult.organization_id.is_(None),
         )
 
-    def list(
+    def _visible_query(
         self,
         integration_id: int | None = None,
         schedule_id: int | None = None,
         viewer: models.AppUser | None = None,
-    ) -> list[models.SearchResult]:
+    ):
+        """Predicado de visibilidade ÚNICO de ``list`` e ``list_page``."""
         q = self.db.query(models.SearchResult)
         if integration_id is not None:
             q = q.filter(models.SearchResult.integration_id == integration_id)
@@ -1764,7 +1765,50 @@ class SearchResultRepository:
         _org = self._org_scope_clause(viewer)
         if _org is not None:
             q = q.filter(_org)
+        return q
+
+    def list(
+        self,
+        integration_id: int | None = None,
+        schedule_id: int | None = None,
+        viewer: models.AppUser | None = None,
+    ) -> list[models.SearchResult]:
+        q = self._visible_query(integration_id, schedule_id, viewer)
         return q.order_by(models.SearchResult.created_at.desc(), models.SearchResult.id.desc()).all()
+
+    def list_page(
+        self,
+        *,
+        schedule_id: int | None = None,
+        viewer: models.AppUser | None = None,
+        offset: int = 0,
+        limit: int = 20,
+    ) -> tuple[int, list[models.SearchResult]]:
+        """``(total, página)`` sob o predicado de ``list``, SEM carregar
+        ``result_json`` (o payload pode ter MB; a listagem não precisa dele)."""
+        from sqlalchemy.orm import defer
+
+        q = self._visible_query(schedule_id=schedule_id, viewer=viewer)
+        total = q.count()
+        rows = (
+            q.options(defer(models.SearchResult.result_json))
+            .order_by(models.SearchResult.created_at.desc(), models.SearchResult.id.desc())
+            .offset(max(offset, 0))
+            .limit(limit)
+            .all()
+        )
+        return total, rows
+
+    def get_visible(
+        self,
+        run_id: int,
+        *,
+        schedule_id: int | None = None,
+        viewer: models.AppUser | None = None,
+    ) -> models.SearchResult | None:
+        """Uma execução pelo id, sob o MESMO predicado da listagem."""
+        q = self._visible_query(schedule_id=schedule_id, viewer=viewer)
+        return q.filter(models.SearchResult.id == run_id).first()
 
     def has_recent_terminal_run(
         self, schedule_id: int, since: datetime
@@ -1900,19 +1944,168 @@ class QueryJobRepository:
     def get_by_pk(self, pk: int) -> models.QueryJob | None:
         return self.db.query(models.QueryJob).filter(models.QueryJob.id == pk).first()
 
-    def list_for_org(
-        self, organization_ids: list[int] | None, limit: int = 50
-    ) -> list[models.QueryJob]:
+    #: Estados em que o job ainda pode mudar. Tudo fora daqui é terminal
+    #: (``finished`` | ``partial`` | ``failed`` | ``cancelled``) e as escritas
+    #: condicionais abaixo NÃO o tocam — é o que impede uma task em voo de
+    #: reescrever um job que o usuário cancelou.
+    ACTIVE_STATUSES = ("submitted", "running")
+
+    def _filtered(
+        self,
+        organization_ids: list[int] | set[int] | None,
+        *,
+        statuses: list[str] | None = None,
+        user_id: int | None = None,
+        only_user: bool = False,
+        origin: str | None = None,
+        text_query: str | None = None,
+    ):
+        """Consulta org-scoped com os filtros da lista. ``None`` se o escopo
+        é vazio (fail-closed: nada a listar). ``only_user`` sem ``user_id``
+        (service account) também não casa nada — nunca vira "todos"."""
         q = self.db.query(models.QueryJob)
         if organization_ids is not None:
             if not organization_ids:
-                return []
-            q = q.filter(models.QueryJob.organization_id.in_(organization_ids))
+                return None
+            q = q.filter(models.QueryJob.organization_id.in_(list(organization_ids)))
+        if statuses:
+            q = q.filter(models.QueryJob.status.in_(list(statuses)))
+        if only_user:
+            if user_id is None:
+                return None
+            q = q.filter(models.QueryJob.user_id == user_id)
+        if origin == "correlation":
+            q = q.filter(models.QueryJob.correlation_rule_id.isnot(None))
+        elif origin == "manual":
+            q = q.filter(models.QueryJob.correlation_rule_id.is_(None))
+        if text_query:
+            needle = text_query.strip().lower()
+            if needle:
+                q = q.filter(
+                    or_(
+                        func.lower(models.QueryJob.statement).contains(needle, autoescape=True),
+                        func.lower(func.coalesce(models.QueryJob.original_statement, "")).contains(
+                            needle, autoescape=True
+                        ),
+                    )
+                )
+        return q
+
+    def list_for_org(
+        self,
+        organization_ids: list[int] | set[int] | None,
+        limit: int = 50,
+        *,
+        offset: int = 0,
+        statuses: list[str] | None = None,
+        user_id: int | None = None,
+        only_user: bool = False,
+        origin: str | None = None,
+        text_query: str | None = None,
+    ) -> list[models.QueryJob]:
+        q = self._filtered(
+            organization_ids, statuses=statuses, user_id=user_id, only_user=only_user,
+            origin=origin, text_query=text_query,
+        )
+        if q is None:
+            return []
         return (
             q.order_by(models.QueryJob.created_at.desc(), models.QueryJob.id.desc())
+            .offset(max(0, offset))
             .limit(limit)
             .all()
         )
+
+    def count_for_org(
+        self,
+        organization_ids: list[int] | set[int] | None,
+        *,
+        statuses: list[str] | None = None,
+        user_id: int | None = None,
+        only_user: bool = False,
+        origin: str | None = None,
+        text_query: str | None = None,
+    ) -> int:
+        """Total da MESMA população de ``list_for_org`` (sem offset/limit)."""
+        q = self._filtered(
+            organization_ids, statuses=statuses, user_id=user_id, only_user=only_user,
+            origin=origin, text_query=text_query,
+        )
+        if q is None:
+            return 0
+        return int(q.order_by(None).count())
+
+    def current_status(self, pk: int) -> str | None:
+        """Status LIDO DO BANCO agora (não do objeto em memória). É a checagem
+        que a task faz entre uma fonte e outra para respeitar um cancelamento."""
+        return (
+            self.db.query(models.QueryJob.status)
+            .filter(models.QueryJob.id == pk)
+            .scalar()
+        )
+
+    def _update_if_status(
+        self, job: models.QueryJob, statuses: tuple[str, ...] | list[str], values: dict
+    ) -> bool:
+        """``UPDATE ... WHERE id = :id AND status IN (:statuses)``, atômico.
+
+        A comparação acontece NO BANCO, na mesma instrução da escrita: não há
+        janela entre "li que está ativo" e "gravei", que é exatamente onde um
+        cancelamento concorrente se perderia. ``True`` se a linha mudou."""
+        values = {**values, "updated_at": datetime.utcnow()}
+        changed = (
+            self.db.query(models.QueryJob)
+            .filter(models.QueryJob.id == job.id, models.QueryJob.status.in_(list(statuses)))
+            .update(values, synchronize_session=False)
+        )
+        self.db.commit()
+        self.db.refresh(job)
+        return bool(changed)
+
+    def mark_running_if_active(self, job: models.QueryJob) -> bool:
+        return self._update_if_status(job, self.ACTIVE_STATUSES, {"status": "running"})
+
+    def save_per_source_if_status(
+        self,
+        job: models.QueryJob,
+        per_source: dict,
+        statuses: tuple[str, ...] | list[str] | None = None,
+    ) -> bool:
+        """Persiste o progresso por fonte SÓ se o job ainda está num dos
+        ``statuses`` (default: ativo). Um job cancelado não é reescrito."""
+        return self._update_if_status(
+            job, statuses or self.ACTIVE_STATUSES, {"per_source": json.dumps(per_source)}
+        )
+
+    def finish_if_active(
+        self,
+        job: models.QueryJob,
+        *,
+        status: str,
+        per_source: dict | None = None,
+        total_results: int | None = None,
+        error_message: str | None = None,
+    ) -> bool:
+        """Versão condicional de ``finish``: fecha o job só se ele ainda está
+        ativo. ``False`` = alguém (o cancelamento) já o fechou."""
+        values: dict = {"status": status, "finished_at": datetime.utcnow()}
+        if per_source is not None:
+            values["per_source"] = json.dumps(per_source)
+        if total_results is not None:
+            values["total_results"] = total_results
+        if error_message is not None:
+            values["error_message"] = error_message
+        return self._update_if_status(job, self.ACTIVE_STATUSES, values)
+
+    def cancel_if_active(
+        self, job: models.QueryJob, *, error_message: str | None = None
+    ) -> bool:
+        """``submitted``/``running`` → ``cancelled`` atomicamente. ``False`` se
+        o job já era terminal (o chamador devolve ``already_finished``)."""
+        values: dict = {"status": "cancelled", "finished_at": datetime.utcnow()}
+        if error_message is not None:
+            values["error_message"] = error_message
+        return self._update_if_status(job, self.ACTIVE_STATUSES, values)
 
     def mark_running(self, job: models.QueryJob) -> models.QueryJob:
         job.status = "running"
@@ -2073,6 +2266,111 @@ class DetectionRepository:
             .limit(limit)
             .all()
         )
+
+    #: Ordenações aceitas por ``list_filtered``. ``-`` = decrescente. O desempate
+    #: por ``id`` torna a paginação por offset estável entre páginas.
+    SORTS = {
+        "last_seen": (models.Detection.last_seen.asc(), models.Detection.id.asc()),
+        "-last_seen": (models.Detection.last_seen.desc(), models.Detection.id.desc()),
+        "severity": (models.Detection.severity_id.asc(), models.Detection.last_seen.desc(), models.Detection.id.desc()),
+        "-severity": (models.Detection.severity_id.desc(), models.Detection.last_seen.desc(), models.Detection.id.desc()),
+        "created_at": (models.Detection.created_at.asc(), models.Detection.id.asc()),
+        "-created_at": (models.Detection.created_at.desc(), models.Detection.id.desc()),
+    }
+
+    def filtered_query(
+        self,
+        organization_ids: "Iterable[int] | None",
+        *,
+        organization_id: int | None = None,
+        severity_ids: "Iterable[int] | None" = None,
+        min_severity_id: int | None = None,
+        sources: "Iterable[str] | None" = None,
+        q: str | None = None,
+    ):
+        """O predicado ÚNICO da fila de detecções, sem status.
+
+        Lista e contagem partem daqui — o total clicável da tela e as linhas que
+        ele abre não podem discordar. ``organization_ids=None`` = escopo global;
+        vazio = nada (fail-closed). Devolve ``None`` quando o escopo é vazio."""
+        query = self.db.query(models.Detection)
+        if organization_ids is not None:
+            scoped = list(organization_ids)
+            if not scoped:
+                return None
+            query = query.filter(models.Detection.organization_id.in_(scoped))
+        if organization_id is not None:
+            query = query.filter(models.Detection.organization_id == organization_id)
+        severity_list = list(severity_ids or [])
+        if severity_list:
+            query = query.filter(models.Detection.severity_id.in_(severity_list))
+        if min_severity_id is not None:
+            # ``99`` (Other) fica fora de "no mínimo X": não é mais grave que 6.
+            query = query.filter(
+                models.Detection.severity_id >= min_severity_id,
+                models.Detection.severity_id != 99,
+            )
+        source_list = [s for s in (sources or []) if s]
+        if source_list:
+            query = query.filter(models.Detection.source.in_(source_list))
+        if q:
+            # ``icontains(autoescape=True)`` escapa ``%``/``_`` do termo:
+            # busca literal, não curinga.
+            term = q.strip()
+            query = query.filter(
+                or_(
+                    models.Detection.rule_name.icontains(term, autoescape=True),
+                    models.Detection.rule_id.icontains(term, autoescape=True),
+                )
+            )
+        return query
+
+    def list_filtered(
+        self,
+        organization_ids: "Iterable[int] | None",
+        *,
+        status: str | None = None,
+        sort: str = "-last_seen",
+        offset: int = 0,
+        limit: int = 100,
+        **filters,
+    ) -> list[models.Detection]:
+        query = self.filtered_query(organization_ids, **filters)
+        if query is None:
+            return []
+        if status:
+            query = query.filter(models.Detection.status == status)
+        order = self.SORTS.get(sort, self.SORTS["-last_seen"])
+        return query.order_by(*order).offset(max(offset, 0)).limit(limit).all()
+
+    def count_by_status(
+        self, organization_ids: "Iterable[int] | None", **filters
+    ) -> dict[str, int]:
+        """``{status: n}`` sob o MESMO predicado de ``list_filtered``."""
+        query = self.filtered_query(organization_ids, **filters)
+        if query is None:
+            return {}
+        rows = (
+            query.with_entities(models.Detection.status, func.count(models.Detection.id))
+            .group_by(models.Detection.status)
+            .all()
+        )
+        return {status: int(n) for status, n in rows}
+
+    def get_many(
+        self, detection_ids: "Iterable[int]", organization_ids: "Iterable[int] | None"
+    ) -> dict[int, models.Detection]:
+        """Busca em lote, já escopada. Id fora do escopo simplesmente não volta."""
+        ids = list(detection_ids)
+        if not ids:
+            return {}
+        query = self.db.query(models.Detection).filter(models.Detection.id.in_(ids))
+        if organization_ids is not None:
+            scoped = list(organization_ids)
+            if not scoped:
+                return {}
+            query = query.filter(models.Detection.organization_id.in_(scoped))
+        return {d.id: d for d in query.all()}
 
     def set_status(self, detection: models.Detection, status: str) -> models.Detection:
         detection.status = status
@@ -2379,35 +2677,45 @@ class PredefinedQueryRepository:
         query: models.PredefinedQuery,
         *,
         title: str | None = None,
-        description: str | None = None,
+        description: "str | None | object" = _UNSET,
         statement: str | None = None,
         table: str | None = None,
         client_ids: str | None = None,
-        dialect: str | None = None,
-        spec_kind: str | None = None,
+        dialect: "str | None | object" = _UNSET,
+        spec_kind: "str | None | object" = _UNSET,
         severity_id: int | None = None,
         finding_shape: str | None = None,
+        commit: bool = True,
     ) -> models.PredefinedQuery:
+        """Aplica só o que veio.
+
+        ``description``, ``dialect`` e ``spec_kind`` distinguem AUSENTE (``_UNSET``,
+        não mexe) de ``None`` (LIMPA): sem isso "voltar ao padrão" num formulário
+        não gravava — a chave nula era lida como "não alterar" e a tela confirmava
+        sucesso com o valor antigo no banco. ``spec_kind=None`` volta ao default da
+        coluna (``passthrough``), que é o que "padrão" significa ali. Os demais
+        campos seguem ``None`` = não alterar (são obrigatórios no modelo)."""
         if title is not None:
             query.title = title
-        if description is not None:
-            query.description = description
+        if description is not _UNSET:
+            query.description = description  # type: ignore[assignment]
         if statement is not None:
             query.statement = statement
         if table is not None:
             query.table = table
         if client_ids is not None:
             query.client_ids = client_ids
-        if dialect is not None:
-            query.dialect = dialect
-        if spec_kind is not None:
-            query.spec_kind = spec_kind
+        if dialect is not _UNSET:
+            query.dialect = dialect  # type: ignore[assignment]
+        if spec_kind is not _UNSET:
+            query.spec_kind = spec_kind if spec_kind is not None else "passthrough"  # type: ignore[assignment]
         if severity_id is not None:
             query.severity_id = severity_id
         if finding_shape is not None:
             query.finding_shape = finding_shape
-        self.db.commit()
-        self.db.refresh(query)
+        if commit:
+            self.db.commit()
+            self.db.refresh(query)
         return query
 
     def delete(self, query: models.PredefinedQuery) -> None:
@@ -2454,6 +2762,32 @@ class ScheduledQueryRepository:
             .order_by(models.ScheduledQuery.next_run.asc(), models.ScheduledQuery.id.desc())
             .all()
         )
+
+    def links_by_query_ids(
+        self, query_ids: "Iterable[int]"
+    ) -> dict[int, list[tuple[int, int | None]]]:
+        """``{query_id: [(schedule_id, organization_id), ...]}`` numa consulta só.
+
+        Sem filtro de escopo DE PROPÓSITO: é o mesmo predicado que bloqueia a
+        exclusão da query (``list_by_query_id``), então a contagem que a UI mostra
+        é a que o 409 usaria. Quem expõe os ids filtra pelo escopo do leitor."""
+        ids = list(query_ids)
+        if not ids:
+            return {}
+        rows = (
+            self.db.query(
+                models.ScheduledQuery.query_id,
+                models.ScheduledQuery.id,
+                models.ScheduledQuery.organization_id,
+            )
+            .filter(models.ScheduledQuery.query_id.in_(ids))
+            .order_by(models.ScheduledQuery.id.asc())
+            .all()
+        )
+        out: dict[int, list[tuple[int, int | None]]] = {}
+        for query_id, sched_id, org_id in rows:
+            out.setdefault(int(query_id), []).append((int(sched_id), org_id))
+        return out
 
     def delete(self, sched: models.ScheduledQuery) -> None:
         self.db.delete(sched)

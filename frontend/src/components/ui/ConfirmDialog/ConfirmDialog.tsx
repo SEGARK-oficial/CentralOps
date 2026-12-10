@@ -1,13 +1,14 @@
 "use client"
 
 import type React from "react"
-import { useId } from "react"
+import { useEffect, useId, useState } from "react"
 import { AlertTriangleIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/Button/Button"
+import { Input } from "@/components/ui/Input/Input"
 import { Modal } from "@/components/ui/Modal/Modal"
 
-interface ConfirmDialogProps {
+export interface ConfirmDialogProps {
   open: boolean
   title: string
   description: React.ReactNode
@@ -19,6 +20,13 @@ interface ConfirmDialogProps {
    *  ``loading``. Útil para fluxos que exigem confirmação textual antes
    *  de habilitar a ação (ex: digitar "DESCARTAR" para discard >10). */
   confirmDisabled?: boolean
+  /**
+   * Confirmação por digitação para ação destrutiva de alto alcance (ex.:
+   * excluir 40 regras): mostra um campo "Digite {frase} para confirmar" e só
+   * habilita o botão quando o texto bate EXATAMENTE (sem espaços nas
+   * pontas). O campo é limpo a cada abertura. Passe a frase já traduzida.
+   */
+  typedConfirmation?: string
   /** PR #3: override de test-id para automação. */
   "data-testid"?: string
   onConfirm: () => void | Promise<void>
@@ -34,6 +42,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   confirmVariant = "danger",
   loading = false,
   confirmDisabled = false,
+  typedConfirmation,
   "data-testid": dataTestId,
   onConfirm,
   onClose,
@@ -42,6 +51,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   const resolvedConfirmLabel = confirmLabel ?? t("confirmDialog.confirm")
   const resolvedCancelLabel = cancelLabel ?? t("confirmDialog.cancel")
   const descriptionId = useId()
+  const [typed, setTyped] = useState("")
+  useEffect(() => {
+    if (open) setTyped("")
+  }, [open])
+  const typedMismatch = typedConfirmation != null && typed.trim() !== typedConfirmation
   const handleClose = () => {
     if (!loading) onClose()
   }
@@ -68,6 +82,18 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           <div id={descriptionId} className="text-sm leading-relaxed text-text-secondary">{description}</div>
         </div>
 
+        {typedConfirmation != null && (
+          <Input
+            label={t("confirmDialog.typeToConfirm", { phrase: typedConfirmation })}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            disabled={loading}
+            data-testid={dataTestId ? `${dataTestId}-typed` : undefined}
+          />
+        )}
+
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={handleClose} disabled={loading}>
             {resolvedCancelLabel}
@@ -77,7 +103,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             variant={confirmVariant === "danger" ? "danger" : "primary"}
             onClick={() => void onConfirm()}
             loading={loading}
-            disabled={confirmDisabled}
+            disabled={confirmDisabled || typedMismatch}
             data-testid={dataTestId ? `${dataTestId}-confirm` : undefined}
           >
             {resolvedConfirmLabel}

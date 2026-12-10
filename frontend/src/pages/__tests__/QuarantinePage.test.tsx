@@ -212,3 +212,40 @@ describe("QuarantinePage", () => {
     expect(screen.getByText("Nenhuma entrada em quarentena.")).toBeInTheDocument()
   })
 })
+
+describe("QuarantinePage — filtros na URL", () => {
+  function renderAt(url: string) {
+    return render(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/quarantine" element={<QuarantinePage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it("lê integration_id e status da URL (link da Saúde do pipeline) e mostra o filtro removível", async () => {
+    renderAt("/quarantine?integration_id=7&status=all")
+    expect(mockedUseQuarantine).toHaveBeenLastCalledWith(
+      expect.objectContaining({ integration_id: 7, status: "all", offset: 0 }),
+    )
+    // Sem nome resolvido (fetch falha no teste), o filtro mostra o id.
+    expect(screen.getByTestId("quarantine-integration-filter")).toHaveTextContent("Integração: #7")
+
+    fireEvent.click(screen.getByTestId("quarantine-integration-filter-clear"))
+    await waitFor(() => {
+      expect(screen.queryByTestId("quarantine-integration-filter")).not.toBeInTheDocument()
+    })
+    const last = mockedUseQuarantine.mock.calls.at(-1)?.[0]
+    expect(last?.integration_id).toBeUndefined()
+    expect(last?.status).toBe("all")
+  })
+
+  it("ignora status e integration_id inválidos na URL", () => {
+    renderAt("/quarantine?status=bogus&integration_id=abc")
+    const last = mockedUseQuarantine.mock.calls.at(-1)?.[0]
+    expect(last?.status).toBeUndefined()
+    expect(last?.integration_id).toBeUndefined()
+    expect(screen.queryByTestId("quarantine-integration-filter")).not.toBeInTheDocument()
+  })
+})

@@ -1,8 +1,8 @@
 {
   "title": "Governança OCSF",
-  "subtitle": "Política de validação por organização e conformidade do pipeline.",
   "refresh": "Atualizar",
   "loadError": "Falha ao carregar os dados de OCSF.",
+  "globalDefault": "padrão global",
   "modes": {
     "tag_and_pass": "Etiquetar e passar",
     "quarantine": "Quarentena",
@@ -11,33 +11,118 @@
     "quarantine_hint": "Envia à quarentena (recuperável); não despacha.",
     "fail_closed_hint": "Descarta sem quarentena."
   },
-  "policies": {
-    "title": "Enforcement por organização",
-    "description": "Como o pipeline trata um evento OCSF estruturalmente inválido, por organização.",
+  "summary": {
+    "validationOn": "Validação ativa",
+    "validationOff": "Validação desligada",
+    "version": "OCSF {{version}}",
+    "globalDefault": "Padrão global: {{mode}}",
+    "dataAt": "Dados de {{time}}",
+    "organizations_one": "{{count}} organização",
+    "organizations_other": "{{count}} organizações"
+  },
+  "validationDisabled": {
+    "title": "A validação OCSF está desligada",
+    "body": "Nenhum evento é validado: os modos abaixo não têm efeito e os inválidos não são medidos. Os controles de modo ficam desabilitados até a validação ser ligada no servidor.",
+    "controlReason": "Validação OCSF desligada: o modo não tem efeito."
+  },
+  "table": {
+    "title": "Modo por organização",
+    "description": "O que o pipeline faz com um evento OCSF inválido de cada organização.",
+    "ariaLabel": "Organizações e modo de validação OCSF",
     "columns": {
       "organization": "Organização",
-      "mode": "Modo de enforcement"
+      "mode": "Modo efetivo",
+      "integrations": "Integrações",
+      "invalid": "Inválidos {{hours}} h",
+      "changed": "Alterado",
+      "action": "Ação"
     },
-    "default": "padrão global",
-    "saved": "Política atualizada.",
-    "saveError": "Falha ao atualizar a política.",
+    "invalidHelp": "Eventos OCSF inválidos enviados à quarentena nas últimas {{hours}} h. Só é medido no modo Quarentena com a validação ligada: nos outros modos o inválido não passa pela quarentena.",
+    "explicit": "definido para a organização",
+    "notMeasured": "Não medido neste modo",
+    "notMeasuredValidationOff": "Não medido: validação desligada",
+    "never": "Nunca alterado",
+    "changedBy": "{{who}} · {{when}}",
+    "unknownActor": "autor não registrado",
+    "modeSelect": "Modo de {{org}}",
+    "review": "Revisar mudança",
+    "discardDraft": "Cancelar",
+    "draftLabel": "Rascunho para {{org}}: {{from}} → {{to}}",
+    "resetToDefault": "Voltar ao padrão global",
+    "resetToDefaultFor": "Voltar {{org}} ao padrão global",
+    "expand": "Integrações de {{org}}",
+    "openQuarantineFor_one": "Abrir {{count}} inválido em quarentena de {{name}}",
+    "openQuarantineFor_other": "Abrir {{count}} inválidos em quarentena de {{name}}",
+    "noIntegrations": "Nenhuma integração nesta organização.",
+    "integrationColumn": "Integração",
     "empty": "Nenhuma organização."
   },
-  "compliance": {
-    "title": "Conformidade OCSF (24h)",
-    "description": "Eventos OCSF inválidos enviados à quarentena por integração nas últimas 24h.",
-    "columns": {
-      "integration": "Integração",
-      "mode": "Modo",
-      "invalid": "Inválidos em quarentena (24h)"
+  "review": {
+    "title": "Alterar modo de {{org}}",
+    "change": "{{org}}: {{from}} → {{to}}",
+    "inheritedSuffix": "{{mode}} (padrão global)",
+    "now": "Hoje",
+    "next": "Depois",
+    "invalidCount_one": "{{count}} inválido em quarentena nas últimas {{hours}} h",
+    "invalidCount_other": "{{count}} inválidos em quarentena nas últimas {{hours}} h",
+    "notMeasured": "Inválidos: não medido no modo atual",
+    "integrations_one": "{{count}} integração",
+    "integrations_other": "{{count}} integrações",
+    "failClosedWarning": "Os eventos inválidos desta organização serão descartados sem quarentena e não poderão ser recuperados.",
+    "confirm": "Aplicar mudança"
+  },
+  "reset": {
+    "title": "Voltar {{org}} ao padrão global",
+    "description": "{{org}} deixa de ter modo próprio e passa a seguir o padrão global: {{mode}}.",
+    "current": "Modo atual: {{mode}}.",
+    "confirm": "Voltar ao padrão global"
+  },
+  "feedback": {
+    "changed": "{{org}}: modo alterado para {{mode}}.",
+    "reset": "{{org}}: voltou ao padrão global ({{mode}}).",
+    "undo": "Desfazer",
+    "undone": "{{org}}: mudança desfeita.",
+    "saveError": "Não foi possível alterar o modo de {{org}}: {{message}}",
+    "undoError": "Não foi possível desfazer em {{org}}: {{message}}"
+  },
+  "bulk": {
+    "selected_one": "{{count}} organização selecionada",
+    "selected_other": "{{count}} organizações selecionadas",
+    "applyMode": "Aplicar modo…",
+    "resetToDefault": "Voltar ao padrão global",
+    "openQuarantine": "Abrir quarentena das afetadas",
+    "quarantineNone": "Nenhuma integração selecionada tem inválidos medidos.",
+    "quarantineMany": "A quarentena filtra uma integração por vez: abra cada uma pela linha da organização.",
+    "needsQuarantineRead": "Requer permissão de leitura da quarentena.",
+    "itemsLabel": "Organizações",
+    "moreItems_one": "e mais {{count}}",
+    "moreItems_other": "e mais {{count}}",
+    "apply": {
+      "title_one": "Aplicar modo a {{count}} organização",
+      "title_other": "Aplicar modo a {{count}} organizações",
+      "modeLabel": "Novo modo",
+      "item": "{{org}}: {{from}} → {{to}}",
+      "unchanged": "{{org}}: já está em {{mode}}",
+      "invalidSum_one": "Soma de inválidos medidos ({{hours}} h): {{count}}",
+      "invalidSum_other": "Soma de inválidos medidos ({{hours}} h): {{count}}",
+      "notMeasured_one": "{{count}} organização sem medição no modo atual.",
+      "notMeasured_other": "{{count}} organizações sem medição no modo atual.",
+      "typedPhrase": "DESCARTAR",
+      "confirm": "Aplicar"
     },
-    "empty": "Nenhuma integração.",
-    "status": {
-      "enabled": "Validação OCSF ativa",
-      "disabled": "Validação OCSF desligada",
-      "disabledHint": "A validação está desligada. Os contadores só refletem o que já foi quarentenado.",
-      "version": "Versão OCSF: {{version}}",
-      "globalDefault": "Default global: {{mode}}"
+    "reset": {
+      "title_one": "Voltar {{count}} organização ao padrão global",
+      "title_other": "Voltar {{count}} organizações ao padrão global",
+      "description": "As organizações abaixo passam a seguir o padrão global: {{mode}}.",
+      "confirm": "Voltar ao padrão global"
+    },
+    "results": {
+      "applied_one": "{{count}} organização alterada.",
+      "applied_other": "{{count}} organizações alteradas.",
+      "unchanged_one": "{{count}} já estava assim.",
+      "unchanged_other": "{{count}} já estavam assim.",
+      "failed_one": "{{count}} falhou.",
+      "failed_other": "{{count}} falharam."
     }
   }
 }

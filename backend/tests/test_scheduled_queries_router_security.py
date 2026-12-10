@@ -194,7 +194,11 @@ def test_engineer_can_create_schedule(client_factory) -> None:
 
 
 def test_create_schedule_validates_client_ids_tenant_scope(client_factory) -> None:
-    """Engineer de Org A não pode criar schedule com integração de Org B → 403."""
+    """Engineer de Org B não pode criar schedule com integração de Org A.
+
+    A recusa é a MESMA de uma integração inexistente (404 com o mesmo código):
+    um 403 só para "existe em outra org" deixaria varrer ids de outros tenants.
+    """
     factory, Session = client_factory
     admin_client = factory()
     _bootstrap_admin(admin_client)
@@ -213,7 +217,12 @@ def test_create_schedule_validates_client_ids_tenant_scope(client_factory) -> No
 
     # Tenta usar integração de outra org (int_a pertence a org_a)
     r = eng_client.post("/api/schedules/", json=_schedule_payload(query_id, [_int_a]))
-    assert r.status_code == 403, f"Engineer de Org B não pode usar Org A: {r.status_code}: {r.text}"
+    assert r.status_code == 404, f"Engineer de Org B não pode usar Org A: {r.status_code}: {r.text}"
+
+    # Indistinguível de um id que não existe em lugar nenhum.
+    r_missing = eng_client.post("/api/schedules/", json=_schedule_payload(query_id, [999_999]))
+    assert r_missing.status_code == r.status_code
+    assert r_missing.json().get("code") == r.json().get("code")
 
 
 def test_create_schedule_with_own_org_integration_passes(client_factory) -> None:

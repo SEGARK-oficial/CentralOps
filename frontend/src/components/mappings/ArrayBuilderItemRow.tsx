@@ -140,6 +140,8 @@ export const ArrayBuilderItemRow: React.FC<ArrayBuilderItemRowProps> = ({
             onChange={(v) => update({ source: v })}
             suggestions={jmespathSuggestions}
             placeholder="ex: data.clientIp"
+            aria-label={t("arrayBuilder.itemFieldAriaLabel", { index: index + 1, field: "source" })}
+            inputClassName="h-8 text-xs font-mono"
           />
         ) : (
           <Input
@@ -182,7 +184,6 @@ export const ArrayBuilderItemRow: React.FC<ArrayBuilderItemRowProps> = ({
               ? t("arrayBuilder.skipNullAriaLabelInherited", { index: index + 1 })
               : t("arrayBuilder.itemFieldAriaLabel", { index: index + 1, field: "skip_null" })
           }
-          title={isInherited ? t("arrayBuilder.skipNullInheritedTitle", { value: String(ruleSkipNull ?? true) }) : undefined}
           className={cn(
             "h-4 w-4 rounded border-border text-primary-600 cursor-pointer",
             isInherited && "opacity-60",

@@ -1,93 +1,235 @@
 {
+  "source": {
+    "scheduled_query": "Scheduled search",
+    "live_query": "Live search",
+    "correlation": "Correlation",
+    "inflight": "In-flight correlation",
+    "unknown": "Other source ({{value}})"
+  },
+  "status": {
+    "open": "Open",
+    "ack": "Acknowledged",
+    "closed": "Closed"
+  },
+  "duration": {
+    "hours": "{{count}} h",
+    "minutes": "{{count}} min",
+    "seconds": "{{count}} s"
+  },
+  "feedback": {
+    "undo": "Undo",
+    "undone": "Action undone. The detection is back to its previous status.",
+    "single": {
+      "ack": "Detection acknowledged.",
+      "closed": "Detection closed.",
+      "open": "Detection reopened."
+    }
+  },
+  "confirmClose": {
+    "singleTitle": "Close detection?",
+    "singleTarget": "“{{name}}” from {{organization}} will be closed.",
+    "singleCritical": "Critical severity.",
+    "effect": "A closed detection stops grouping new matches: the next occurrence of the same rule opens a new detection. If the lifecycle events integration is on, closing also emits a transition event to the destinations.",
+    "confirmSingle": "Close detection",
+    "bulkTitle_one": "Close {{count}} detection?",
+    "bulkTitle_other": "Close {{count}} detections?",
+    "bulkSummary_one": "{{count}} detection will be closed.",
+    "bulkSummary_other": "{{count}} detections will be closed.",
+    "bulkCritical_one": "{{count}} has Critical or Fatal severity.",
+    "bulkCritical_other": "{{count}} have Critical or Fatal severity.",
+    "bulkOrganizations_one": "Organization: {{list}}.",
+    "bulkOrganizations_other": "Organizations ({{count}}): {{list}}.",
+    "bulkOrganizationsMore": "Organizations: {{list}} and {{count}} more.",
+    "bulkIgnored_one": "{{count}} selected detection is already closed and stays as is.",
+    "bulkIgnored_other": "{{count}} selected detections are already closed and stay as they are.",
+    "confirmBulk_one": "Close {{count}} detection",
+    "confirmBulk_other": "Close {{count}} detections"
+  },
+  "bulk": {
+    "selected_one": "{{count}} detection selected",
+    "selected_other": "{{count}} detections selected",
+    "selectPage": "Select all detections on this page",
+    "noPermission": "Triage requires the permission to run searches.",
+    "actions": {
+      "ack": "Acknowledge",
+      "close": "Close",
+      "reopen": "Reopen",
+      "export": "Export CSV"
+    },
+    "reasons": {
+      "noneOpen": "None of the selected detections is open.",
+      "allClosed": "All selected detections are already closed.",
+      "allOpen": "All selected detections are already open."
+    },
+    "result": {
+      "ack_one": "{{count}} detection acknowledged",
+      "ack_other": "{{count}} detections acknowledged",
+      "close_one": "{{count}} detection closed",
+      "close_other": "{{count}} detections closed",
+      "reopen_one": "{{count}} detection reopened",
+      "reopen_other": "{{count}} detections reopened",
+      "undone_one": "{{count}} detection is back to its previous status",
+      "undone_other": "{{count}} detections are back to their previous status",
+      "failed_one": "{{count}} failed",
+      "failed_other": "{{count}} failed",
+      "unchanged_one": "{{count}} already had that status.",
+      "unchanged_other": "{{count}} already had that status.",
+      "undoUnavailable": "No “Undo”: since some already had that status or failed, there is no way to tell which ones changed — undoing could revert someone else's action.",
+      "ignored": {
+        "ack_one": "{{count}} was not open and was left as is.",
+        "ack_other": "{{count}} were not open and were left as they were.",
+        "close_one": "{{count}} was already closed.",
+        "close_other": "{{count}} were already closed.",
+        "reopen_one": "{{count}} was already open.",
+        "reopen_other": "{{count}} were already open."
+      }
+    }
+  },
+  "csv": {
+    "id": "ID",
+    "organization": "Organization",
+    "rule": "Rule",
+    "ruleId": "Rule ID",
+    "severity": "Severity",
+    "status": "Status",
+    "source": "Source",
+    "occurrences": "Occurrences",
+    "firstSeen": "First seen (UTC)",
+    "lastSeen": "Last seen (UTC)",
+    "createdAt": "Created at (UTC)",
+    "dedupKey": "Deduplication key"
+  },
   "detailsDrawer": {
-    "ariaLabel": "Detection details",
     "closeAriaLabel": "Close details",
     "fallbackTitle": "Detection",
+    "loading": "Loading detection…",
+    "loadErrorTitle": "Could not open the detection",
+    "noDate": "Not recorded",
     "triageErrorTitle": "Triage failed",
-    "severity": {
-      "informational": "Informational",
-      "low": "Low",
-      "medium": "Medium",
-      "high": "High",
-      "critical": "Critical",
-      "fatal": "Fatal",
-      "unknown": "Sev {{id}}"
-    },
-    "status": {
-      "open": "Open",
-      "ack": "Acknowledged",
-      "closed": "Closed"
-    },
-    "source": {
-      "scheduledQuery": "Scheduled query",
-      "liveQuery": "Live query",
-      "correlation": "Correlation"
-    },
     "sections": {
       "triage": "Triage",
       "identification": "Identification",
-      "temporal": "Temporal",
+      "timeline": "Timeline",
       "context": "Context"
     },
     "actions": {
       "ack": "Acknowledge",
-      "close": "Close",
+      "close": "Close detection",
       "reopen": "Reopen"
+    },
+    "statusNote": {
+      "open": "Open: awaiting triage.",
+      "ack": "Acknowledged: under analysis. Close it when you are done.",
+      "closed": "Closed: the next occurrence of the same rule opens a new detection."
     },
     "fields": {
       "id": "ID",
       "organization": "Organization",
-      "dedupKey": "Dedup key",
-      "count": "Count",
+      "dedupKey": "Deduplication key",
+      "count": "Occurrences",
       "suppressionWindow": "Suppression window",
       "firstSeen": "First seen",
       "lastSeen": "Last seen",
       "createdAt": "Created at",
       "dialect": "Dialect",
-      "integrationId": "Integration ID",
-      "queryId": "Query ID",
-      "searchResultId": "Search result ID",
-      "ocsfRef": "OCSF ref"
+      "integration": "Integration",
+      "integrationFallback": "Integration #{{id}}",
+      "savedQuery": "Saved search",
+      "searchResult": "Search result",
+      "idValue": "#{{id}}",
+      "ocsfRef": "OCSF reference"
     }
   },
   "list": {
-    "pageEyebrow": "Security",
+    "pageEyebrow": "Detect",
     "pageTitle": "Detections",
-    "pageDescription": "Triage first-class detections generated by scheduled queries, live queries and correlation rules.",
-    "filterByStatusAriaLabel": "Filter by status",
-    "kpis": {
-      "total": "Total",
+    "pageDescription": "Triage queue for detections raised by scheduled searches, live searches and correlation rules.",
+    "refresh": "Refresh",
+    "autoRefresh": "Refresh automatically every {{seconds}} s",
+    "updatedAt": "Updated at {{time}} · times in {{zone}}",
+    "timesIn": "Times in {{zone}}",
+    "resultsHeading": "Detections: {{status}}",
+    "tabs": {
+      "ariaLabel": "Detection status",
       "open": "Open",
       "ack": "Acknowledged",
-      "closed": "Closed"
+      "closed": "Closed",
+      "all": "All",
+      "countLoading": "total loading",
+      "countUnavailable": "total unavailable"
     },
-    "status": {
-      "open": "Open",
-      "ack": "Acknowledged",
-      "closed": "Closed"
+    "scope": {
+      "organization": "Showing only organization {{name}} (filter bar).",
+      "allOrganizations": "Showing all organizations in your scope.",
+      "platformIgnored": "Platform and integration from the filter bar do not apply to detections."
+    },
+    "filters": {
+      "search": "Search rule",
+      "searchPlaceholder": "Rule name or ID",
+      "severity": "Severity",
+      "allSeverities": "All",
+      "source": "Source",
+      "allSources": "All",
+      "sort": "Sort by",
+      "summary": {
+        "organization": "organization {{value}}",
+        "severity": "severity {{value}}",
+        "source": "source {{value}}",
+        "rule": "rule contains “{{value}}”"
+      }
+    },
+    "sort": {
+      "-last_seen": "Last seen (newest)",
+      "last_seen": "Last seen (oldest)",
+      "-severity": "Severity (highest first)",
+      "severity": "Severity (lowest first)",
+      "-created_at": "Created at (newest)",
+      "created_at": "Created at (oldest)"
+    },
+    "empty": {
+      "filteredTitle": "No detections match the filters",
+      "filteredDescription": "Active filters: {{filters}}.",
+      "clearFilters": "Clear filters",
+      "firstUseTitle": "No detections yet",
+      "firstUseDescription": "Detections appear when a scheduled search with detection enabled or a correlation rule finds events.",
+      "firstUseAction": "View schedules",
+      "openDescription": "No detection is awaiting triage.",
+      "showAll": "View all",
+      "status": {
+        "open": "No open detections",
+        "ack": "No acknowledged detections",
+        "closed": "No closed detections",
+        "all": "No detections"
+      }
     },
     "feedback": {
-      "triageError": "Failed to update detection status",
-      "loadError": "Failed to load detections"
+      "triageError": "Could not change the detection status.",
+      "loadError": "Failed to load detections",
+      "countsError": "Could not load the totals per status.",
+      "refreshError": "Could not refresh the list.",
+      "showingFrom": "Showing data from {{time}}.",
+      "retry": "Try again",
+      "organizationNotFoundTitle": "Organization outside your scope",
+      "organizationNotFound": "The organization chosen in the filter bar does not exist or you do not have access to it.",
+      "showAllOrganizations": "Show all organizations"
     },
-    "truncatedHint": "Showing the {{limit}} most recent — there may be more. Narrow the status filter to reduce the list.",
     "table": {
       "ariaLabel": "Detections list",
       "columns": {
         "severity": "Severity",
-        "source": "Source",
         "rule": "Rule",
+        "organization": "Organization",
+        "source": "Source",
         "status": "Status",
         "occurrences": "Occurrences",
         "lastSeen": "Last seen"
       },
-      "rowAriaLabel": "View details for detection {{name}}",
+      "rowAriaLabel": "View details of {{name}} — {{organization}} (#{{id}})",
+      "fallbackName": "Detection #{{id}}",
+      "organizationFallback": "Organization #{{id}}",
       "occurrenceCount_one": "{{count}} occurrence",
       "occurrenceCount_other": "{{count}} occurrences",
-      "lastSeenLabel": "Last: {{date}}",
-      "loading": "Loading detections...",
-      "emptyTitle": "No detections found",
-      "emptyDescription": "Adjust the status filter or wait for new detections from scheduled queries and correlation rules."
+      "lastSeenPrefix": "Last seen:"
     },
     "severity": {
       "informational": "Informational",
@@ -96,17 +238,7 @@
       "high": "High",
       "critical": "Critical",
       "fatal": "Fatal",
-      "unknown": "Sev {{id}}"
-    },
-    "source": {
-      "scheduled_query": "Scheduled query",
-      "live_query": "Live query",
-      "correlation": "Correlation"
-    },
-    "statusSingular": {
-      "open": "Open",
-      "ack": "Acknowledged",
-      "closed": "Closed"
+      "unknown": "Severity {{id}}"
     }
   }
 }

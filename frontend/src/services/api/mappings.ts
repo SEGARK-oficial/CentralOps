@@ -19,6 +19,13 @@ export interface MappingListItem {
   description?: string | null
   current_version_id: string | null
   rules_count?: number | null
+  /** Classe OCSF do mapping (o backend já devolve; antes era descartado). */
+  ocsf_class_uid?: number | null
+  /**
+   * Número da versão atual. O backend AINDA NÃO devolve este campo na
+   * listagem — a coluna "Versão" só aparece quando ele vier.
+   */
+  current_version_number?: number | null
   created_at: string
   updated_at: string
 }
@@ -167,6 +174,13 @@ export interface CreateMappingVersionRequest {
   /** Shape v2: { preprocess, rules }. Backend só aceita esse shape. */
   rules: MappingPayload
   commit_message: string
+  /**
+   * Versão sobre a qual o rascunho foi feito. Se outra pessoa publicou depois,
+   * o backend responde 409 `mapping.stale_base` em vez de sobrescrever.
+   * `null`/ausente = sem checagem (último a salvar vence) — é o único caminho
+   * para um mapping que ainda não tem versão.
+   */
+  base_version_id?: string | null
 }
 
 export interface RollbackMappingRequest {

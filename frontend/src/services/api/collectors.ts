@@ -1,5 +1,7 @@
 import { ADMIN_REDIRECT_PATH, apiRequest } from "./_core"
 import type {
+  CollectorBulkRunResponse,
+  CollectorRunResponse,
   CollectionState,
   CollectorConfig,
   CollectorSummary,
@@ -44,6 +46,26 @@ export async function triggerCollection(integrationId: number, stream: string) {
     `/collectors/state/${encodeURIComponent(integrationId)}/${encodeURIComponent(stream)}/trigger`,
     { method: "POST" },
   )
+}
+
+/**
+ * Reexecuta a coleta de TODOS os streams da integração (um task por stream).
+ * 202: enfileirada não é concluída — o desfecho aparece na Saúde do pipeline.
+ * 409 `collector.integration_paused`, 422 `collector.not_collectable`.
+ */
+export async function runCollection(integrationId: number) {
+  return apiRequest<CollectorRunResponse>(
+    `/collectors/${encodeURIComponent(integrationId)}/run`,
+    { method: "POST" },
+  )
+}
+
+/** Lote de `runCollection` (até 500 ids); recusas por integração em `errors`. */
+export async function bulkRunCollection(ids: number[]) {
+  return apiRequest<CollectorBulkRunResponse>("/collectors/bulk/run", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  })
 }
 
 export async function resetCollectorCursor(integrationId: number, stream: string) {

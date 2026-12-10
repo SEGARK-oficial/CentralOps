@@ -14,9 +14,15 @@
 #   - proto-http: OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf (default, porta 4318);
 #   - proto-grpc: OTEL_EXPORTER_OTLP_PROTOCOL=grpc (porta 4317) — exigido por
 #     recebedores só-gRPC, como o APM collector do proxy Zabbix 8.
-opentelemetry-api>=1.24
-opentelemetry-sdk>=1.24
-opentelemetry-exporter-otlp-proto-http>=1.24
-opentelemetry-exporter-otlp-proto-grpc>=1.24
-# Traces da API HTTP (OTEL_API_TRACING_ENABLED). Versão 0.x acompanha o SDK 1.x.
-opentelemetry-instrumentation-fastapi>=0.45b0
+#
+# Teto <1.46: o SDK 1.46 tirou ``LoggingHandler`` de ``opentelemetry.sdk._logs``,
+# que app/collectors/otel_logs.py usa (o export de LOGS quebrava e o gate
+# Cython da imagem falhava em test_otel_export_hardening). Suba o teto junto com
+# a migração do otel_logs.py para a API nova.
+opentelemetry-api>=1.24,<1.46
+opentelemetry-sdk>=1.24,<1.46
+opentelemetry-exporter-otlp-proto-http>=1.24,<1.46
+opentelemetry-exporter-otlp-proto-grpc>=1.24,<1.46
+# Traces da API HTTP (OTEL_API_TRACING_ENABLED). Versão 0.x acompanha o SDK 1.x
+# (0.66b* ↔ 1.45; 0.67b* exige o SDK 1.46).
+opentelemetry-instrumentation-fastapi>=0.45b0,<0.67b0

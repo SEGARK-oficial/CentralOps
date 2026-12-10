@@ -18,6 +18,7 @@ import * as permHooks from "@/hooks/usePermission"
 import * as apiModule from "@/services/api"
 import type { QuarantineDetail, QuarantineEntry } from "@/types"
 import i18n from "@/i18n"
+import { renderWithDataRouter } from "@/test/renderWithDataRouter"
 
 vi.mock("@/hooks/useQuarantine")
 vi.mock("@/hooks/usePermission")
@@ -303,6 +304,62 @@ describe("QuarantinePage bulk (PR #3)", () => {
     expect(
       screen.queryByTestId("quarantine-bulk-action-bar"),
     ).toBeNull()
+  })
+})
+
+describe("QuarantinePage — filtro mudado pela URL (Voltar/Avançar)", () => {
+  const lastFilters = () => mockedUseQuarantine.mock.calls[mockedUseQuarantine.mock.calls.length - 1][0]
+
+  it("Voltar para outro filtro zera a página e a seleção", async () => {
+    mockedUseQuarantine.mockReturnValue({
+      ...defaultHook([makeEntry("q1"), makeEntry("q2"), makeEntry("q3")]),
+      total: 60,
+    })
+    const { router } = renderWithDataRouter(<QuarantinePage />, {
+      path: "/quarantine",
+      initialEntries: ["/quarantine?vendor=sophos", "/quarantine?vendor=okta"],
+      initialIndex: 1,
+    })
+    fireEvent.click(screen.getByRole("button", { name: /próxima/i }))
+    await waitFor(() => expect(lastFilters().offset).toBe(20))
+    fireEvent.click(screen.getByTestId("quarantine-bulk-row-q1"))
+    expect(screen.getByTestId("quarantine-bulk-action-bar")).toBeInTheDocument()
+
+    await act(async () => {
+      await router.navigate(-1)
+    })
+    await waitFor(() => expect(lastFilters()).toMatchObject({ vendor: "sophos", offset: 0 }))
+    // Ids do recorte anterior não ficam selecionados para um descarte irreversível.
+    expect(screen.queryByTestId("quarantine-bulk-action-bar")).toBeNull()
+  })
+
+  it("seleção em outras páginas do filtro aparece na barra e na confirmação do descarte", async () => {
+    mockedListIds.mockResolvedValue({ total: 5, ids: ["q1", "q2", "q3", "q4", "q5"], capped: false })
+    renderPage()
+    fireEvent.click(screen.getByTestId("quarantine-select-all-filter"))
+    await waitFor(() => expect(screen.getByText("5 entrada(s) selecionado(s)")).toBeInTheDocument())
+    expect(screen.getByTestId("quarantine-bulk-action-bar-out-of-scope")).toHaveTextContent(
+      "2 em outras páginas deste filtro",
+    )
+    fireEvent.click(screen.getByTestId("quarantine-bulk-discard-btn"))
+    expect(screen.getByTestId("quarantine-bulk-discard-out-of-page")).toHaveTextContent(
+      "Inclui 2 entradas que não estão nesta página",
+    )
+  })
+
+  it("'Selecionar tudo do filtro' descarta a resposta se o filtro mudou durante a carga", async () => {
+    let resolveIds: (v: { total: number; ids: string[]; capped: boolean }) => void = () => {}
+    mockedListIds.mockReturnValue(new Promise((r) => (resolveIds = r)))
+    const { router } = renderWithDataRouter(<QuarantinePage />, {
+      path: "/quarantine",
+      initialEntries: ["/quarantine?vendor=sophos"],
+    })
+    fireEvent.click(screen.getByTestId("quarantine-select-all-filter"))
+    await act(async () => {
+      await router.navigate("/quarantine?vendor=okta")
+    })
+    await act(async () => resolveIds({ total: 3, ids: ["q1", "q2", "q3"], capped: false }))
+    expect(screen.queryByTestId("quarantine-bulk-action-bar")).toBeNull()
   })
 })
 

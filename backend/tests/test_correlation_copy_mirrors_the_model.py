@@ -89,7 +89,12 @@ def test_a_tabela_tem_copia_para_a_coluna_de_prioridade(locale: str) -> None:
     assert len(t.get("column", {})) >= 6, (
         f"só {len(t.get('column', {}))} colunas em {locale} — a forma mudou?"
     )
+    # Desde a migração para o DataTable, o cartão mobile reaproveita os rótulos
+    # de ``table.column`` (mesma chave nas duas larguras). Se um bloco
+    # ``table.mobile`` voltar a existir, ele também precisa da prioridade.
     for onde in ("column", "mobile"):
+        if onde == "mobile" and onde not in t:
+            continue
         assert t[onde].get("evalPriority", "").strip(), (
             f"{locale}: falta table.{onde}.evalPriority"
         )

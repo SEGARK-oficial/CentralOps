@@ -28,7 +28,10 @@
     "previousPage": "Página anterior",
     "nextPage": "Próxima página",
     "lastPage": "Última página",
-    "expandColumn": "Expandir detalhes"
+    "expandColumn": "Expandir detalhes",
+    "selectRow": "Selecionar {{label}}",
+    "selectAllVisible": "Selecionar todas as linhas visíveis",
+    "refreshing": "Atualizando…"
   },
   "dateRangePicker": {
     "placeholder": "Selecione um período",
@@ -80,7 +83,8 @@
     "searchAriaLabel": "Buscar opções",
     "selectAll": "Selecionar todos",
     "clearAll": "Desmarcar todos",
-    "noOptionsFound": "Nenhuma opção encontrada"
+    "noOptionsFound": "Nenhuma opção encontrada",
+    "required": "obrigatório"
   },
   "filtersToolbar": {
     "searchAriaLabel": "Buscar",
@@ -92,11 +96,15 @@
     "clearSelection": "Limpar seleção",
     "counter_one": "{{count}} selecionado",
     "counter_other": "{{count}} selecionados",
-    "counterWithLabel": "{{count}} {{contextLabel}} selecionado(s)"
+    "counterWithLabel": "{{count}} {{contextLabel}} selecionado(s)",
+    "outOfScope_one": "{{count}} fora do filtro",
+    "outOfScope_other": "{{count}} fora do filtro",
+    "selectAll": "Selecionar todas as {{total}}"
   },
   "confirmDialog": {
     "confirm": "Confirmar",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "typeToConfirm": "Digite {{phrase}} para confirmar"
   },
   "modal": {
     "closeAriaLabel": "Fechar modal"
@@ -116,5 +124,31 @@
   },
   "button": {
     "loading": "Carregando…"
+  },
+  "bulkResult": {
+    "succeeded_one": "{{count}} concluída",
+    "succeeded_other": "{{count}} concluídas",
+    "failed_one": "{{count}} falhou",
+    "failed_other": "{{count}} falharam",
+    "skipped_one": "{{count}} não executada",
+    "skipped_other": "{{count}} não executadas",
+    "nothing": "Nada foi executado",
+    "showFailures": "Mostrar falhas ({{count}})",
+    "hideFailures": "Ocultar falhas",
+    "retryFailed": "Tentar as que falharam",
+    "reasonPrefix": "motivo:"
+  },
+  "notice": {
+    "dismiss": "Dispensar aviso"
+  },
+  "unsavedChanges": {
+    "title": "Descartar alterações?",
+    "description": "As alterações não salvas serão perdidas.",
+    "discard": "Descartar",
+    "keepEditing": "Continuar editando"
+  },
+  "dateTime": {
+    "local": "No seu fuso: {{value}}",
+    "utc": "UTC: {{value}}"
   }
 }

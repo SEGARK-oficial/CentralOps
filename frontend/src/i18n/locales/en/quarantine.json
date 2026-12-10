@@ -50,6 +50,8 @@
     "selectAllCapped": "The {{count}} most recent items were selected (of {{total}}). Refine the filters to operate on the rest.",
     "selectAllFromFilter_one": "{{count}} item selected by the current filters.",
     "selectAllFromFilter_other": "{{count}} items selected by the current filters.",
+    "outOfPage_one": "{{count}} on another page of this filter",
+    "outOfPage_other": "{{count}} on other pages of this filter",
     "reprocessSelected": "Reprocess selected",
     "discardSelected": "Discard selected",
     "discardSuccess_one": "{{count}} entry discarded.",
@@ -72,6 +74,8 @@
       "title_one": "Discard {{count}} entry?",
       "title_other": "Discard {{count}} entries?",
       "irreversibleWarning": "Irreversible. The entries leave the quarantine queue for good.",
+      "includesOutOfPage_one": "Includes {{count}} entry that is not on this page (same filter).",
+      "includesOutOfPage_other": "Includes {{count}} entries that are not on this page (same filter).",
       "typeToConfirmPrefix": "Type",
       "typeToConfirmSuffix": "to confirm:",
       "typedConfirmAriaLabel": "Text confirmation for bulk discard",
@@ -82,5 +86,9 @@
       "title_other": "Reprocess {{count}} entries?",
       "description": "Revalidates in the background. What passes goes to the destinations; what fails stays in quarantine."
     }
+  },
+  "filters": {
+    "integration": "Integration: {{name}}",
+    "clearIntegration": "Remove integration filter {{name}}"
   }
 }

@@ -67,6 +67,11 @@ _STALE_STREAM_MIN_SECONDS = 300
 
 # ── Schemas ───────────────────────────────────────────────────────────
 
+#: ``paused`` = coleta pausada pelo operador (``integration.pause``). Tem
+#: precedência sobre os demais: o atraso de uma integração pausada é ESPERADO e
+#: pintá-la de "unhealthy" mandaria o plantão atrás de um problema que não existe.
+HealthStatus = Literal["healthy", "degraded", "unhealthy", "unknown", "paused"]
+
 
 class IntegrationPipelineHealth(BaseModel):
     """Saúde do pipeline de normalização de uma integration.
@@ -106,7 +111,7 @@ class IntegrationPipelineHealth(BaseModel):
     """
 
     integration_id: int
-    status: Literal["healthy", "degraded", "unhealthy", "unknown"]
+    status: HealthStatus
     events_per_minute: Optional[float]
     lag_seconds: Optional[int]
     #: ``agora − min(CollectionState.watermark_at)`` — o atraso REAL do pior
@@ -142,6 +147,8 @@ class IntegrationPipelineHealth(BaseModel):
     drift_count_24h: int
     quarantine_count_24h: int
     cached_at: UtcDateTime
+    #: Desde quando a coleta está pausada (só com ``status == "paused"``).
+    paused_at: Optional[UtcDateTime] = None
 
 
 class BulkPipelineHealthResponse(BaseModel):
@@ -230,7 +237,7 @@ def _determine_status(
     backlog_detected: bool = False,
     backlog_lag_seconds: Optional[int] = None,
     stale_stream: Optional[str] = None,
-) -> Literal["healthy", "degraded", "unhealthy", "unknown"]:
+) -> HealthStatus:
     """Determina status de saúde a partir dos indicadores do pipeline.
 
     Regras (em ordem de prioridade):
@@ -521,6 +528,10 @@ def compute_pipeline_health(
         backlog_lag_seconds=backlog_lag_seconds,
         stale_stream=stale_stream,
     )
+    # A pausa NÃO entra aqui de propósito: esta função é a régua de saúde que
+    # também alimenta ``auth_status`` da integração só-coleta, o funil do
+    # dashboard e o grafo de fluxo. ``paused`` é sobreposto só nas respostas da
+    # Saúde do pipeline (``_with_pause_state``).
 
     return IntegrationPipelineHealth(
         integration_id=integration_id,
@@ -538,6 +549,50 @@ def compute_pipeline_health(
         quarantine_count_24h=quarantine_count_24h,
         cached_at=ts_cached_at,
     )
+
+
+def _paused_map(db: Session, integration_ids: "list[int]") -> "dict[int, Optional[datetime]]":
+    """``{integration_id: paused_at}`` das integrações com coleta pausada AGORA."""
+    ids = list({int(i) for i in integration_ids})
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(models.Integration.id, models.Integration.collection_paused_at).where(
+            models.Integration.id.in_(ids),
+            models.Integration.collection_paused.is_(True),
+        )
+    ).all()
+    return {int(i): at for i, at in rows}
+
+
+def _with_pause_state(
+    db: Session, items: "List[IntegrationPipelineHealth]"
+) -> "List[IntegrationPipelineHealth]":
+    """Aplica o estado de pausa ATUAL sobre itens possivelmente vindos do cache.
+
+    O cache tem TTL de 60 s; sem isto, pausar/retomar levaria até um minuto para
+    aparecer. Pausada → ``paused``. Retomada com status em cache ``paused`` →
+    recomputa (o status real não está no cache)."""
+    paused = _paused_map(db, [i.integration_id for i in items])
+    out: List[IntegrationPipelineHealth] = []
+    for item in items:
+        if item.integration_id in paused:
+            if item.status != "paused":
+                item = item.model_copy(
+                    update={"status": "paused", "paused_at": paused[item.integration_id]}
+                )
+        elif item.status == "paused":
+            try:
+                item = compute_pipeline_health(
+                    db,
+                    item.integration_id,
+                    events_per_minute=item.events_per_minute,
+                    cached_at=item.cached_at,
+                )
+            except (HTTPException, ApiError):
+                pass
+        out.append(item)
+    return out
 
 
 # ── Cache Redis ───────────────────────────────────────────────────────
@@ -804,7 +859,10 @@ async def get_bulk_pipeline_health(
         if raw is not None:
             try:
                 data = json.loads(raw)
-                return BulkPipelineHealthResponse(**data)
+                cached = BulkPipelineHealthResponse(**data)
+                return cached.model_copy(
+                    update={"items": _with_pause_state(db, cached.items)}
+                )
             except (ValueError, KeyError, TypeError) as exc:
                 logger.warning("pipeline_health bulk cache inválido user=%s: %s", current_user.id, exc)
 
@@ -825,6 +883,7 @@ async def get_bulk_pipeline_health(
             except (HTTPException, ApiError):
                 pass  # Integration não encontrada ou sem acesso — pula silenciosamente
 
+        items = _with_pause_state(db, items)
         cached_at = datetime.utcnow()
         response = BulkPipelineHealthResponse(
             items=items,
@@ -879,6 +938,7 @@ async def get_pipeline_health(
 
     redis = _get_redis()
     try:
-        return await get_cached_pipeline_health(db, integration_id, redis)
+        health = await get_cached_pipeline_health(db, integration_id, redis)
+        return _with_pause_state(db, [health])[0]
     finally:
         await redis.aclose()

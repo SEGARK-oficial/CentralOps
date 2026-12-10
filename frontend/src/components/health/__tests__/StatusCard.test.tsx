@@ -35,7 +35,7 @@ describe("StatusCard", () => {
 
   it("status unknown: badge Aguardando + descrição de espera", () => {
     render(<StatusCard status="unknown" />)
-    expect(screen.getByText("Aguardando coleta")).toBeInTheDocument()
+    expect(screen.getByText("Aguardando 1ª coleta")).toBeInTheDocument()
     expect(screen.getByText(/primeira execução/i)).toBeInTheDocument()
   })
 })

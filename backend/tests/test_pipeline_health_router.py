@@ -889,6 +889,9 @@ def test_pipeline_health_response_schema_complete(client_factory: Any) -> None:
         "drift_count_24h",
         "quarantine_count_24h",
         "cached_at",
+        # Coleta pausada pelo operador: ``status == "paused"`` e desde quando.
+        # Ver test_ui_audit_pause_and_collect.py.
+        "paused_at",
     }
     assert expected_fields == set(data.keys()), (
         f"Campos inesperados/faltando: {set(data.keys()) ^ expected_fields}"

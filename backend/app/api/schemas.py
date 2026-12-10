@@ -13,6 +13,7 @@ from pydantic import (
 import re
 
 from ..core.datetime_utils import UtcDateTime
+from .bulk import BulkItemError
 from ..core.url_policy import normalize_service_url
 from ..core.config import settings
 
@@ -361,6 +362,9 @@ class IntegrationRead(BaseModel):
     auto_managed: bool = False
     # Populated only for ``kind == "partner"`` listings.
     children_count: Optional[int] = None
+    #: Coleta pausada (``POST /integrations/bulk/pause``). NÃO é desativação.
+    collection_paused: bool = False
+    collection_paused_at: Optional[UtcDateTime] = None
 
     # Sophos visible fields
     client_id: Optional[str] = None
@@ -1215,8 +1219,39 @@ class PredefinedQueryUpdate(StrictUpdateModel):
 
 class PredefinedQueryRead(PredefinedQueryBase):
     id: int
+    #: Quantos agendamentos usam esta query — o MESMO predicado que bloqueia a
+    #: exclusão com 409. ``> 0`` ⇒ a UI desabilita "Excluir" com o motivo e avisa
+    #: que editar o SQL muda os agendamentos existentes na próxima execução.
+    schedule_count: int = 0
+    #: Ids desses agendamentos que o leitor pode abrir (filtrado pelo escopo dele;
+    #: pode ter menos itens que ``schedule_count``).
+    schedule_ids: List[int] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class PredefinedQueryBulkDelete(BaseModel):
+    ids: List[int] = Field(..., min_length=1, max_length=500)
+
+
+class PredefinedQueryBulkUpdate(BaseModel):
+    """Edição em lote. Só o que vier é aplicado; ao menos uma operação.
+
+    ``add_client_ids``/``remove_client_ids`` mexem na lista de clientes padrão
+    sem reenviar a lista inteira (o PUT exige a lista completa)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: List[int] = Field(..., min_length=1, max_length=500)
+    severity_id: Optional[int] = None
+    finding_shape: Optional[QueryFindingShape] = None
+    add_client_ids: Optional[List[int]] = None
+    remove_client_ids: Optional[List[int]] = None
+
+    @field_validator("severity_id")
+    @classmethod
+    def _severity_in_enum(cls, v: Optional[int]) -> Optional[int]:
+        return _validate_query_severity(v)
 
 
 # ── Scheduled Queries ─────────────────────────────────────────────────
@@ -1277,6 +1312,8 @@ class ScheduledQueryUpdate(StrictUpdateModel):
     lookback_value: Optional[int] = Field(default=None, gt=0)
     lookback_unit: Optional[ScheduleTimeUnit] = None
     notify_on_results: Optional[bool] = None
+    #: ``true`` pausa (o tick ignora, ``next_run`` não anda); ``false`` retoma.
+    paused: Optional[bool] = None
 
     @field_validator("interval_unit", "lookback_unit", mode="before")
     @classmethod
@@ -1311,17 +1348,173 @@ class ScheduledQueryCreate(ScheduledQueryBase):
     pass
 
 
+ScheduleHealthStatus = Literal["healthy", "degraded", "failing"]
+
+
 class ScheduledQueryRead(ScheduledQueryBase):
+    """Agendamento + a SAÚDE dele. Instantes em ISO-8601 UTC com ``Z``."""
+
     id: int
     organization_id: Optional[int] = None
     days_back: int = 1
     query_title: Optional[str] = None
-    next_run: datetime
-    last_run_at: Optional[datetime] = None
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
+    next_run: UtcDateTime
+    last_run_at: Optional[UtcDateTime] = None
+    #: ``healthy`` (última execução respondeu) | ``degraded`` (falhou, menos de 5
+    #: seguidas) | ``failing`` (5+ falhas seguidas).
+    status: ScheduleHealthStatus = "healthy"
+    consecutive_failures: int = 0
+    last_error: Optional[str] = None
+    last_error_at: Optional[UtcDateTime] = None
+    #: Pausado: o tick ignora e ``next_run`` não avança até retomar.
+    paused: bool = False
+    paused_at: Optional[UtcDateTime] = None
+    created_at: Optional[UtcDateTime] = None
+    updated_at: Optional[UtcDateTime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ScheduleRunIntegrationOutcome(BaseModel):
+    """Resultado de uma execução numa integração-alvo."""
+
+    integration_id: int
+    #: ``answered`` | ``failed`` | ``skipped`` (sem capability/inexistente).
+    status: Literal["answered", "failed", "skipped"]
+    search_id: Optional[str] = None
+    results_count: int = 0
+    error: Optional[str] = None
+
+
+class ScheduleRunOutcome(BaseModel):
+    """O que aconteceu numa execução disparada pela API (criação ou "executar agora").
+
+    ``success`` = ao menos uma integração respondeu — a mesma régua da saúde do
+    agendamento. ``error`` é o resumo gravado em ``last_error`` quando falhou."""
+
+    success: bool
+    #: ``true`` só quando a execução foi pulada por idempotência (não ocorre em
+    #: disparo manual).
+    skipped: bool = False
+    error: Optional[str] = None
+    results_count: int = 0
+    #: Da 1ª execução com id — para baixar o resultado (``/results/{search_id}``).
+    search_id: Optional[str] = None
+    runs: List[ScheduleRunIntegrationOutcome] = Field(default_factory=list)
+
+
+class ScheduledQueryCreateResult(ScheduledQueryRead):
+    """Resposta do POST: o agendamento criado e o resultado REAL da 1ª execução."""
+
+    first_run: ScheduleRunOutcome
+
+
+class ScheduleRunNowResult(BaseModel):
+    schedule: ScheduledQueryRead
+    run: ScheduleRunOutcome
+
+
+class ScheduleRunSummary(BaseModel):
+    """Uma execução no histórico, SEM o payload (``result_json``)."""
+
+    id: int
+    search_id: str
+    schedule_id: Optional[int] = None
+    integration_id: Optional[int] = None
+    status: str
+    statement: str
+    table: str
+    from_ts: str
+    to_ts: str
+    engine: str = "query"
+    language: str = "sql"
+    error_message: Optional[str] = None
+    result_count: Optional[int] = None
+    created_at: Optional[UtcDateTime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ScheduleRunDetail(ScheduleRunSummary):
+    result_json: Optional[str] = None
+
+
+class ScheduleRunPage(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: List[ScheduleRunSummary]
+
+
+ScheduleBulkAction = Literal[
+    "delete",
+    "pause",
+    "resume",
+    "set_notify",
+    "set_interval",
+    "set_lookback",
+    "add_clients",
+    "remove_clients",
+]
+
+
+class ScheduleBulkParams(StrictUpdateModel):
+    notify_on_results: Optional[bool] = None
+    interval_value: Optional[int] = Field(default=None, gt=0)
+    interval_unit: Optional[ScheduleTimeUnit] = None
+    lookback_value: Optional[int] = Field(default=None, gt=0)
+    lookback_unit: Optional[ScheduleTimeUnit] = None
+    client_ids: Optional[List[int]] = None
+
+    @field_validator("interval_unit", "lookback_unit", mode="before")
+    @classmethod
+    def normalize_schedule_unit(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip().lower()
+        return v
+
+
+#: Parâmetros obrigatórios por ação do lote.
+_SCHEDULE_BULK_REQUIRED: Dict[str, tuple[str, ...]] = {
+    "set_notify": ("notify_on_results",),
+    "set_interval": ("interval_value", "interval_unit"),
+    "set_lookback": ("lookback_value", "lookback_unit"),
+    "add_clients": ("client_ids",),
+    "remove_clients": ("client_ids",),
+}
+
+
+class ScheduleBulkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: List[int] = Field(..., min_length=1, max_length=500)
+    action: ScheduleBulkAction
+    params: ScheduleBulkParams = Field(default_factory=ScheduleBulkParams)
+
+    @model_validator(mode="after")
+    def _params_for_action(self) -> "ScheduleBulkRequest":
+        missing = [
+            name
+            for name in _SCHEDULE_BULK_REQUIRED.get(self.action, ())
+            if getattr(self.params, name) in (None, [])
+        ]
+        if missing:
+            raise ValueError(
+                f"action {self.action!r} requires params: {', '.join(missing)}"
+            )
+        return self
+
+
+class ScheduleBulkResponse(BaseModel):
+    action: ScheduleBulkAction
+    processed: int
+    #: Mudaram (ou foram excluídos, em ``delete``).
+    updated: int
+    #: Já estavam no estado pedido.
+    unchanged: int
+    errors: List[BulkItemError]
+    #: Estado final dos agendamentos alterados (vazio em ``delete``).
+    items: List[ScheduledQueryRead] = Field(default_factory=list)
 
 
 # ── Email ─────────────────────────────────────────────────────────────

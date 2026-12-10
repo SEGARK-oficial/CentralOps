@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/Button/Button"
 import { Input } from "@/components/ui/Input/Input"
+import { TruncatedText } from "@/components/ui/TruncatedText/TruncatedText"
 import type { PreprocessOp } from "@/types"
 
 // ── Constante de ops disponíveis — adicionar aqui para novos ops ──────────────
@@ -83,9 +84,13 @@ export const PreprocessRow: React.FC<PreprocessRowProps> = ({
         {/* Op badge (resumo no collapsed) */}
         <span className="font-mono text-xs text-primary-700 shrink-0">{op.op}</span>
         <span className="text-text-tertiary text-xs shrink-0">→</span>
-        <span className="font-mono text-xs text-text flex-1 truncate" title={op.target || "—"}>
-          {op.target || <span className="text-text-tertiary italic">_campo</span>}
-        </span>
+        {op.target ? (
+          <span className="min-w-0 flex-1">
+            <TruncatedText text={op.target} mono className="text-xs text-text" />
+          </span>
+        ) : (
+          <span className="flex-1 font-mono text-xs text-text-tertiary italic">_campo</span>
+        )}
 
         <Button
           variant="danger"

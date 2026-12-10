@@ -1,27 +1,48 @@
 {
   "validation": {
-    "titleRequired": "El título es obligatorio",
+    "titleRequired": "Indique el título",
     "titleMinLength": "Use al menos 3 caracteres",
-    "statementRequired": "La consulta SQL es obligatoria"
+    "statementRequired": "Indique la consulta"
   },
-  "editModal": {
-    "title": "Editar consulta"
+  "page": {
+    "title": "Consultas guardadas",
+    "description": "Consultas reutilizables que alimentan las programaciones y las investigaciones.",
+    "newQuery": "Nueva consulta"
   },
-  "form": {
-    "submitErrorFallback": "Fallo al guardar la consulta"
+  "toolbar": {
+    "searchLabel": "Buscar",
+    "searchPlaceholder": "Título, descripción o SQL",
+    "sortLabel": "Ordenar por",
+    "sort": {
+      "titleAsc": "Título (A–Z)",
+      "titleDesc": "Título (Z–A)",
+      "severityAsc": "Severidad (menor primero)",
+      "severityDesc": "Severidad (mayor primero)",
+      "schedulesAsc": "Programaciones (menos primero)",
+      "schedulesDesc": "Programaciones (más primero)",
+      "idAsc": "Más antiguas primero",
+      "idDesc": "Más recientes primero"
+    }
+  },
+  "empty": {
+    "firstUseTitle": "No hay consultas guardadas",
+    "firstUseDescription": "Cree la primera consulta para usarla en programaciones e investigaciones.",
+    "firstUseReadOnly": "Cuando alguien con permiso para guardar consultas cree una, aparecerá aquí.",
+    "noMatchTitle": "No se encontraron consultas",
+    "noMatchDescription": "Ningún título, descripción o SQL contiene “{{q}}”.",
+    "clearSearch": "Limpiar búsqueda"
   },
   "shared": {
     "clientsLabel": "Clientes predeterminados",
-    "dialectLabel": "Dialecto (opcional)",
-    "dialectPlaceholder": "Sin dialecto específico",
-    "specKindLabel": "Spec kind (opcional)",
-    "specKindPlaceholder": "Predeterminado (passthrough)",
-    "specKindHelper": "passthrough = consulta literal; sigma = traducción automática vía pySigma.",
-    "specKindDefault": "Predeterminado (passthrough)",
+    "dialectLabel": "Dialecto",
+    "dialectNone": "Sin dialecto específico",
+    "specKindLabel": "Formato de la consulta",
+    "specKindHelper": "Passthrough envía la consulta tal cual; Sigma traduce la regla al dialecto de cada proveedor.",
+    "specKindPassthroughDefault": "Passthrough (predeterminado)",
     "specKindPassthrough": "Passthrough",
     "specKindSigma": "Sigma",
     "severityLabel": "Severidad del hallazgo",
-    "severityHelper": "Va a la Detection y a los eventos enviados a los destinos (PRI del syslog, level de la regla).",
+    "severityHelper": "Va en la detección y en los eventos enviados a los destinos (PRI del syslog, nivel de la regla).",
     "findingShapeLabel": "Forma del hallazgo en los destinos",
     "cancel": "Cancelar"
   },
@@ -29,66 +50,189 @@
     "informational": "Informativa (1)",
     "low": "Baja (2)",
     "medium": "Media (3)",
-    "high": "Alta (4) — predeterminado",
+    "high": "Alta (4) — predeterminada",
     "critical": "Crítica (5)"
+  },
+  "severityShort": {
+    "serverDefault": "Predeterminada del servidor",
+    "unknown": "Desconocida",
+    "informational": "Informativa",
+    "low": "Baja",
+    "medium": "Media",
+    "high": "Alta",
+    "critical": "Crítica",
+    "fatal": "Fatal",
+    "other": "Otra ({{id}})"
   },
   "findingShapeOptions": {
     "both": "Resumen + un hallazgo por fila — predeterminado",
     "perRow": "Un hallazgo por fila",
     "summary": "Solo el resumen (tabla en evidences[])",
-    "help": "Un hallazgo por fila se convierte en campos planos (host, usuario, proceso) en Wazuh y un asset en IRIS; el resumen lleva la tabla entera en un solo evento."
+    "help": "Un hallazgo por fila se convierte en campos planos (host, usuario, proceso) en Wazuh y en un asset en IRIS; el resumen lleva la tabla entera en un solo evento."
   },
-  "createForm": {
-    "titleLabel": "Título de la query",
-    "titlePlaceholder": "Ej: Procesos sospechosos vía PowerShell",
-    "descriptionLabel": "Descripción",
-    "descriptionPlaceholder": "Contexto, objetivo o análisis esperado",
-    "statementLabel": "Query SQL",
-    "statementPlaceholder": "SELECT * FROM xdr_data WHERE process_name = 'cmd.exe' LIMIT 100",
-    "statementHelper": "Esta consulta puede reutilizarse en la pantalla de búsqueda y en programaciones.",
-    "clientsPlaceholder": "Seleccione clientes para pre-rellenar esta query",
-    "clientsHelper": "Opcional. Ayuda a abrir la consulta con tenants ya seleccionados.",
-    "dialectHelper": "Dialecto de consulta soportado por la plataforma (ej.: opensearch_dsl, fql).",
-    "bestPracticesTitle": "Buenas prácticas de consulta",
-    "bestPracticesBody": "Use filtros específicos y un límite de registros para facilitar la lectura y reducir el costo operacional.",
-    "submit": "Crear query"
+  "findingShapeShort": {
+    "both": "Resumen + por fila",
+    "perRow": "Por fila",
+    "summary": "Solo resumen"
   },
-  "editForm": {
+  "form": {
+    "createTitle": "Nueva consulta",
+    "editTitle": "Editar “{{title}}”",
+    "copyTitle": "Copia de {{title}}",
+    "close": "Cerrar",
+    "impactTitle": "Cambio en uso",
+    "impactBody_one": "Esta consulta alimenta {{count}} programación; el cambio se aplica en su próxima ejecución.",
+    "impactBody_other": "Esta consulta alimenta {{count}} programaciones; el cambio se aplica en la próxima ejecución de cada una.",
+    "createError": "No se pudo crear la consulta",
+    "updateError": "No se pudieron guardar los cambios",
     "titleLabel": "Título",
+    "titlePlaceholder": "Ej.: Procesos sospechosos vía PowerShell",
     "descriptionLabel": "Descripción",
-    "statementLabel": "Query SQL",
-    "statementHelper": "Actualice la consulta y ajuste los clientes predeterminados, si es necesario.",
-    "clientsHelper": "Opcional. Define los tenants sugeridos al reutilizar esta query.",
+    "descriptionPlaceholder": "Objetivo o contexto de la consulta",
+    "statementLabel": "Consulta (SQL)",
+    "statementPlaceholder": "SELECT * FROM xdr_data WHERE process_name = 'cmd.exe' LIMIT 100",
+    "statementHelper": "Los filtros específicos y LIMIT reducen el costo de cada ejecución.",
+    "clientsPlaceholder": "Sin clientes predeterminados",
+    "clientsHelper": "Opcional. Preselecciona estos clientes al programar la consulta.",
     "dialectHelper": "Dialecto de consulta de la plataforma (ej.: opensearch_dsl, fql).",
-    "reuseNoticeTitle": "Reuso operacional",
-    "reuseNoticeBody": "Los cambios aquí afectan la pantalla de búsqueda y las nuevas programaciones creadas a partir de esta consulta.",
-    "submit": "Guardar cambios"
+    "dialectUnavailable": "No se pudo cargar la lista de dialectos. Se mantiene el valor actual.",
+    "submitCreate": "Crear consulta",
+    "submitEdit": "Guardar cambios"
   },
   "table": {
-    "loading": "Cargando queries...",
-    "emptyTitle": "Ninguna query guardada",
-    "emptyDescription": "Crea consultas reutilizables para acelerar búsquedas y automatizaciones.",
-    "listAriaLabel": "Lista de queries guardadas",
+    "listAriaLabel": "Consultas guardadas",
     "columns": {
-      "query": "Query",
-      "description": "Descripción",
-      "clients": "Clientes",
-      "preview": "Vista previa",
+      "query": "Consulta",
+      "severity": "Severidad",
+      "dialect": "Dialecto",
+      "clients": "Clientes predeterminados",
+      "schedules": "Programaciones",
       "actions": "Acciones"
     },
-    "idLabel": "ID #{{id}}",
-    "noDescription": "Sin descripción",
-    "clientsCount_one": "{{count}} cliente",
-    "clientsCount_other": "{{count}} clientes",
-    "noDefaultClients": "Ninguno por defecto",
+    "queryFallback": "Consulta #{{id}}",
+    "clientFallback": "Cliente #{{id}}",
+    "noDialect": "Sin dialecto",
+    "noDefaultClients": "Sin clientes predeterminados",
+    "noSchedules": "Sin programaciones",
+    "schedulesCount_one": "{{count}} programación",
+    "schedulesCount_other": "{{count}} programaciones",
+    "schedulesLinkAriaLabel_one": "{{count}} programación de {{title}}",
+    "schedulesLinkAriaLabel_other": "{{count}} programaciones de {{title}}",
+    "expandAriaLabel": "Mostrar SQL y detalles de {{title}}",
+    "collapseAriaLabel": "Ocultar SQL y detalles de {{title}}",
+    "showSql": "Ver SQL",
     "edit": "Editar",
-    "remove": "Quitar",
-    "availableCount": "Consultas disponibles"
+    "editAriaLabel": "Editar {{title}}",
+    "duplicate": "Duplicar",
+    "duplicateAriaLabel": "Duplicar {{title}}",
+    "delete": "Eliminar",
+    "deleteAriaLabel": "Eliminar {{title}}",
+    "deleteBlocked_one": "Usada por {{count}} programación. Elimine la programación antes.",
+    "deleteBlocked_other": "Usada por {{count}} programaciones. Elimine las programaciones antes.",
+    "detail": {
+      "statement": "Consulta",
+      "description": "Descripción",
+      "findingShape": "Forma del hallazgo",
+      "specKind": "Formato de la consulta",
+      "id": "ID"
+    }
   },
-  "queriesHook": {
-    "loadError": "Error al cargar las queries",
-    "createError": "Error al crear la query",
-    "updateError": "Error al actualizar la query",
-    "deleteError": "Error al eliminar la query"
+  "feedback": {
+    "created": "Consulta “{{title}}” creada.",
+    "updated": "Consulta “{{title}}” guardada.",
+    "deleted": "Consulta “{{title}}” eliminada.",
+    "deleteFailed": "No se pudo eliminar “{{title}}”",
+    "loadError": "No se pudieron cargar las consultas",
+    "refreshFailed": "No se pudo actualizar la lista",
+    "showingFrom": "Mostrando los datos cargados a las",
+    "retry": "Reintentar",
+    "clientsUnavailable": "No se pudieron cargar los clientes; algunos aparecen solo por número."
+  },
+  "deleteDialog": {
+    "title": "Eliminar consulta",
+    "description": "¿Eliminar “{{title}}”? Sale del catálogo y no podrá usarse en nuevas programaciones. Esta acción no se puede deshacer.",
+    "confirm": "Eliminar consulta"
+  },
+  "bulk": {
+    "selected_one": "{{count}} consulta seleccionada",
+    "selected_other": "{{count}} consultas seleccionadas",
+    "selectAll_one": "Seleccionar la {{count}} consulta del filtro",
+    "selectAll_other": "Seleccionar las {{count}} consultas del filtro",
+    "selectPage": "Seleccionar las consultas de esta página",
+    "allLinked": "Todas las seleccionadas son usadas por programaciones.",
+    "actions": {
+      "delete": "Eliminar",
+      "severity": "Cambiar severidad",
+      "shape": "Cambiar forma del hallazgo",
+      "clients": "Clientes predeterminados",
+      "schedule": "Programar",
+      "export": "Exportar JSON"
+    },
+    "apply_one": "Aplicar a {{count}} consulta",
+    "apply_other": "Aplicar a {{count}} consultas",
+    "updateFailed": "No se pudo aplicar el cambio",
+    "deleteFailed": "No se pudieron eliminar las consultas",
+    "exported_one": "{{count}} consulta exportada.",
+    "exported_other": "{{count}} consultas exportadas.",
+    "scheduleNoClients": "Sin clientes: la consulta no tiene clientes predeterminados aptos y no se eligió ninguno.",
+    "firstRunUnknownError": "la ejecución no informó el motivo",
+    "firstRunFailedTitle_one": "Programación creada, pero la primera ejecución falló en {{count}} consulta",
+    "firstRunFailedTitle_other": "Programaciones creadas, pero la primera ejecución falló en {{count}} consultas",
+    "deleteDialog": {
+      "title_one": "Eliminar {{count}} consulta",
+      "title_other": "Eliminar {{count}} consultas",
+      "description_one": "Esta consulta sale del catálogo. Esta acción no se puede deshacer.",
+      "description_other": "Estas {{count}} consultas salen del catálogo. Esta acción no se puede deshacer.",
+      "andMore_one": "y {{count}} más.",
+      "andMore_other": "y {{count}} más.",
+      "blocked_one": "{{count}} seleccionada es usada por programaciones y no se eliminará.",
+      "blocked_other": "{{count}} seleccionadas son usadas por programaciones y no se eliminarán.",
+      "confirm_one": "Eliminar {{count}} consulta",
+      "confirm_other": "Eliminar {{count}} consultas",
+      "typedPhrase_one": "eliminar {{count}} consulta",
+      "typedPhrase_other": "eliminar {{count}} consultas"
+    },
+    "severityDialog": {
+      "title_one": "Cambiar severidad de {{count}} consulta",
+      "title_other": "Cambiar severidad de {{count}} consultas",
+      "effect_one": "Cambia el nivel de la alerta enviada a los destinos a partir de la próxima ejecución.",
+      "effect_other": "Cambia el nivel de la alerta enviada a los destinos a partir de la próxima ejecución de cada una."
+    },
+    "shapeDialog": {
+      "title_one": "Cambiar forma del hallazgo de {{count}} consulta",
+      "title_other": "Cambiar forma del hallazgo de {{count}} consultas",
+      "effect_one": "Se aplica a partir de la próxima ejecución.",
+      "effect_other": "Se aplica a partir de la próxima ejecución de cada una."
+    },
+    "clientsDialog": {
+      "title_one": "Clientes predeterminados de {{count}} consulta",
+      "title_other": "Clientes predeterminados de {{count}} consultas",
+      "operation": "Operación",
+      "add": "Agregar clientes",
+      "remove": "Quitar clientes",
+      "placeholder": "Elija los clientes",
+      "addEffect_one": "Los clientes elegidos pasan a sugerirse al programar esta consulta. Las programaciones existentes no cambian.",
+      "addEffect_other": "Los clientes elegidos pasan a sugerirse al programar estas consultas. Las programaciones existentes no cambian.",
+      "removeEffect_one": "Los clientes elegidos dejan de sugerirse para esta consulta. Las programaciones existentes no cambian.",
+      "removeEffect_other": "Los clientes elegidos dejan de sugerirse para estas consultas. Las programaciones existentes no cambian."
+    },
+    "scheduleDialog": {
+      "title_one": "Programar {{count}} consulta",
+      "title_other": "Programar {{count}} consultas",
+      "runsNowTitle": "Cada programación se ejecuta de inmediato",
+      "runsNowBody_one": "Crear la programación ejecuta la consulta ahora en el proveedor, además de las próximas ejecuciones.",
+      "runsNowBody_other": "Se crearán {{count}} programaciones, y cada creación ejecuta la consulta ahora en el proveedor ({{count}} ejecuciones inmediatas).",
+      "runEvery": "Ejecutar cada",
+      "intervalUnit": "Unidad de la recurrencia",
+      "lookback": "Ventana de búsqueda",
+      "lookbackUnit": "Unidad de la ventana",
+      "invalidNumber": "Indique un número entero mayor que cero",
+      "clients": "Clientes",
+      "clientsPlaceholder": "Clientes predeterminados de cada consulta",
+      "clientsHelper": "Sin elección, cada programación usa los clientes predeterminados aptos de su propia consulta.",
+      "notify": "Notificar por correo cuando haya resultados",
+      "confirm_one": "Crear y ejecutar {{count}} programación",
+      "confirm_other": "Crear y ejecutar {{count}} programaciones"
+    }
   }
 }

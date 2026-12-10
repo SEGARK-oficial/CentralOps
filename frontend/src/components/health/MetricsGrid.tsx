@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/Badge/Badge"
 import { Card } from "@/components/ui/Card/Card"
 import type { IntegrationPipelineHealth } from "@/types"
+import { driftLink as buildDriftLink, quarantineLink as buildQuarantineLink } from "./pipelineHealthModel"
 
 type TFn = (key: string, opts?: Record<string, unknown>) => string
 
@@ -47,12 +48,18 @@ const MetricCard: React.FC<MetricCardProps> = ({ label, value, testId, hint, foo
 
 interface MetricsGridProps {
   data: IntegrationPipelineHealth
+  /**
+   * Plataforma da integração = `vendor` do Drift. Antes o link mandava
+   * `?vendor=<id da integração>` e o Drift abria sem filtro nenhum.
+   * Sem ela, o link do Drift some (não há filtro honesto a montar).
+   */
+  platform?: string | null
 }
 
-export const MetricsGrid: React.FC<MetricsGridProps> = ({ data }) => {
+export const MetricsGrid: React.FC<MetricsGridProps> = ({ data, platform }) => {
   const { t } = useTranslation("dashboard")
-  const driftLink = `/drift?vendor=${encodeURIComponent(String(data.integration_id))}`
-  const quarantineLink = `/quarantine?integration_id=${data.integration_id}`
+  const driftLink = platform ? buildDriftLink(platform) : null
+  const quarantineLink = buildQuarantineLink(data.integration_id)
 
   return (
     <div
@@ -109,12 +116,14 @@ export const MetricsGrid: React.FC<MetricsGridProps> = ({ data }) => {
         value={String(data.drift_count_24h)}
         testId="metrics-drift-24h"
         footer={
-          <Link
-            to={driftLink}
-            className="text-xs text-primary-600 underline hover:text-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
-          >
-            {t("health.metricsGrid.viewInDriftExplorer")}
-          </Link>
+          driftLink ? (
+            <Link
+              to={driftLink}
+              className="text-xs text-primary-600 underline hover:text-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+            >
+              {t("health.metricsGrid.viewInDriftExplorer")}
+            </Link>
+          ) : undefined
         }
       />
 

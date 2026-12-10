@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils"
  * `danger`, e um dia alguém ajusta um lado só.
  *
  * O estágio já tem idioma próprio no console — os tokens `stage-*`, usados
- * direto em Navigation, KpiGrid, FlowPage e DestinationHealthGrid. Selo que
+ * direto em Navigation, KpiGrid, FlowPage e FlowCanvas. Selo que
  * precise do ciano de "roteado" (a única matiz sem escala de estado
  * equivalente) escreve `className="bg-stage-route/15 text-stage-route"`: mesmo
  * token, sem duplicar a API do componente.

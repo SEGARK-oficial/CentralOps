@@ -1,6 +1,15 @@
 import { lazy, useEffect, useMemo, useState } from "react"
 import type React from "react"
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom"
+import {
+  createBrowserRouter,
+  createRoutesFromElements,
+  Navigate,
+  Outlet,
+  Route,
+  RouterProvider,
+  useNavigate,
+  useRouteError,
+} from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { AppLayout } from "./components/layout/AppLayout"
 import { AuthProvider, useAuth } from "./contexts/AuthContext"
@@ -52,7 +61,11 @@ const RoutesPage = lazy(() => import("./pages/RoutesPage"))
 const FlowPage = lazy(() => import("./pages/FlowPage"))
 const AdminUsersPage = lazy(() => import("./pages/AdminUsersPage"))
 const OcsfGovernancePage = lazy(() => import("./pages/OcsfGovernancePage"))
-const MappingEditorPage = lazy(() => import("./pages/MappingEditorPage"))
+// Rota keyed pelo id (`MappingEditorRoute`): /mappings/A → /mappings/B monta
+// um editor novo, sem herdar o rascunho de A.
+const MappingEditorPage = lazy(() =>
+  import("./pages/MappingEditorPage").then((m) => ({ default: m.MappingEditorRoute })),
+)
 const PipelineHealthPage = lazy(() => import("./pages/PipelineHealthPage"))
 const DriftExplorerPage = lazy(() => import("./pages/DriftExplorerPage"))
 const QuarantinePage = lazy(() => import("./pages/QuarantinePage"))
@@ -216,7 +229,7 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ requiredRole, children }) 
 
 /**
  * AppCommandPalette — monta a paleta ⌘K uma única vez no nível do app.
- * Precisa estar dentro do BrowserRouter para usar useNavigate.
+ * Precisa estar dentro do roteador (rota raiz) para usar useNavigate.
  */
 const AppCommandPalette: React.FC = () => {
   const { t } = useTranslation("nav")
@@ -295,184 +308,227 @@ const AppCommandPalette: React.FC = () => {
   return <CommandPalette commands={commands} />
 }
 
-const AppRoutes: React.FC = () => {
-  return (
-    <Routes>
-      <Route path="/login" element={<LoginRoute />} />
+/**
+ * Rota raiz (sem path): o que antes ficava solto dentro do `<BrowserRouter>`
+ * — listener de 403 e paleta ⌘K — passa a ser o layout de TODAS as rotas.
+ */
+const RootLayout: React.FC = () => (
+  <>
+    <ForbiddenRedirectListener />
+    {/* Paleta ⌘K — montada uma vez; funciona em qualquer rota */}
+    <AppCommandPalette />
+    <Outlet />
+  </>
+)
 
-      <Route path="/" element={<ProtectedLayout />}>
-        <Route index element={<HomeRedirect />} />
-
-        {/* Overview */}
-        <Route path="dashboard" element={<DashboardPage />} />
-        <Route
-          path="organizations"
-          element={
-            <RoleGuard requiredRole="admin">
-              <OrganizationsPage />
-            </RoleGuard>
-          }
-        />
-        <Route path="integrations" element={<IntegrationsPage />} />
-        <Route path="integrations/:id" element={<IntegrationDetailPage />} />
-        <Route path="mappings" element={<MappingsListPage />} />
-        <Route path="mappings/:id" element={<MappingEditorPage />} />
-        <Route path="drift" element={<DriftExplorerPage />} />
-        <Route path="quarantine" element={<QuarantinePage />} />
-        {/* "pipeline-health" e não "health": o nginx serve um healthcheck em /health
-            que sombreava a rota SPA (page-load direto retornava "healthy"). */}
-        <Route path="pipeline-health" element={<PipelineHealthPage />} />
-
-        {/* Operations */}
-        <Route path="collectors" element={<CollectorsPage />} />
-        {/* Enriquecimento (ADR-LOCAL-0002): catálogo plugin-driven, tabelas do
-            cliente e políticas versionadas. Admin — a política decide o que sai
-            do ambiente do cliente para terceiros. */}
-        {/* `:tab?` e não uma rota por aba: o MESMO elemento atende todas, então
-            trocar de aba não remonta a página nem refaz as 5 chamadas de carga. */}
-        <Route
-          path="enrichment/:tab?"
-          element={
-            <RoleGuard requiredRole="admin">
-              <EnrichmentPage />
-            </RoleGuard>
-          }
-        />
-        {/* Editor de política em página própria. Ter URL não é conveniência: o
-            editor é onde se decide o que sai do ambiente do cliente, e sem
-            endereço não dá para revisar a quatro mãos nem voltar ao mesmo
-            ponto depois de recarregar. */}
-        <Route
-          path="enrichment/policies/:id"
-          element={
-            <RoleGuard requiredRole="admin">
-              <EnrichmentPolicyPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="destinations"
-          element={
-            <RoleGuard requiredRole="admin">
-              <DestinationsPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="destinations/:id"
-          element={
-            <RoleGuard requiredRole="admin">
-              <DestinationDetailPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="routes"
-          element={
-            <RoleGuard requiredRole="admin">
-              <RoutesPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="flow"
-          element={
-            <RoleGuard requiredRole="admin">
-              <FlowPage />
-            </RoleGuard>
-          }
-        />
-        {/* triagem de detecções (QUERY_RUN; PATCH exige query.run).
-            query-jobs (busca federada) ship via @/ee/routes (EE overlay). */}
-        <Route
-          path="detections"
-          element={
-            <RequirePermission perm="query.run" fallback={<Navigate to="/dashboard" replace />}>
-              <DetectionsPage />
-            </RequirePermission>
-          }
-        />
-        <Route path="history" element={<HistoryPage />} />
-
-        {/* Knowledge */}
-        <Route path="queries" element={<QueriesPage />} />
-        {/* correlation-rules ship via @/ee/routes. */}
-        <Route
-          path="schedules"
-          element={
-            <RoleGuard requiredRole="admin">
-              <SchedulesPage />
-            </RoleGuard>
-          }
-        />
-
-        {/* /users (legado) → /admin/users com RBAC granular. */}
-        <Route path="users" element={<Navigate to="/admin/users" replace />} />
-        <Route
-          path="admin/users"
-          element={
-            <RequirePermission perm="user.manage" fallback={<Navigate to="/dashboard" replace />}>
-              <AdminUsersPage />
-            </RequirePermission>
-          }
-        />
-        <Route
-          path="config"
-          element={
-            <RoleGuard requiredRole="admin">
-              <ConfigPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="admin/ocsf"
-          element={
-            <RoleGuard requiredRole="admin">
-              <OcsfGovernancePage />
-            </RoleGuard>
-          }
-        />
-
-        {/* Conta do próprio usuário (qualquer user autenticado) — self-service */}
-        <Route path="settings/account" element={<AccountSettingsPage />} />
-
-        {/* Personal Access Tokens (qualquer user autenticado) */}
-        <Route path="settings/tokens" element={<TokensPage />} />
-
-        {/* Service Accounts (admin only via user.manage) */}
-        <Route
-          path="admin/service-accounts"
-          element={
-            <RequirePermission perm="user.manage" fallback={<Navigate to="/dashboard" replace />}>
-              <ServiceAccountsPage />
-            </RequirePermission>
-          }
-        />
-
-        {/* Enterprise edition screens — injected at build time via the
-            `virtual:ee-routes` seam, inside the protected shell and BEFORE the
-            catch-all so EE paths are not shadowed by the 404. Empty in Community. */}
-        {eeRoutes}
-
-        {/* 404 dentro do shell (mantém sidebar/header) — substitui o redirect mudo para "/". */}
-        <Route path="*" element={<NotFoundPage />} />
-      </Route>
-    </Routes>
-  )
+/**
+ * Data router e erro de render: o `RouterProvider` captura exceções das rotas
+ * no próprio boundary e, sem `errorElement`, mostraria a tela padrão do
+ * react-router. Repassar o erro mantém o contrato anterior — quem trata é o
+ * `ErrorBoundary variant="page"` em volta do roteador (páginas dentro do
+ * shell continuam no `ErrorBoundary` inline do `AppLayout`, que é mais
+ * interno e captura antes).
+ */
+const RethrowRouteError: React.FC = () => {
+  const error = useRouteError()
+  throw error instanceof Error ? error : new Error(String(error))
 }
 
+/**
+ * Árvore de rotas do app, como OBJETOS de rota (data router). Escrita em JSX
+ * por `createRoutesFromElements` — o seam `@/ee/routes` continua devolvendo
+ * elementos `<Route>`, aceitos aqui sem mudança no overlay Enterprise.
+ *
+ * Exportada para testes montarem o app num `createMemoryRouter`.
+ */
+export const appRoutes = createRoutesFromElements(
+  <Route element={<RootLayout />} errorElement={<RethrowRouteError />}>
+    <Route path="/login" element={<LoginRoute />} />
+
+    <Route path="/" element={<ProtectedLayout />}>
+      <Route index element={<HomeRedirect />} />
+
+      {/* Overview */}
+      <Route path="dashboard" element={<DashboardPage />} />
+      <Route
+        path="organizations"
+        element={
+          <RoleGuard requiredRole="admin">
+            <OrganizationsPage />
+          </RoleGuard>
+        }
+      />
+      <Route path="integrations" element={<IntegrationsPage />} />
+      <Route path="integrations/:id" element={<IntegrationDetailPage />} />
+      <Route path="mappings" element={<MappingsListPage />} />
+      <Route path="mappings/:id" element={<MappingEditorPage />} />
+      <Route path="drift" element={<DriftExplorerPage />} />
+      <Route path="quarantine" element={<QuarantinePage />} />
+      {/* "pipeline-health" e não "health": o nginx serve um healthcheck em /health
+          que sombreava a rota SPA (page-load direto retornava "healthy"). */}
+      <Route path="pipeline-health" element={<PipelineHealthPage />} />
+
+      {/* Operations */}
+      <Route path="collectors" element={<CollectorsPage />} />
+      {/* Enriquecimento (ADR-LOCAL-0002): catálogo plugin-driven, tabelas do
+          cliente e políticas versionadas. Admin — a política decide o que sai
+          do ambiente do cliente para terceiros. */}
+      {/* `:tab?` e não uma rota por aba: o MESMO elemento atende todas, então
+          trocar de aba não remonta a página nem refaz as 5 chamadas de carga. */}
+      <Route
+        path="enrichment/:tab?"
+        element={
+          <RoleGuard requiredRole="admin">
+            <EnrichmentPage />
+          </RoleGuard>
+        }
+      />
+      {/* Editor de política em página própria. Ter URL não é conveniência: o
+          editor é onde se decide o que sai do ambiente do cliente, e sem
+          endereço não dá para revisar a quatro mãos nem voltar ao mesmo
+          ponto depois de recarregar. */}
+      <Route
+        path="enrichment/policies/:id"
+        element={
+          <RoleGuard requiredRole="admin">
+            <EnrichmentPolicyPage />
+          </RoleGuard>
+        }
+      />
+      <Route
+        path="destinations"
+        element={
+          <RoleGuard requiredRole="admin">
+            <DestinationsPage />
+          </RoleGuard>
+        }
+      />
+      <Route
+        path="destinations/:id"
+        element={
+          <RoleGuard requiredRole="admin">
+            <DestinationDetailPage />
+          </RoleGuard>
+        }
+      />
+      <Route
+        path="routes"
+        element={
+          <RoleGuard requiredRole="admin">
+            <RoutesPage />
+          </RoleGuard>
+        }
+      />
+      <Route
+        path="flow"
+        element={
+          <RoleGuard requiredRole="admin">
+            <FlowPage />
+          </RoleGuard>
+        }
+      />
+      {/* triagem de detecções (QUERY_RUN; PATCH exige query.run).
+          query-jobs (busca federada) ship via @/ee/routes (EE overlay). */}
+      <Route
+        path="detections"
+        element={
+          <RequirePermission perm="query.run" fallback={<Navigate to="/dashboard" replace />}>
+            <DetectionsPage />
+          </RequirePermission>
+        }
+      />
+      <Route path="history" element={<HistoryPage />} />
+
+      {/* Detecta: queries salvas (leitura aberta; escrita exige query.save,
+          checada na página) e agendamentos (o backend autoriza query.save —
+          o engineer que gerencia as queries alcança os agendamentos delas). */}
+      <Route path="queries" element={<QueriesPage />} />
+      {/* correlation-rules ship via @/ee/routes. */}
+      <Route
+        path="schedules"
+        element={
+          <RequirePermission perm="query.save" fallback={<Navigate to="/dashboard" replace />}>
+            <SchedulesPage />
+          </RequirePermission>
+        }
+      />
+      {/* Histórico de um agendamento em rota própria (compartilhável). */}
+      <Route
+        path="schedules/:id"
+        element={
+          <RequirePermission perm="query.save" fallback={<Navigate to="/dashboard" replace />}>
+            <SchedulesPage />
+          </RequirePermission>
+        }
+      />
+
+      {/* /users (legado) → /admin/users com RBAC granular. */}
+      <Route path="users" element={<Navigate to="/admin/users" replace />} />
+      <Route
+        path="admin/users"
+        element={
+          <RequirePermission perm="user.manage" fallback={<Navigate to="/dashboard" replace />}>
+            <AdminUsersPage />
+          </RequirePermission>
+        }
+      />
+      <Route
+        path="config"
+        element={
+          <RoleGuard requiredRole="admin">
+            <ConfigPage />
+          </RoleGuard>
+        }
+      />
+      <Route
+        path="admin/ocsf"
+        element={
+          <RoleGuard requiredRole="admin">
+            <OcsfGovernancePage />
+          </RoleGuard>
+        }
+      />
+
+      {/* Conta do próprio usuário (qualquer user autenticado) — self-service */}
+      <Route path="settings/account" element={<AccountSettingsPage />} />
+
+      {/* Personal Access Tokens (qualquer user autenticado) */}
+      <Route path="settings/tokens" element={<TokensPage />} />
+
+      {/* Service Accounts (admin only via user.manage) */}
+      <Route
+        path="admin/service-accounts"
+        element={
+          <RequirePermission perm="user.manage" fallback={<Navigate to="/dashboard" replace />}>
+            <ServiceAccountsPage />
+          </RequirePermission>
+        }
+      />
+
+      {/* Enterprise edition screens — injected at build time via the
+          `virtual:ee-routes` seam, inside the protected shell and BEFORE the
+          catch-all so EE paths are not shadowed by the 404. Empty in Community. */}
+      {eeRoutes}
+
+      {/* 404 dentro do shell (mantém sidebar/header) — substitui o redirect mudo para "/". */}
+      <Route path="*" element={<NotFoundPage />} />
+    </Route>
+  </Route>,
+)
+
 export default function App() {
+  // Data router (createBrowserRouter + RouterProvider) em vez de
+  // <BrowserRouter>: é o que habilita `useBlocker` — base de
+  // `useUnsavedChangesGuard` (padrão 7 da revisão de UI/UX). Criado uma vez
+  // por montagem (não no import do módulo: testes importam `RoleGuard`
+  // daqui sem querer um roteador ligado ao `window.history`).
+  const [router] = useState(() => createBrowserRouter(appRoutes))
   return (
     // Boundary global: último recurso para erros de render (inclusive nos providers/guards),
     // exibindo um fallback de página cheia acionável em vez de tela branca.
     <ErrorBoundary variant="page">
       <AuthProvider>
-        <BrowserRouter>
-          <ForbiddenRedirectListener />
-          {/* Paleta ⌘K — montada uma vez; funciona em qualquer rota */}
-          <AppCommandPalette />
-          <AppRoutes />
-        </BrowserRouter>
+        <RouterProvider router={router} />
       </AuthProvider>
     </ErrorBoundary>
   )

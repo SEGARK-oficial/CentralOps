@@ -9,65 +9,67 @@
     "eyebrow": "Detecção",
     "badgeBeta": "Beta",
     "title": "Regras de correlação",
-    "description": "Regras de correlação avaliadas por evento no pipeline (modo em voo) ou sobre o resultado de uma busca federada (modo batch).",
+    "description": "Regras que transformam eventos em detecções: em voo, no pipeline de ingestão, evento a evento; em lote, sobre o resultado de uma busca federada.",
     "actions": {
       "newRule": "Nova regra",
-      "closeForm": "Fechar formulário"
+      "import": "Importar",
+      "refresh": "Atualizar"
     },
     "betaNotice": {
       "noInflight": {
-        "title": "Beta: a avaliação não é contínua",
-        "body": "A regra só roda quando uma <strong>busca federada termina</strong>, e só sobre os resultados dela. Sem busca, nenhuma detecção nasce. Não use como sua única cobertura."
+        "body": "Beta. Regras em lote só rodam quando uma <strong>busca federada termina</strong> (manual ou agendada), e só sobre o resultado dela. Não use como sua única cobertura."
       },
       "withInflight": {
-        "title": "Beta: o gatilho depende do modo da regra",
-        "body": "O modo <strong>em voo</strong> avalia no pipeline, evento a evento, durante a coleta. O modo <strong>batch</strong> só roda quando uma busca federada termina, e só sobre os resultados dela — sem busca, essas regras não geram detecção."
+        "body": "Beta. Regras <strong>em voo</strong> avaliam cada evento no pipeline de ingestão; regras <strong>em lote</strong> só rodam quando uma busca federada termina, sobre o resultado dela."
       }
     },
-    "kpi": {
-      "total": "Total de regras",
-      "enabled": "Habilitadas",
-      "inflight": "Em voo",
-      "notEvaluated": "Não avaliadas"
-    },
     "loadError": {
-      "title": "Falha ao carregar regras"
+      "title": "Não foi possível carregar as regras"
     },
     "feedback": {
-      "successTitle": "Operação concluída",
-      "errorTitle": "Não foi possível concluir",
-      "dismissAriaLabel": "Fechar aviso",
       "toggleEnabled": "Regra \"{{name}}\" habilitada.",
-      "toggleDisabled": "Regra \"{{name}}\" desabilitada. Para de gerar detecções em até 1 ciclo de coleta.",
-      "createSuccess": "Regra de correlação criada com sucesso.",
-      "createError": "Falha ao criar regra.",
-      "updateSuccess": "Regra atualizada com sucesso.",
-      "updateError": "Falha ao atualizar regra.",
-      "deleteSuccess": "Regra removida com sucesso.",
-      "deleteError": "Falha ao remover regra."
-    },
-    "createCard": {
-      "title": "Nova regra",
-      "description": "Configure os critérios de correlação e escolha o modo: avaliação sobre o resultado de cada busca federada concluída (batch) ou por evento no pipeline (em voo)."
-    },
-    "catalogCard": {
-      "title": "Catálogo de regras",
-      "description": "Regras de correlação da plataforma. O modo define quando cada regra habilitada é avaliada: na próxima busca federada (batch) ou no próximo ciclo de coleta (em voo)."
+      "toggleDisabled": "Regra \"{{name}}\" desabilitada. Ela para de gerar detecções em até 1 ciclo de coleta.",
+      "deleteSuccess": "Regra \"{{name}}\" excluída.",
+      "deleteError": "Não foi possível excluir a regra.",
+      "toggleDisabledBatch": "Regra \"{{name}}\" desabilitada. Ela não roda mais ao fim das buscas federadas nem no agendamento.",
+      "createdEnabled": "Regra \"{{name}}\" criada e habilitada.",
+      "createdDisabled": "Regra \"{{name}}\" criada desabilitada. Teste contra amostras e habilite pelo interruptor da lista quando estiver pronta.",
+      "updated": "Regra \"{{name}}\" atualizada.",
+      "imported_one": "{{count}} regra importada.",
+      "imported_other": "{{count}} regras importadas."
     },
     "search": {
-      "placeholder": "Buscar por nome, descrição ou campo de agrupamento…",
+      "placeholder": "Buscar por nome, descrição, agrupamento ou organização…",
       "ariaLabel": "Buscar regras de correlação",
-      "resultCount": "{{visible}} de {{total}} regra(s)"
+      "resultCount_one": "{{visible}} de {{count}} regra",
+      "resultCount_other": "{{visible}} de {{count}} regras"
     },
-    "filter": {
-      "ariaLabel": "Filtrar por modo de avaliação",
+    "view": {
+      "ariaLabel": "Recorte do catálogo",
       "all": "Todas",
+      "enabled": "Habilitadas",
+      "disabled": "Desabilitadas",
       "inflight": "Em voo",
-      "batch": "Em lote"
+      "batch": "Em lote",
+      "notEvaluated": "Não avaliadas"
     },
-    "editCard": {
-      "title": "Editar regra"
-    }
+    "refreshError": {
+      "title": "Não foi possível atualizar a lista",
+      "description": "A lista abaixo é a da última leitura bem-sucedida. Detalhe: {{message}}",
+      "retry": "Tentar de novo"
+    },
+    "empty": {
+      "title": "Nenhuma regra de correlação ainda",
+      "description": "Crie uma regra do zero ou importe um JSON exportado de outro ambiente. Regras novas nascem desabilitadas.",
+      "descriptionReadOnly": "Quando alguém com permissão de escrita criar regras, elas aparecem aqui."
+    },
+    "filteredEmpty": {
+      "title": "Nenhuma regra neste recorte",
+      "description": "Nenhuma regra corresponde à busca e ao recorte escolhidos.",
+      "clear": "Limpar filtros"
+    },
+    "readOnly": "Você pode consultar as regras e os contadores. Criar, editar e excluir exige a permissão de salvar buscas.",
+    "limitsPickOrg": "Os tetos de avaliação em voo são por organização: escolha uma organização no filtro global para ver quantas regras ficam fora do teto."
   },
   "table": {
     "ariaLabel": "Lista de regras de correlação",
@@ -76,62 +78,78 @@
       "status": "Status",
       "severity": "Severidade",
       "evalPriority": "Prioridade",
-      "groupBy": "Agrupar por",
-      "minCount": "Mín. eventos",
-      "window": "Janela (s)",
       "actions": "Ações",
       "schedule": "Agendamento",
-      "emit": "SIEM"
+      "emit": "SIEM",
+      "organization": "Organização",
+      "modeType": "Modo · Tipo",
+      "condition": "Condição"
     },
     "idLabel": "ID #{{id}}",
     "toggle": {
       "ariaLabelEnable": "Habilitar a regra {{name}}",
       "ariaLabelDisable": "Desabilitar a regra {{name}}",
-      "tooltipInflight": "Para de gerar novas detecções em até 1 ciclo de coleta. Não remove as detecções já criadas.",
-      "tooltipDefault": "Para de ser avaliada na próxima busca federada.",
+      "tooltipInflight": "Desligar para de gerar novas detecções em até 1 ciclo de coleta. As detecções já criadas continuam.",
+      "tooltipDefault": "Desligar tira a regra da próxima busca federada e do agendamento.",
       "applying": "Aplicando…",
-      "statusChangeError": "Falha ao alterar o status"
+      "statusChangeError": "Não foi possível alterar o status."
     },
     "status": {
       "enabled": "Habilitada",
       "disabled": "Desabilitada"
     },
     "actions": {
-      "edit": "Editar",
-      "remove": "Remover",
-      "metrics": "Métricas",
-      "metricsAriaLabel": "Ver contadores de 24h da regra {{name}}"
-    },
-    "loading": "Carregando regras...",
-    "empty": {
-      "title": "Nenhuma regra de correlação",
-      "description": "Crie regras para detectar padrões cross-source e gerar detecções automaticamente."
-    },
-    "mobile": {
-      "severity": "Severidade: {{value}}",
-      "evalPriority": "Prioridade: {{value}}",
-      "minCount": "Mín: {{value}} eventos",
-      "window": "Janela: {{value}}s",
-      "groupBy": "Agrupar:"
-    },
-    "footer": {
-      "label": "Regras cadastradas"
+      "metricsAriaLabel": "Ver contadores de 24 h da regra {{name}}",
+      "editAriaLabel": "Editar a regra {{name}}",
+      "duplicateAriaLabel": "Duplicar a regra {{name}}",
+      "deleteAriaLabel": "Excluir a regra {{name}}"
     },
     "deleteDialog": {
-      "title": "Remover regra de correlação",
-      "description": "Excluir a regra <strong>{{name}}</strong>? Detecções futuras geradas por ela serão interrompidas.",
-      "confirmLabel": "Excluir regra"
+      "title": "Excluir regra de correlação",
+      "description": "Excluir a regra <strong>{{name}}</strong>? Ela deixa de gerar detecções; as detecções já criadas continuam.",
+      "confirmLabel": "Excluir"
     },
     "inflight": {
       "notEvaluatedBadge": "Não avaliada",
-      "notEvaluatedTooltip": "Regra habilitada, em modo em voo, que NÃO entra no ciclo de avaliação. Duas causas possíveis: ela ficou acima do teto de regras por ciclo (sobrevivem as de maior prioridade de avaliação; empate desempata pela mais antiga) ou o filtro (where) não compila. O aviso acima da tabela diz qual das duas e quantas regras."
+      "notEvaluatedCause": {
+        "both": "Fora do teto por ciclo ou com filtro que não compila; o aviso acima diz qual.",
+        "truncated": "Ficou fora do teto de regras por ciclo: suba a prioridade de avaliação.",
+        "uncompilable": "O filtro não compila: edite a regra e corrija o filtro.",
+        "evaluationOff": "A avaliação em voo está desligada neste ambiente."
+      }
     },
     "evalPriorityTooltip": "Ordem de avaliação em voo: maior prioridade roda primeiro; empate desempata pela mais antiga. Sem efeito em lote.",
-    "scheduleManual": "manual",
-    "emitOn": "envia",
-    "emitOff": "—",
-    "sequenceLegs": "sequência · {{legs}} pernas",
-    "absenceBadge": "ausência · prazo {{window}}s"
+    "emitOn": "Envia",
+    "emitOff": "Não envia",
+    "organizationFallback": "Organização #{{id}}",
+    "inert": "—",
+    "priorityInert": "Sem efeito em lote",
+    "scheduleInert": "Não se aplica em voo",
+    "emitInert": "Não se aplica em lote",
+    "condition": {
+      "threshold_one": "≥ {{count}} evento em {{window}}",
+      "threshold_other": "≥ {{count}} eventos em {{window}}",
+      "sequence_one": "{{count}} perna em {{window}}",
+      "sequence_other": "{{count}} pernas em {{window}}",
+      "absence": "silêncio > {{window}}",
+      "noWindow": "sem janela",
+      "groupBy": "por"
+    },
+    "schedule": {
+      "every": "A cada {{cadence}}",
+      "manual": "Manual",
+      "failed": "Falhou",
+      "lastRun": "Última execução:",
+      "lastRunShort": "Última:",
+      "nextRun": "Próxima execução:",
+      "neverRan": "Nunca executou",
+      "notScheduled": "não agendada",
+      "lastError": "Erro:",
+      "detailAria": "Detalhes do agendamento da regra {{name}}",
+      "detailFailedAria": "A última execução falhou. Detalhes do agendamento da regra {{name}}"
+    },
+    "rowLabel": "{{name}} (#{{id}})",
+    "rowLabelWithOrg": "{{name}} (#{{id}}, {{org}})"
   },
   "form": {
     "field": {
@@ -142,7 +160,8 @@
         "label": "Descrição"
       },
       "status": {
-        "label": "Status"
+        "label": "Status",
+        "helperTextCreate": "Regras novas nascem desabilitadas: teste contra amostras e habilite quando estiver pronta. Em voo, habilitar faz a regra disputar a vaga no teto por ciclo."
       },
       "severity": {
         "label": "Severidade (OCSF)"
@@ -150,15 +169,13 @@
       "evalMode": {
         "label": "Modo de avaliação",
         "option": {
-          "batch": "Em lote — ao fim de cada busca federada",
-          "inflight": "Em voo — no pipeline de ingestão"
+          "batch": "Em lote",
+          "inflight": "Em voo"
         },
         "explain": {
-          "batch": "Em lote: a regra só roda quando uma busca federada TERMINA, e só sobre os resultados dela. Ela conta ocorrências — precisa de N eventos no mesmo grupo dentro da janela. Sem busca, nenhuma detecção nasce.",
-          "inflight": "Em voo: a regra é avaliada evento a evento no pipeline de ingestão, ANTES de o dado chegar ao SIEM. Com mínimo = 1, o primeiro evento que casar já vira detecção; com mínimo > 1 e janela, a detecção nasce quando a contagem deslizante da chave de agrupamento alcança o mínimo."
-        },
-        "ignoredFields": "Em voo o campo de timestamp é ignorado: a janela deslizante usa o relógio de recepção e os contadores por chave de agrupamento no Redis. Mínimo e janela valem; mínimo = 1 ou janela = 0 desliga a contagem.",
-        "opsCaveat": "Em voo o construtor oferece também os operadores em, não em e existe. Em lote eles não existem: mudar a regra para lote com um deles é 422."
+          "batch": "Roda quando uma busca federada TERMINA (manual ou agendada), só sobre o resultado dela. Conta ocorrências: N eventos do mesmo grupo dentro da janela, pelo campo de timestamp.",
+          "inflight": "Avalia cada evento no pipeline de ingestão, ANTES de o dado chegar ao SIEM. A janela usa o relógio de recepção (o campo de timestamp não vale) e o filtro aceita também os operadores em, não em e existe."
+        }
       },
       "evalPriority": {
         "label": "Prioridade de avaliação",
@@ -166,7 +183,7 @@
         "helperTextBatch": "Sem efeito em lote — a regra é avaliada sempre. O valor fica guardado e volta a valer se você trocar o modo para em voo."
       },
       "groupBy": {
-        "label": "Agrupar por (dotted-path)",
+        "label": "Agrupar por",
         "placeholder": "Ex: normalized.src_endpoint.ip",
         "helperTextBatch": "Campo do evento usado para agrupar ocorrências dentro da janela. O mínimo de eventos é contado POR grupo.",
         "helperTextInflight": "Em voo não há agregação: este campo vira a chave de DEDUP da detecção. Cada valor distinto abre uma detecção por janela de supressão — campo de alta cardinalidade (linha de comando, por exemplo) estoura o teto de chaves do ciclo e o excedente é descartado.",
@@ -180,7 +197,7 @@
         "label": "Janela (segundos)",
         "helperText": "Exige um campo de timestamp abaixo.",
         "inflightHelper": "Em voo: dispara quando ≥ mínimo de eventos da mesma chave de agrupamento cabem na janela (contagem deslizante, até 1 h). Deixe mínimo = 1 para disparar no primeiro evento.",
-        "absenceHelper": "Prazo de silêncio tolerado por chave (60 s a 7 dias). Backup diário: 93600 (26 h)."
+        "absenceHelper": "Prazo de silêncio tolerado por chave (60 s a 7 dias). Ex.: backup diário = 93600 (26 h)."
       },
       "suppression": {
         "label": "Supressão (segundos)"
@@ -191,8 +208,8 @@
         "helperText": "Campo que aplica a janela. Sem ele a janela desliga e a regra conta tudo."
       },
       "emitEvent": {
-        "label": "Enviar a detecção ao SIEM (evento OCSF 2004)",
-        "helperText": "Ligado, cada detecção nova desta regra sai como evento roteado — chega onde as rotas mandam. Desligado, a detecção só existe no console. É por regra: você escolhe o que paga volume no SIEM."
+        "label": "Enviar a detecção ao SIEM",
+        "helperText": "Ligado, cada detecção nova desta regra vira um evento OCSF (classe 2004) e segue as rotas configuradas. Desligado, a detecção fica só no console. A escolha é por regra: só paga volume no SIEM o que você decidir."
       },
       "schedule": {
         "label": "Executar a cada",
@@ -205,19 +222,19 @@
         "every24h": "24 horas",
         "queryLabel": "Busca salva que alimenta a regra",
         "queryPlaceholder": "Escolha uma busca salva",
-        "queryHelperText": "Precisa ter integrações-alvo. O statement e o dialeto dela são o que roda.",
+        "queryHelperText": "A busca precisa ter integrações-alvo; a consulta e o dialeto dela são o que roda.",
         "queryNone": "Nenhuma busca salva com alvos",
         "lookbackLabel": "Janela da busca (segundos)",
         "lookbackHelperText": "Vazio = janela da regra + um período, para nenhum evento cair entre dois ciclos.",
-        "lastRun": "Último tick",
-        "nextRun": "Próximo tick",
-        "lastJob": "Job",
-        "lastError": "Erro do último tick",
-        "neverRan": "nunca rodou"
+        "lastRun": "Última execução",
+        "nextRun": "Próxima execução",
+        "lastJob": "Busca",
+        "lastError": "Erro da última execução",
+        "neverRan": "nunca executou"
       },
       "maxDedupKeys": {
         "label": "Teto de chaves por ciclo",
-        "helperText": "Vazio = teto do ambiente (256). Medido em dado real: agrupar sophos.siem_event por endpoint_id chega a 192 chaves por ciclo — acima do teto, matches seguem contados e nenhuma detecção nova nasce."
+        "helperText": "Vazio = teto padrão do ambiente (256). Exemplo real: agrupar eventos do Sophos por endpoint chega a 192 chaves por ciclo. Acima do teto, os casamentos continuam contados, mas nenhuma detecção nova nasce."
       },
       "ruleType": {
         "label": "Tipo de regra",
@@ -226,8 +243,10 @@
           "sequence": "Sequência entre fontes — pernas com junção",
           "absence": "Ausência — vigia um evento que tem de continuar chegando"
         },
-        "explain": "Sequência: cada perna casa um evento de uma fonte (ex.: MFA falhou no Okta; processo suspeito no Sophos). A regra dispara quando todas as pernas foram vistas para o mesmo valor de junção dentro da janela. Só em voo.",
-        "explainAbsence": "Ausência: a regra aprende as chaves que aparecem (ex.: cada cliente que cria ponto de restauração) e alerta quando uma chave conhecida fica calada por mais que o prazo. Só alerta se o motor provar que estava olhando; uma chave esquecida some da vigília sem alertar."
+        "explain": "Sequência: cada perna casa um evento de uma fonte (ex.: MFA falhou no Okta; processo suspeito no Sophos). Dispara quando todas as pernas aparecem com o mesmo valor de junção dentro da janela.",
+        "explainAbsence": "Ausência: a regra aprende as chaves que aparecem (ex.: cada cliente que cria ponto de restauração) e alerta quando uma chave conhecida fica calada por mais que o prazo. Só alerta se o motor provar que estava olhando; uma chave esquecida some da vigília sem alertar.",
+        "batchOnlyThreshold": "Em lote só existe limiar. Sequência e ausência exigem o modo em voo.",
+        "explainThreshold": "Limiar: conta os eventos que passam nos filtros, por valor do agrupamento, e dispara ao atingir o mínimo dentro da janela."
       },
       "legs": {
         "heading": "Pernas da sequência",
@@ -248,6 +267,13 @@
       "absenceForget": {
         "label": "Esquecer após (segundos)",
         "helper": "Depois deste silêncio a chave deixa de ser esperada e o alerta dela fecha. Vazio = 3 × o prazo. Um cliente que saiu não vira alerta eterno; um host efêmero também não."
+      },
+      "organization": {
+        "label": "Organização",
+        "placeholder": "Escolha a organização",
+        "loading": "Carregando organizações…",
+        "helperText": "A regra vale só para os eventos desta organização e não pode mudar de organização depois.",
+        "readonly": "Organização: {{name}}"
       }
     },
     "status": {
@@ -261,7 +287,7 @@
       "minCountMin": "Mínimo de 1 evento",
       "windowMin": "Janela mínima de 10 segundos",
       "timestampRequired": "Obrigatório quando há janela. Sem ele a janela é ignorada",
-      "whereRequiredInflight": "Em voo, pelo menos um filtro é obrigatório: sem filtro a regra casaria 100% dos eventos, e a API recusa a gravação.",
+      "whereRequiredInflight": "Em voo, pelo menos um filtro é obrigatório: sem filtro a regra casaria todos os eventos e a gravação é recusada.",
       "evalPriorityRange": "Use um número inteiro entre {{min}} e {{max}}",
       "pathRoot": "Em voo o caminho resolve da raiz do envelope: comece por normalized., _centralops. ou raw. (ex.: normalized.{{path}})",
       "scheduleQueryRequired": "Escolha a busca salva que alimenta a regra",
@@ -276,7 +302,8 @@
       "absenceInflightOnly": "Ausência só existe em voo.",
       "absenceWindowRange": "Na ausência o prazo vai de 60 s a 604800 s (7 dias).",
       "absenceForgetMin": "O esquecimento tem de ser maior ou igual ao prazo.",
-      "absenceGroupByRequired": "A ausência precisa de uma chave vigiada (agrupar por)."
+      "absenceGroupByRequired": "A ausência precisa de uma chave vigiada (agrupar por).",
+      "organizationRequired": "Escolha a organização da regra."
     },
     "actions": {
       "cancel": "Cancelar"
@@ -299,11 +326,10 @@
     }
   },
   "editForm": {
-    "modalTitle": "Editar regra de correlação",
     "evalModeChange": {
       "title": "Isto muda a semântica da regra, não um valor",
-      "toInflight": "Passa a ser avaliada evento a evento no pipeline de ingestão, antes do SIEM. O campo de timestamp DEIXA de valer: a janela de {{window}}s passa a usar o relógio de recepção e o mínimo de {{minCount}} evento(s) vira contagem deslizante por chave. O campo de agrupamento deixa de agregar e passa a ser a chave de dedup. Vale a partir do próximo ciclo de coleta.",
-      "toBatch": "Sai do pipeline de ingestão e volta a rodar só quando uma busca federada TERMINA, sobre os resultados dela. O campo de timestamp e a agregação da busca VOLTAM a valer: mínimo de {{minCount}} evento(s) na janela de {{window}}s. Sem busca federada, ela para de gerar detecções."
+      "toInflight": "Passa a ser avaliada evento a evento no pipeline de ingestão, antes do SIEM. O campo de timestamp DEIXA de valer: a janela de {{window}} passa a usar o relógio de recepção e o mínimo de eventos ({{minCount}}) vira contagem deslizante por chave. O campo de agrupamento deixa de agregar e passa a ser a chave de deduplicação. Vale a partir do próximo ciclo de coleta.",
+      "toBatch": "Sai do pipeline de ingestão e volta a rodar só quando uma busca federada TERMINA, sobre o resultado dela. O campo de timestamp e a agregação VOLTAM a valer: mínimo de eventos ({{minCount}}) na janela de {{window}}. Sem busca federada, ela para de gerar detecções."
     },
     "actions": {
       "submit": "Salvar alterações"
@@ -311,13 +337,16 @@
   },
   "severity": {
     "options": {
-      "1": "Informational (1)",
-      "2": "Low (2)",
-      "3": "Medium (3)",
-      "4": "High (4)",
-      "5": "Critical (5)",
-      "6": "Fatal (6)"
-    }
+      "0": "Desconhecida (0)",
+      "1": "Informativa (1)",
+      "2": "Baixa (2)",
+      "3": "Média (3)",
+      "4": "Alta (4)",
+      "5": "Crítica (5)",
+      "6": "Fatal (6)",
+      "99": "Outra (99)"
+    },
+    "unknown": "Severidade {{id}}"
   },
   "whereFilter": {
     "heading": "Filtros (where)",
@@ -384,10 +413,11 @@
       "singleSample": "Amostra única, capturada em {{time}}.",
       "unknown": "Não foi possível determinar a janela temporal das amostras.",
       "staleWarningTitle": "Amostras antigas",
-      "staleWarning": "A amostra mais recente tem mais de {{days}} dia(s). O reservoir não expira sozinho, então pode ser integração parada."
+      "staleWarning_one": "A amostra mais recente tem mais de {{count}} dia. As amostras não expiram sozinhas: pode ser uma integração parada.",
+      "staleWarning_other": "A amostra mais recente tem mais de {{count}} dias. As amostras não expiram sozinhas: pode ser uma integração parada."
     },
     "summary": {
-      "matched": "{{matched}} de {{total}} amostra(s) casaram com a regra completa"
+      "matched": "Casaram com a regra completa: {{matched}} de {{total}} amostras"
     },
     "state": {
       "empty": {
@@ -400,14 +430,7 @@
       },
       "invalid": {
         "title": "Regra inválida",
-        "description": "Esta regra não compila e nunca seria avaliada.",
-        "reason": {
-          "bad_json": "O filtro (where) tem formato inválido. Revise campo, operador e valor de cada linha.",
-          "empty_where": "A regra não tem filtro (where). Adicione ao menos um antes de testar.",
-          "unknown_op": "Um dos operadores usados não é suportado pelo motor de correlação.",
-          "over_cap": "A regra tem mais filtros do que o motor de correlação suporta. Reduza o número de cláusulas.",
-          "fallback": "Motivo: {{reason}}"
-        }
+        "description": "Esta regra não compila e nunca seria avaliada."
       },
       "requestError": {
         "title": "Falha ao testar a regra",
@@ -426,35 +449,39 @@
       "pathResolvedValue": "{{resolved}} de {{total}}",
       "matchedValue": "{{matched}} de {{total}}",
       "pathNotFound": "Campo \"{{path}}\" não encontrado em nenhuma amostra. O caminho pode estar errado.",
-      "pathFoundNoMatch": "Campo existe em {{resolved}} de {{total}} amostra(s), mas o valor não bate com o operador.",
+      "pathFoundNoMatch": "O campo existe em {{resolved}} de {{total}} amostras, mas o valor não bate com o operador.",
       "noObserved": "nenhum"
     }
   },
   "limits": {
     "truncated": {
       "title": "Regras habilitadas que não estão sendo avaliadas",
-      "description": "{{truncated}} de {{total}} regra(s) em voo habilitadas ficaram FORA do teto de {{cap}} por ciclo. Sobrevivem as de MAIOR prioridade de avaliação; empate desempata pela mais antiga. As descartadas aparecem habilitadas na lista e nunca disparam — suba a prioridade de avaliação da regra que precisa rodar."
+      "description_one": "{{count}} regra em voo habilitada (de {{total}}) está fora do teto de {{cap}} por ciclo. Sobrevivem as de maior prioridade de avaliação; empate desempata pela mais antiga. A de fora aparece habilitada e nunca dispara: suba a prioridade de avaliação da regra que precisa rodar.",
+      "description_other": "{{count}} regras em voo habilitadas (de {{total}}) estão fora do teto de {{cap}} por ciclo. Sobrevivem as de maior prioridade de avaliação; empate desempata pela mais antiga. As de fora aparecem habilitadas e nunca disparam: suba a prioridade de avaliação da regra que precisa rodar."
     },
     "uncompilable": {
-      "description": "{{uncompilable}} regra(s) estão DENTRO do teto e mesmo assim são descartadas na carga do ciclo, porque o filtro (where) não compila. Elevar o teto não conserta esta causa: corrija o filtro."
+      "description_one": "{{count}} regra está dentro do teto e mesmo assim é descartada na carga do ciclo, porque o filtro (where) não compila. Elevar o teto não conserta esta causa: corrija o filtro.",
+      "description_other": "{{count}} regras estão dentro do teto e mesmo assim são descartadas na carga do ciclo, porque o filtro (where) não compila. Elevar o teto não conserta esta causa: corrija o filtro."
     },
     "disabled": {
       "title": "Avaliação em voo desligada",
-      "description": "O teto de regras por ciclo está em 0 neste ambiente — isso é um kill-switch, não ausência de regras. As {{total}} regra(s) em voo habilitadas continuam salvas e nenhuma é avaliada enquanto o teto for 0."
+      "description": "O teto de regras por ciclo está em 0 neste ambiente: é um desligamento proposital, não ausência de regras. As regras em voo habilitadas ({{total}}) continuam salvas, e nenhuma é avaliada enquanto o teto for 0."
     },
-    "capSource": "Teto lido pelo processo da API: {{cap}} por ciclo, contra {{creationCap}} de criação. Se a variável for declarada só nos workers, o coletor pode estar cortando em outro número.",
+    "capSource": "Teto lido pelo processo da API: {{cap}} por ciclo, contra {{creationCap}} de criação. Se o teto for configurado só nos serviços de coleta, o corte real pode ser outro número.",
     "loadError": {
       "title": "Não foi possível ler os tetos de avaliação",
       "description": "Sem eles esta tela não consegue explicar por que uma regra habilitada não dispara. Detalhe: {{message}}"
     },
     "emission": {
       "title": "Detecções que não chegam a nenhum destino",
-      "notEmitting": "{{rules}} regra(s) em voo habilitadas gravam a Detection só no banco: a emissão como evento está desligada na regra (\"enviar ao SIEM\") e no ambiente (INFLIGHT_EMIT_OCSF_EVENT). Ligue uma das duas, senão o alerta só existe nesta tela.",
-      "noRoute": "Há regras emitindo eventos de detecção, mas nenhuma rota habilitada os admite e não existe destino padrão: o evento sai do pipeline e cai na fila de não roteados. Crie uma rota com a condição detection_matched, ou por stream/event_type de detecção."
+      "noRoute": "Há regras enviando detecções, mas nenhuma rota habilitada as aceita e não existe destino padrão: o evento sai do pipeline e fica sem destino. Crie uma rota com a condição detection_matched, ou por stream ou tipo de evento de detecção.",
+      "notEmitting_one": "{{count}} regra em voo habilitada grava a detecção só no console: o envio ao SIEM está desligado na regra e no ambiente. Ligue \"Enviar a detecção ao SIEM\" na regra, senão o alerta só existe nesta tela.",
+      "notEmitting_other": "{{count}} regras em voo habilitadas gravam a detecção só no console: o envio ao SIEM está desligado na regra e no ambiente. Ligue \"Enviar a detecção ao SIEM\" nas regras, senão o alerta só existe nesta tela."
     },
     "absence": {
-      "unobservable": "{{rules}} regra(s) de ausência ficaram sem batimento do observador no último tique: o motor não alerta enquanto não provar que estava olhando (worker parado, regra fora do teto por ciclo ou Redis indisponível no flush).",
-      "title": "Regras de ausência que o motor não pôde avaliar"
+      "title": "Regras de ausência que o motor não pôde avaliar",
+      "unobservable_one": "{{count}} regra de ausência ficou sem batimento do observador no último tique: o motor não alerta enquanto não provar que estava olhando (coleta parada, regra fora do teto por ciclo ou armazenamento indisponível).",
+      "unobservable_other": "{{count}} regras de ausência ficaram sem batimento do observador no último tique: o motor não alerta enquanto não provar que estava olhando (coleta parada, regra fora do teto por ciclo ou armazenamento indisponível)."
     }
   },
   "metrics": {
@@ -473,34 +500,24 @@
     "unknownTooltip": "Não foi possível ler esta série. Isto NÃO é zero: a regra pode ter disparado e a leitura ter falhado.",
     "unknownHint": "Sem leitura — valor desconhecido.",
     "matches": {
-      "label": "Casamentos (matches)",
+      "label": "Casamentos",
       "zero": "Nunca disparou nesta janela.",
       "hint": "Eventos que casaram. Pode ser maior que o número de detecções: dedup e teto de chaves ficam no meio."
     },
     "overflow": {
-      "label": "Descartados por teto de chaves (overflow)",
+      "label": "Descartados por teto de chaves",
       "zero": "Nenhuma chave descartada nesta janela.",
       "hint": "Casamentos perdidos porque o ciclo estourou o teto de chaves distintas."
     },
     "cardinality": {
       "title": "Cardinalidade do group_by",
-      "description": "Casamentos altos COM overflow alto são diagnóstico de cardinalidade de {{field}}, não bug: o ciclo corta as chaves distintas por regra e o excedente é descartado. Reduza a cardinalidade do campo ou leia os casamentos como piso, nunca como total."
+      "description": "Casamentos altos COM overflow alto são diagnóstico de cardinalidade de {{field}}, não bug: o ciclo corta as chaves distintas por regra e o excedente é descartado. Reduza a cardinalidade do campo ou leia os casamentos como piso, nunca como total.",
+      "noField": "o campo de agrupamento"
     },
     "errors": {
       "heading": "Erros atribuídos a esta regra",
       "empty": "Nenhuma razão de erro é atribuída a esta regra.",
-      "footnote": "Só razões atribuíveis a uma regra aparecem aqui; falhas anteriores à escolha da regra não têm dono e ficam de fora.",
-      "reason": {
-        "group_by_unresolved": "Campo de group_by não encontrado no evento",
-        "key_cap": "Teto de chaves distintas atingido no ciclo",
-        "flush_lost": "Contador perdido na descarga do ciclo",
-        "group_value_truncated": "Valor de group_by truncado (chave longa demais)",
-        "fallback": "Razão: {{reason}}",
-        "absence_unavailable": "Redis indisponível para a presença",
-        "absence_key_cap": "Teto de chaves vigiadas atingido",
-        "absence_unobservable": "Tique sem batimento do observador",
-        "absence_source_lagging": "Fonte com backlog: regra segurada"
-      }
+      "footnote": "Só razões atribuíveis a uma regra aparecem aqui; falhas anteriores à escolha da regra não têm dono e ficam de fora."
     },
     "actions": {
       "closeAriaLabel": "Fechar contadores da regra"
@@ -508,11 +525,14 @@
     "absence": {
       "tracked": "Chaves vigiadas",
       "silent": "Caladas agora",
-      "state": "Último tique",
       "stateOk": "avaliou",
       "stateUnobservable": "sem batimento",
       "stateLagging": "fonte atrasada",
-      "stateUnavailable": "Redis indisponível"
+      "stateUnavailable": "armazenamento indisponível",
+      "silentZero": "Nenhuma chave calada agora.",
+      "silentHint_one": "{{count}} chave conhecida passou do prazo sem aparecer.",
+      "silentHint_other": "{{count}} chaves conhecidas passaram do prazo sem aparecer.",
+      "stateLine": "Último tique: {{state}}"
     }
   },
   "studio": {
@@ -524,9 +544,10 @@
       "hint": "Cada nó é um estágio do motor, na ordem em que ele roda. Clique para configurar; as setas do teclado movem entre os estágios.",
       "previewBadge": "{{matched}}/{{total}} casam",
       "state": {
-        "issues": "{{count}} pendência(s)",
         "preview": "teste: {{matched}} de {{total}} amostras casam",
-        "muted": "inerte neste modo"
+        "muted": "inerte neste modo",
+        "issues_one": "{{count}} pendência",
+        "issues_other": "{{count}} pendências"
       },
       "addLegAria": "Adicionar perna ao fluxo"
     },
@@ -562,8 +583,10 @@
       },
       "filters": {
         "none": "Sem filtro",
-        "count": "{{count}} filtro(s)",
-        "expected": "{{count}} condição(ões) do evento esperado"
+        "count_one": "{{count}} filtro",
+        "count_other": "{{count}} filtros",
+        "expected_one": "{{count}} condição do evento esperado",
+        "expected_other": "{{count}} condições do evento esperado"
       },
       "group": {
         "empty": "Defina o campo",
@@ -574,21 +597,23 @@
       "join": {
         "leg": "caminho de junção",
         "legEmpty": "Defina a junção",
-        "merge": "{{count}} perna(s) · mesmo valor",
-        "metaWindow": "dentro da janela"
+        "metaWindow": "dentro da janela",
+        "merge_one": "{{count}} perna · mesmo valor",
+        "merge_other": "{{count}} pernas · mesmo valor"
       },
       "window": {
-        "threshold": "≥ {{min}} em {{window}}s",
-        "sequence": "{{window}}s para todas as pernas",
+        "threshold": "≥ {{min}} em {{window}}",
+        "sequence": "{{window}} para todas as pernas",
         "timestamp": "por {{field}}",
         "noTimestamp": "sem timestamp: janela desligada",
-        "absence": "silêncio > {{window}}s · esquecer após {{forget}}s"
+        "absence": "silêncio > {{window}} · esquecer após {{forget}}",
+        "unset": "sem janela"
       },
       "detect": {
         "emit": "→ SIEM (OCSF 2004)",
-        "dbOnly": "só no banco",
-        "batchDetection": "Detection ao fim da busca",
-        "suppression": "supressão {{seconds}}s",
+        "dbOnly": "só no console",
+        "batchDetection": "detecção ao fim da busca",
+        "suppression": "supressão {{duration}}",
         "disabled": "desabilitada",
         "autoClose": "fecha sozinha ao voltar"
       }
@@ -628,13 +653,23 @@
     },
     "legs": {
       "joinPaths": "Caminhos de junção",
-      "empty": "Nenhuma perna ainda. Uma sequência precisa de ao menos duas."
+      "empty": "Nenhuma perna ainda. Uma sequência precisa de ao menos duas.",
+      "joinPathMissing": "não definido"
     },
     "review": {
       "title": "Antes de salvar",
       "ready": "Tudo preenchido. Pronto para salvar.",
-      "pending": "{{count}} pendência(s)",
-      "goTo": "Ir para {{section}}"
+      "readyPristine": "Nada pendente. Revise e salve quando quiser.",
+      "pending_one": "Falta {{count}} item",
+      "pending_other": "Faltam {{count}} itens",
+      "blocked_one": "Não dá para salvar: falta {{count}} item.",
+      "blocked_other": "Não dá para salvar: faltam {{count}} itens.",
+      "itemCount_one": "{{count}} item",
+      "itemCount_other": "{{count}} itens",
+      "headerSection": "Identificação",
+      "goTo_one": "Ir para {{section}} ({{count}} item)",
+      "goTo_other": "Ir para {{section}} ({{count}} itens)",
+      "saveErrorTitle": "Não foi possível salvar"
     },
     "fieldPicker": {
       "kind": {
@@ -648,160 +683,675 @@
   },
   "queryJobs": {
     "status": {
-      "submitted": "Enviado",
+      "submitted": "Na fila",
       "running": "Em execução",
-      "finished": "Concluído",
-      "partial": "Parcial",
-      "failed": "Falhou"
+      "finished": "Concluída",
+      "partial": "Concluída com falhas",
+      "failed": "Falhou",
+      "cancelled": "Cancelada"
+    },
+    "sourceStatus": {
+      "answered": "Respondida",
+      "partial": "Truncada",
+      "failed": "Falhou",
+      "submitted_to_vendor": "Aguardando o fornecedor",
+      "cancelled": "Cancelada",
+      "pending": "Na fila",
+      "notRun": "Não executada",
+      "unknown": "Desconhecido"
+    },
+    "specKind": {
+      "passthrough": "Consulta nativa",
+      "sigma": "Regra Sigma"
+    },
+    "origin": {
+      "manual": "Manual",
+      "correlation": "Correlação"
     },
     "common": {
       "yes": "Sim",
-      "no": "Não"
+      "no": "Não",
+      "you": "Você",
+      "noAuthor": "Sem autor registrado",
+      "schedule": "Agendamento",
+      "correlationRule": "Regra de correlação {{id}}",
+      "unknownOrg": "Organização sem nome"
+    },
+    "duration": {
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min",
+      "hours_one": "{{count}} h",
+      "hours_other": "{{count}} h",
+      "days_one": "{{count}} dia",
+      "days_other": "{{count}} dias",
+      "hoursMinutes": "{{hours}} h {{minutes}} min"
+    },
+    "window": {
+      "lastMinutes_one": "último minuto",
+      "lastMinutes_other": "últimos {{count}} min",
+      "lastHours_one": "última hora",
+      "lastHours_other": "últimas {{count}} h",
+      "lastDays_one": "último dia",
+      "lastDays_other": "últimos {{count}} dias",
+      "range": "{{from}} – {{to}} ({{duration}})"
     },
     "errors": {
-      "submitFailed": "Falha ao submeter busca.",
-      "loadRecentFailed": "Falha ao carregar jobs recentes."
+      "generic": "Algo deu errado. Tente de novo."
     },
-    "table": {
-      "loading": "Carregando jobs...",
-      "empty": {
-        "title": "Nenhuma busca realizada ainda",
-        "description": "Use o formulário acima para iniciar uma busca federada assíncrona."
-      },
-      "ariaLabel": "Jobs de busca federada",
-      "column": {
-        "jobId": "Job ID",
-        "status": "Status",
-        "dialect": "Dialeto",
-        "results": "Resultados",
-        "createdAt": "Criado em",
-        "details": "Detalhes"
-      },
-      "view": "Ver",
-      "viewDetailsAriaLabel": "Ver detalhes do job {{id}}",
-      "mobileCardAriaLabel": "Job {{id}} — {{status}}",
-      "resultsCount": "{{count}} resultado(s)"
-    },
-    "drawer": {
-      "ariaLabel": "Detalhes do job de busca federada",
-      "title": "Detalhes do job",
-      "titleWithId": "Job {{id}}…",
-      "closeAriaLabel": "Fechar detalhes do job",
-      "selectPrompt": "Selecione um job para ver os detalhes.",
-      "notice": {
-        "finished": "{{total}} resultado(s) encontrado(s).",
-        "partial": "Busca parcial: {{total}} resultado(s). Algumas fontes falharam.",
-        "failed": "A busca falhou. Veja o erro abaixo."
-      },
-      "summary": {
-        "heading": "Resumo",
-        "jobId": "Job ID",
-        "status": "Status",
-        "dialect": "Dialeto",
-        "specKind": "Modo de tradução",
-        "totalResults": "Total de resultados",
-        "allowPartial": "Resultados parciais permitidos",
-        "windowStart": "Janela — início",
-        "windowEnd": "Janela — fim",
-        "finishedAt": "Concluído em",
-        "errorMessage": "Mensagem de erro"
-      },
-      "statement": {
-        "heading": "Statement"
-      },
-      "perSource": {
-        "heading": "Resultado por fonte",
-        "column": {
-          "integration": "Integração",
-          "status": "Status",
-          "results": "Resultados",
-          "partial": "Parcial",
-          "error": "Erro"
-        }
-      }
+    "refusal": {
+      "quota_exceeded": "Cota de buscas por minuto da organização atingida",
+      "quotaRetry": "Cota de buscas por minuto atingida; tente de novo em {{seconds}} s",
+      "window_too_large": "Janela acima do máximo das fontes",
+      "too_many_sources": "Fontes demais para uma busca",
+      "mixed_dialects": "Fontes de dialetos diferentes",
+      "mixed_organizations": "Fontes de organizações diferentes",
+      "integration_not_found": "Fonte não encontrada ou sem acesso",
+      "query_unsupported": "Consulta não aceita pela fonte",
+      "already_finished": "A busca já tinha terminado",
+      "not_found": "Busca não encontrada ou sem acesso",
+      "running": "Ainda em execução",
+      "noResults": "Sem resultados para exportar"
     },
     "page": {
-      "eyebrow": "Investigação",
+      "eyebrow": "Detecção",
       "title": "Busca federada",
-      "description": "Execute queries assíncronas em múltiplas integrações e acompanhe o status em tempo real.",
+      "description": "Consulte ao vivo as integrações de uma organização e leia os resultados por fonte.",
       "actions": {
-        "closeForm": "Fechar formulário",
-        "newSearch": "Nova busca"
+        "newSearch": "Nova busca",
+        "closeForm": "Fechar formulário"
       },
-      "feedback": {
-        "submitSuccess": "Busca submetida. Acompanhe o status na tabela abaixo.",
-        "successTitle": "Operação concluída",
-        "errorTitle": "Não foi possível concluir",
-        "dismissAriaLabel": "Fechar aviso"
+      "submitted": {
+        "title": "Busca enfileirada",
+        "body": "A busca em {{org}} entrou na fila. O andamento aparece na lista e nos detalhes.",
+        "open": "Abrir busca"
+      }
+    },
+    "list": {
+      "heading": "Buscas",
+      "total_one": "{{count}} busca",
+      "total_other": "{{count}} buscas",
+      "scope": "organização {{org}} (barra global)",
+      "updatedAt": "Atualizado às {{time}}",
+      "polling_one": "acompanhando {{count}} em execução",
+      "polling_other": "acompanhando {{count}} em execução",
+      "refresh": "Atualizar",
+      "refreshAriaLabel": "Atualizar a lista de buscas",
+      "stale": {
+        "title": "Não foi possível atualizar",
+        "body": "Mostrando os dados de {{time}}. Novas tentativas continuam automaticamente.",
+        "retry": "Tentar agora"
       },
-      "recentError": {
-        "title": "Erro ao carregar jobs recentes"
+      "loadError": {
+        "title": "Não foi possível carregar as buscas"
       },
-      "permission": {
-        "title": "Permissão necessária",
-        "body": "Você não possui a permissão <code>query.run</code> para iniciar buscas federadas."
+      "empty": {
+        "title": "Nenhuma busca ainda",
+        "description": "Comece por “Nova busca”: escolha as fontes de uma organização, escreva a consulta e defina a janela de tempo."
       },
-      "createCard": {
-        "title": "Nova busca federada",
-        "description": "Selecione integrações, escolha o dialeto e escreva o statement da query."
+      "noMatch": {
+        "title": "Nenhuma busca com estes filtros",
+        "description": "Filtros ativos: {{filters}}.",
+        "clear": "Limpar filtros"
+      }
+    },
+    "filters": {
+      "search": {
+        "label": "Buscar na consulta",
+        "placeholder": "Trecho da consulta ou da regra Sigma"
       },
-      "recentCard": {
-        "title": "Jobs recentes",
-        "description": "Últimos {{count}} job(s) da sua organização.",
-        "refreshAriaLabel": "Atualizar lista de jobs",
-        "refresh": "Atualizar"
+      "status": {
+        "label": "Status",
+        "placeholder": "Todos"
+      },
+      "origin": {
+        "label": "Origem",
+        "all": "Todas"
+      },
+      "mine": "Só as minhas",
+      "summary": {
+        "organization": "organização {{org}}",
+        "q": "consulta contém “{{q}}”",
+        "status": "status {{list}}",
+        "origin": "origem {{origin}}",
+        "mine": "só as minhas"
+      }
+    },
+    "table": {
+      "ariaLabel": "Buscas federadas",
+      "column": {
+        "query": "Consulta",
+        "organization": "Organização",
+        "sources": "Fontes",
+        "status": "Status",
+        "results": "Resultados",
+        "author": "Autor",
+        "createdAt": "Criada em",
+        "actions": "Ações"
+      },
+      "open": "Abrir",
+      "openAriaLabel": "Abrir a busca “{{query}}” em {{org}}",
+      "mobileCardAriaLabel": "Abrir a busca “{{query}}”, {{status}}",
+      "rowLabel": "{{query}} ({{org}}, {{time}})",
+      "progress": "{{done}} de {{total}} fontes",
+      "sourcesCount_one": "{{count}} fonte",
+      "sourcesCount_other": "{{count}} fontes",
+      "resultsCount_one": "{{count}} resultado",
+      "resultsCount_other": "{{count}} resultados",
+      "resultsPending": "Em execução: resultados ainda não contados",
+      "resultsFailed": "Sem resultados: a busca falhou"
+    },
+    "bulk": {
+      "selected_one": "{{count}} busca selecionada",
+      "selected_other": "{{count}} buscas selecionadas",
+      "headerLabel": "Selecionar todas as buscas desta página",
+      "back": "Voltar",
+      "exportItemLabel": "{{query}} · {{source}}",
+      "actions": {
+        "export": "Exportar resultados",
+        "rerunFailed": "Reexecutar fontes com falha",
+        "rerun": "Reexecutar",
+        "otherOrgs": "Buscar em outras organizações",
+        "cancel": "Cancelar buscas"
+      },
+      "disabled": {
+        "export": "Nenhuma busca selecionada tem resultado para exportar.",
+        "rerunFailed": "Nenhuma busca selecionada terminou com fonte em falha.",
+        "otherOrgs": "Selecione exatamente uma busca.",
+        "cancel": "Nenhuma busca selecionada está em execução."
+      },
+      "cancel": {
+        "title_one": "Cancelar 1 busca em execução?",
+        "title_other": "Cancelar {{count}} buscas em execução?",
+        "body": "O CentralOps para de esperar e de gravar os resultados. A consulta já enviada ao fornecedor continua lá até terminar.",
+        "skipped_one": "{{count}} busca selecionada já terminou e não será alterada.",
+        "skipped_other": "{{count}} buscas selecionadas já terminaram e não serão alteradas.",
+        "confirm_one": "Cancelar busca",
+        "confirm_other": "Cancelar {{count}} buscas"
+      },
+      "rerun": {
+        "title_one": "Reexecutar 1 busca?",
+        "title_other": "Reexecutar {{count}} buscas?",
+        "body_one": "A busca é enviada de novo, com a mesma consulta, fontes e janela, consultando os fornecedores ao vivo.",
+        "body_other": "Cada busca vira uma nova busca com a mesma consulta, fontes e janela, consultando os fornecedores ao vivo.",
+        "sources_one": "Total: {{count}} fonte.",
+        "sources_other": "Total: {{count}} fontes.",
+        "quota_one": "Limite: {{count}} busca por minuto por organização. As recusadas aparecem com o motivo e continuam selecionadas.",
+        "quota_other": "Limite: {{count}} buscas por minuto por organização. As recusadas aparecem com o motivo e continuam selecionadas.",
+        "confirm_one": "Reexecutar busca",
+        "confirm_other": "Reexecutar {{count}} buscas"
+      },
+      "rerunFailed": {
+        "title_one": "Reexecutar as fontes com falha?",
+        "title_other": "Reexecutar as fontes com falha de {{count}} buscas?",
+        "body": "Uma nova busca por item, só com as fontes que falharam, na mesma janela:",
+        "item": "{{query}}: {{sources}}",
+        "confirm_one": "Reexecutar fontes",
+        "confirm_other": "Reexecutar fontes de {{count}} buscas"
       }
     },
     "form": {
+      "heading": "Nova busca federada",
+      "sources": {
+        "legend": "Fontes",
+        "help": "Uma busca consulta fontes de uma única organização e do mesmo dialeto.",
+        "scopeNote": "Mostrando as fontes de {{org}}, a organização escolhida na barra global.",
+        "description": "{{platform}} · {{dialect}}",
+        "filter": "Filtrar fontes",
+        "filterPlaceholder": "Nome ou plataforma",
+        "noMatch": "Nenhuma fonte corresponde a “{{q}}”.",
+        "loading": "Carregando as fontes…",
+        "loadError": {
+          "title": "Não foi possível carregar as fontes"
+        },
+        "empty": {
+          "title": "Nenhuma fonte consultável",
+          "description": "Nenhuma integração acessível aceita busca ao vivo. Cadastre ou ative uma integração com suporte a consulta."
+        },
+        "disabled": {
+          "inactive": "Integração inativa.",
+          "otherOrg": "Outra organização: uma busca consulta uma organização por vez.",
+          "otherDialect": "Dialeto {{dialect}}: escolha fontes do mesmo dialeto da primeira.",
+          "sigma": "Não aceita regra Sigma.",
+          "max_one": "Limite de {{count}} fonte por busca atingido.",
+          "max_other": "Limite de {{count}} fontes por busca atingido."
+        },
+        "pruned_one": "{{count}} fonte da busca original não está disponível aqui (excluída, inativa ou fora da organização escolhida) e foi retirada.",
+        "pruned_other": "{{count}} fontes da busca original não estão disponíveis aqui (excluídas, inativas ou fora da organização escolhida) e foram retiradas.",
+        "selectedCount_one": "{{count}} fonte selecionada",
+        "selectedCount_other": "{{count}} fontes selecionadas",
+        "clear": "Limpar seleção de fontes"
+      },
       "specKind": {
-        "passthrough": "Passthrough",
-        "sigma": "Sigma (experimental)"
-      },
-      "errors": {
-        "integrationsRequired": "Selecione ao menos uma integração.",
-        "statementRequired": "Statement é obrigatório.",
-        "windowRequired": "Selecione a janela de tempo (início e fim)."
-      },
-      "submitErrorTitle": "Falha ao submeter busca",
-      "integrations": {
-        "label": "Integrações",
-        "placeholder": "Selecione as integrações a consultar",
-        "ariaLabel": "Selecionar as integrações"
-      },
-      "dialect": {
-        "label": "Dialeto",
-        "placeholderLoading": "Carregando dialetos...",
-        "placeholder": "Selecione o dialeto (opcional)",
-        "ariaLabel": "Selecionar dialeto de query",
-        "tooltipLabel": "Dialeto: {{dialect}}",
-        "tooltip": {
-          "rateLimit": "Rate limit: {{value}}",
-          "maxWindow": "Janela máxima: {{hours}}h",
-          "supportsAsync": "Suporta execução assíncrona.",
-          "supportedBy": "Plataformas: {{platforms}}"
-        }
-      },
-      "specKindField": {
-        "label": "Modo de tradução",
-        "ariaLabel": "Selecionar modo de tradução do statement"
+        "label": "Tipo de consulta",
+        "passthrough": "Consulta nativa do dialeto",
+        "sigma": "Regra Sigma (experimental)",
+        "sigmaUnavailable": "Alguma fonte escolhida não aceita regra Sigma."
       },
       "statement": {
-        "label": "Statement",
-        "placeholderSigma": "Cole a regra Sigma aqui...",
-        "placeholderDefault": "Ex: process where process.name == 'cmd.exe'",
-        "helperSigma": "Modo Sigma (experimental): a regra será convertida pelo backend antes de execução.",
-        "helperDefault": "Statement no dialeto nativo selecionado."
+        "label": "Consulta",
+        "labelSigma": "Regra Sigma",
+        "placeholderDefault": "Ex.: process where process.name == 'cmd.exe'",
+        "placeholderSigma": "Cole a regra Sigma em YAML",
+        "helperDefault": "Escrita no dialeto das fontes escolhidas.",
+        "helperDialect": "Escrita em {{dialect}}, o dialeto das fontes escolhidas.",
+        "helperSigma": "A regra é traduzida para o dialeto de cada fonte antes da execução."
       },
       "window": {
         "label": "Janela de tempo",
-        "ariaLabel": "Selecionar a janela de tempo"
+        "ariaLabel": "Selecionar a janela de tempo",
+        "max": "Máximo para estas fontes: {{max}}.",
+        "tooLarge": "A janela escolhida ({{window}}) passa do máximo destas fontes ({{max}}). Reduza o período.",
+        "invalid": "O fim da janela precisa ser depois do início."
       },
       "allowPartial": {
-        "ariaLabel": "Aceitar resultados parciais quando alguma fonte falhar",
-        "label": "Aceitar resultados parciais",
-        "hint": "(retorna dados das fontes que responderam, mesmo se outras falharem)"
+        "label": "Aceitar resultado parcial",
+        "description": "Se alguma fonte falhar, a busca termina com os dados das que responderam."
       },
-      "submit": "Executar busca"
+      "errors": {
+        "sourcesRequired": "Selecione ao menos uma fonte.",
+        "statementRequired": "Escreva a consulta.",
+        "statementRequiredSigma": "Cole a regra Sigma.",
+        "windowRequired": "Escolha o início e o fim da janela."
+      },
+      "review": {
+        "label": "Revisão:",
+        "incomplete": "Escolha as fontes e a janela para ver o resumo da busca.",
+        "sources_one": "{{count}} fonte",
+        "sources_other": "{{count}} fontes",
+        "sigma": "Sigma → {{dialect}}"
+      },
+      "submitErrorTitle": "A busca não foi enviada",
+      "submit": "Executar busca",
+      "reset": "Limpar formulário"
+    },
+    "drawer": {
+      "title": "Busca em {{org}}",
+      "titleFallback": "Detalhes da busca",
+      "closeAriaLabel": "Fechar detalhes da busca",
+      "loading": "Carregando a busca…",
+      "updatedAt": "Atualizado às {{time}}",
+      "stale": "Não foi possível atualizar; mostrando os dados de {{time}}.",
+      "loadError": {
+        "title": "Não foi possível carregar a busca"
+      },
+      "notFound": {
+        "title": "Busca não encontrada",
+        "description": "Ela não existe ou pertence a uma organização fora do seu acesso."
+      },
+      "failedNotice": "A busca falhou",
+      "failedFallback": "Nenhuma fonte respondeu. Veja o erro de cada fonte abaixo.",
+      "partialNotice": "Algumas fontes falharam. Os resultados das que responderam estão abaixo.",
+      "cancelledNotice": "Busca cancelada. A consulta enviada ao fornecedor pode ter continuado lá; aqui ficam só os resultados gravados antes do cancelamento.",
+      "summary": {
+        "heading": "Resumo",
+        "window": "Janela",
+        "results": "Resultados",
+        "resultsPending": "Em execução",
+        "resultsNone": "Nenhum: a busca falhou",
+        "dialect": "Dialeto e tipo",
+        "progress": "Progresso",
+        "author": "Autor e origem",
+        "allowPartial": "Aceita resultado parcial",
+        "createdAt": "Criada em",
+        "finishedAt": "Concluída em"
+      },
+      "query": {
+        "heading": "Consulta executada",
+        "original": "Regra Sigma original",
+        "translated": "Tradução executada em {{dialect}}"
+      },
+      "sources": {
+        "heading": "Fontes",
+        "caption": "Status e resultados por fonte",
+        "column": {
+          "source": "Fonte",
+          "status": "Status",
+          "results": "Resultados",
+          "actions": "Ações"
+        },
+        "selectAll": "Selecionar todas as fontes com resultado",
+        "selectAria": "Selecionar {{source}}",
+        "viewResults": "Ver resultados",
+        "viewResultsAria": "Ver resultados de {{source}}",
+        "downloadCsv": "Baixar CSV",
+        "downloadCsvAria": "Baixar CSV de {{source}}",
+        "noRows": "Sem resultados",
+        "errorLabel": "Erro de {{source}}:",
+        "truncatedHint": "Passou do teto de armazenamento: só parte das linhas foi guardada.",
+        "unnamed": "Integração {{id}} (excluída)",
+        "exportSelected_one": "Exportar {{count}} fonte",
+        "exportSelected_other": "Exportar {{count}} fontes",
+        "rerunFailed_one": "Reexecutar {{count}} fonte com falha",
+        "rerunFailed_other": "Reexecutar {{count}} fontes com falha",
+        "accessibleName": "{{source}} ({{platform}}, #{{id}})",
+        "accessibleNameNoPlatform": "{{source}} (#{{id}})"
+      },
+      "actions": {
+        "cancel": "Cancelar busca",
+        "otherOrgs": "Buscar em outras organizações",
+        "duplicate": "Duplicar busca"
+      }
+    },
+    "results": {
+      "back": "Voltar para a busca",
+      "heading": "Resultados de {{source}}",
+      "summary_one": "{{count}} linha armazenada",
+      "summary_other": "{{count}} linhas armazenadas",
+      "truncated": "A fonte encontrou {{total}}; só parte foi guardada por causa do teto de armazenamento.",
+      "download": "Baixar CSV",
+      "loading": "Carregando os resultados…",
+      "empty": "A fonte respondeu sem linhas.",
+      "invalid": "O resultado armazenado não pôde ser lido.",
+      "tableAria": "Linhas retornadas por {{source}}",
+      "error": {
+        "title": "Não foi possível abrir os resultados",
+        "notFound": "Os resultados não estão disponíveis. Eles expiram após o período de retenção, e só quem executou a busca ou um administrador pode abri-los."
+      }
+    },
+    "multiOrg": {
+      "title": "Mesma busca em outras organizações",
+      "intro": "“{{query}}” será enviada a cada organização escolhida como uma busca própria, com as fontes {{dialect}} compatíveis e a mesma janela.",
+      "orgsLegend": "Organizações",
+      "none": "Nenhuma outra organização tem fontes {{dialect}} ativas e compatíveis.",
+      "sourcesSummary_one": "{{count}} fonte: {{names}}",
+      "sourcesSummary_other": "{{count}} fontes: {{names}}",
+      "windowOver": "A janela ({{window}}) passa do máximo destas fontes ({{max}}).",
+      "limitedSources_one": "Limitado à primeira fonte (teto por busca).",
+      "limitedSources_other": "Limitado às primeiras {{count}} fontes (teto por busca).",
+      "quota_one": "Limite: {{count}} busca por minuto por organização.",
+      "quota_other": "Limite: {{count}} buscas por minuto por organização.",
+      "review": {
+        "heading": "Revisão",
+        "empty": "Selecione ao menos uma organização.",
+        "organization": "Organização",
+        "sources": "Fontes",
+        "window": "Janela"
+      },
+      "result": {
+        "heading": "Resultado por organização",
+        "created": "Busca enfileirada",
+        "refused": "Recusada: {{reason}}",
+        "open": "Abrir",
+        "openAria": "Abrir a busca de {{org}}"
+      },
+      "close": "Fechar",
+      "submit_one": "Executar em {{count}} organização",
+      "submit_other": "Executar em {{count}} organizações",
+      "retry_one": "Tentar de novo em {{count}} organização",
+      "retry_other": "Tentar de novo em {{count}} organizações",
+      "alreadyCreated": "Busca já enfileirada nesta organização."
+    }
+  },
+  "editor": {
+    "titleCreate": "Nova regra",
+    "titleEdit": "Editar regra",
+    "titleDuplicate": "Duplicar regra",
+    "descriptionCreate": "Escolha o modo de avaliação, monte o fluxo e salve. A regra nasce desabilitada para você testar antes de ligar.",
+    "descriptionEdit": "Alterando \"{{name}}\". As mudanças valem a partir do próximo ciclo.",
+    "descriptionDuplicate": "Cópia de \"{{name}}\". A cópia nasce desabilitada.",
+    "copyName": "Cópia de {{name}}",
+    "backToCatalog": "Voltar ao catálogo",
+    "loading": "Carregando a regra…",
+    "loadError": {
+      "title": "Não foi possível carregar a regra",
+      "description": "Verifique a conexão e tente de novo."
+    },
+    "notFound": {
+      "title": "Regra não encontrada",
+      "description": "Ela pode ter sido excluída ou pertencer a uma organização fora do seu escopo."
+    },
+    "organizationsLoadError": "Não foi possível carregar as organizações: {{message}}",
+    "invalidId": {
+      "title": "Endereço de regra inválido",
+      "description": "O identificador da regra no endereço não é um número. Volte ao catálogo e abra a regra por lá."
+    }
+  },
+  "mode": {
+    "batch": "Em lote",
+    "inflight": "Em voo",
+    "withType": "{{mode}} · {{type}}"
+  },
+  "ruleType": {
+    "threshold": "Limiar",
+    "sequence": "Sequência",
+    "absence": "Ausência",
+    "sequenceWithSteps_one": "Sequência ({{count}} perna)",
+    "sequenceWithSteps_other": "Sequência ({{count}} pernas)"
+  },
+  "reasons": {
+    "unknown": "Motivo não catalogado ({{code}})",
+    "withDetail": "{{base}} {{detail}}",
+    "notEvaluated": {
+      "bad_json": "O filtro (where) tem formato inválido. Revise campo, operador e valor de cada linha.",
+      "empty_where": "A regra não tem filtro (where). Adicione ao menos um.",
+      "unknown_op": "Um dos operadores usados não é suportado pelo motor de correlação. Troque o operador.",
+      "over_cap": "A regra tem mais filtros do que o motor de correlação suporta. Reduza o número de condições.",
+      "truncated": "Ficou fora do teto de regras por ciclo. Suba a prioridade de avaliação ou desabilite regras menos importantes.",
+      "load_failed": "O motor não conseguiu carregar a regra. Salve-a de novo; se persistir, acione o suporte.",
+      "group_by_root": "O campo de agrupamento precisa começar por normalized., _centralops. ou raw.",
+      "window_over_cap": "A janela passa do máximo permitido em voo. Reduza a janela ou use o modo em lote.",
+      "window_count_over_cap": "O mínimo de eventos passa do que a janela em voo consegue contar. Reduza o mínimo.",
+      "bad_legs": "As pernas da sequência são inválidas. Revise filtro e caminho de junção de cada perna.",
+      "legs_over_cap": "A sequência tem mais pernas do que o motor suporta. Remova pernas.",
+      "join_root": "O caminho de junção precisa começar por normalized., _centralops. ou raw.",
+      "bad_absence": "A configuração de ausência é inválida. Revise prazo, esquecimento e chave vigiada.",
+      "absence_window_over_cap": "O prazo de ausência passa do máximo (7 dias). Reduza o prazo."
+    },
+    "error": {
+      "group_by_unresolved": "Campo de group_by não encontrado no evento: confira o caminho em \"Agrupar por\".",
+      "key_cap": "Teto de chaves distintas atingido no ciclo: reduza a cardinalidade do agrupamento ou suba o teto de chaves.",
+      "flush_cap": "Teto de gravação do ciclo atingido: parte das detecções ficou para o próximo ciclo.",
+      "flush_lost": "Contador perdido na descarga do ciclo: os números desta janela podem estar abaixo do real.",
+      "group_value_truncated": "Valor de group_by truncado (chave longa demais): escolha um campo de agrupamento mais curto.",
+      "matcher": "Falha ao avaliar o filtro num evento: revise operadores e tipos dos valores.",
+      "emit_failed": "Falha ao enviar a detecção ao SIEM: confira rotas e destinos.",
+      "mark_failed": "Falha ao registrar a detecção: ela pode ser reemitida no próximo ciclo.",
+      "window_below": "Evento chegou atrasado, antes do início da janela, e não foi contado.",
+      "window_unavailable": "Armazenamento da janela indisponível: a contagem deste ciclo foi pulada.",
+      "sequence_below": "Perna chegou atrasada, fora da janela da sequência, e não foi considerada.",
+      "sequence_unavailable": "Armazenamento da sequência indisponível: as pernas deste ciclo foram puladas.",
+      "absence_unavailable": "Armazenamento de presença indisponível: o motor não pôde afirmar silêncio e não alertou.",
+      "absence_key_cap": "Teto de chaves vigiadas atingido: chaves novas não estão sendo vigiadas.",
+      "absence_unobservable": "Tique sem batimento do observador: o motor não alertou porque não provou que estava olhando.",
+      "absence_source_lagging": "Fonte com atraso: a regra foi segurada para não alertar um silêncio falso."
+    },
+    "emitSkip": {
+      "suppressed": "Suprimida: já houve detecção da mesma chave dentro da janela de supressão.",
+      "loop_guard": "Bloqueada para evitar laço: o evento já era uma detecção.",
+      "cycle_cap": "Teto de envios por ciclo atingido: o excedente ficou só no console.",
+      "rule_opt_out": "Envio ao SIEM desligado nesta regra."
+    },
+    "bulk": {
+      "not_found": "Regra não encontrada (pode ter sido excluída).",
+      "priority_out_of_range": "A prioridade resultante sai da faixa permitida.",
+      "write_failed": "Falha ao gravar a alteração. Tente de novo.",
+      "bulk_invalid_value": "Valor inválido para esta ação.",
+      "invalid_payload": "Formato de regra inválido.",
+      "invalid_where": "Filtro (where) inválido.",
+      "invalid_group_by": "Campo de agrupamento inválido.",
+      "invalid_window": "Janela inválida.",
+      "invalid_sequence": "Sequência inválida.",
+      "invalid_absence": "Configuração de ausência inválida.",
+      "invalid_schedule": "Agendamento inválido.",
+      "schedule_query_not_found": "A busca salva do agendamento não existe nesta organização.",
+      "quota_exceeded": "Limite de regras da organização atingido.",
+      "duplicate_name": "Já existe uma regra com este nome.",
+      "inflight_over_cap": "Fica fora do teto de avaliação por ciclo: habilitada, mas não avaliada. Suba a prioridade.",
+      "inflight_uncompilable": "O filtro não compila: habilitada, mas não avaliada.",
+      "inflight_evaluation_disabled": "A avaliação em voo está desligada neste ambiente: a regra não será avaliada.",
+      "organization_required": "Escolha a organização de destino.",
+      "organization_not_found": "Organização não encontrada.",
+      "imported_disabled": "Importada desabilitada: revise e habilite quando quiser que ela rode."
+    },
+    "validation": {
+      "field_root": "o caminho precisa começar por normalized., _centralops. ou raw.",
+      "group_by_root": "o campo de agrupamento precisa começar por normalized., _centralops. ou raw.",
+      "needs_window": "mínimo de eventos maior que 1 exige uma janela.",
+      "out_of_range": "o valor está fora da faixa permitida.",
+      "count_over_cap": "o mínimo de eventos passa do que a janela consegue contar.",
+      "bad_value": "o valor é inválido.",
+      "inflight_only": "isso só existe no modo em voo.",
+      "schedule_requires_batch": "agendamento só vale no modo em lote.",
+      "schedule_incomplete": "informe a cadência e a busca salva juntas.",
+      "query_not_found": "a busca salva não existe nesta organização.",
+      "query_without_targets": "a busca salva não tem integrações-alvo.",
+      "window_over_cap": "a janela passa do máximo permitido."
+    }
+  },
+  "saveError": {
+    "organization_required": "Escolha a organização da regra.",
+    "organization_not_found": "A organização escolhida não existe mais. Escolha outra.",
+    "quota_exceeded": "Esta organização atingiu o limite de {{limit}} regras. Exclua regras que não usa antes de criar outra.",
+    "quota_exceeded_noLimit": "Esta organização atingiu o limite de regras. Exclua regras que não usa antes de criar outra.",
+    "invalid_where": "O filtro não foi aceito: {{reason}}",
+    "invalid_group_by": "O campo de agrupamento não foi aceito: {{reason}}",
+    "invalid_window": "A janela não foi aceita: {{reason}}",
+    "invalid_sequence": "A sequência não foi aceita: {{reason}}",
+    "invalid_absence": "A ausência não foi aceita: {{reason}}",
+    "invalid_schedule": "O agendamento não foi aceito: {{reason}}",
+    "schedule_query_not_found": "A busca salva escolhida não pertence a esta organização. Escolha outra.",
+    "noReason": "revise o campo destacado.",
+    "forbidden": "Você não tem permissão para salvar regras.",
+    "network": "Sem resposta do servidor. Verifique a conexão e tente de novo.",
+    "generic": "Não foi possível salvar: {{message}}"
+  },
+  "bulk": {
+    "selection_one": "{{count}} regra selecionada",
+    "selection_other": "{{count}} regras selecionadas",
+    "unknownRule": "Regra #{{id}}",
+    "andMore_one": "e mais {{count}}",
+    "andMore_other": "e mais {{count}}",
+    "warningsTitle_one": "{{count}} aviso",
+    "warningsTitle_other": "{{count}} avisos",
+    "warningLine": "{{name}}: {{warning}}",
+    "actions": {
+      "enable": "Habilitar",
+      "disable": "Desabilitar",
+      "priority": "Prioridade",
+      "emit": "SIEM",
+      "severity": "Severidade",
+      "export": "Exportar JSON",
+      "delete": "Excluir"
+    },
+    "result": {
+      "enable": "Habilitar regras",
+      "disable": "Desabilitar regras",
+      "delete": "Excluir regras",
+      "set_priority": "Alterar prioridade",
+      "set_emit_event": "Alterar envio ao SIEM",
+      "set_severity": "Alterar severidade"
+    },
+    "impact": {
+      "simulating": "Simulando o efeito no teto de avaliação…",
+      "none": "Nenhuma regra fica fora do teto de avaliação por ciclo.",
+      "leftOut_one": "{{count}} regra ficará fora do teto de {{cap}} por ciclo (habilitada, mas não avaliada):",
+      "leftOut_other": "{{count}} regras ficarão fora do teto de {{cap}} por ciclo (habilitadas, mas não avaliadas):",
+      "displaced_one": "{{count}} regra hoje avaliada será empurrada para fora do teto:",
+      "displaced_other": "{{count}} regras hoje avaliadas serão empurradas para fora do teto:",
+      "hint": "Quem fica dentro do teto é decidido pela prioridade de avaliação; empate desempata pela mais antiga.",
+      "warningsTitle_one": "{{count}} regra não será avaliada como esperado:",
+      "warningsTitle_other": "{{count}} regras não serão avaliadas como esperado:",
+      "failedTitle_one": "{{count}} regra não seria alterada:",
+      "failedTitle_other": "{{count}} regras não seriam alteradas:",
+      "unchanged_one": "{{count}} regra já está assim e não muda:",
+      "unchanged_other": "{{count}} regras já estão assim e não mudam:"
+    },
+    "enable": {
+      "title_one": "Habilitar {{count}} regra",
+      "title_other": "Habilitar {{count}} regras",
+      "description_one": "A regra volta a ser avaliada a partir do próximo ciclo.",
+      "description_other": "As regras voltam a ser avaliadas a partir do próximo ciclo.",
+      "confirm_one": "Habilitar {{count}} regra",
+      "confirm_other": "Habilitar {{count}} regras"
+    },
+    "disable": {
+      "title_one": "Desabilitar {{count}} regra",
+      "title_other": "Desabilitar {{count}} regras",
+      "description_one": "A regra para de gerar detecções em até 1 ciclo de coleta. As detecções já criadas continuam.",
+      "description_other": "As regras param de gerar detecções em até 1 ciclo de coleta. As detecções já criadas continuam.",
+      "confirm_one": "Desabilitar {{count}} regra",
+      "confirm_other": "Desabilitar {{count}} regras"
+    },
+    "delete": {
+      "title_one": "Excluir {{count}} regra",
+      "title_other": "Excluir {{count}} regras",
+      "description_one": "A regra abaixo deixa de existir. As detecções já criadas continuam. Não há como desfazer.",
+      "description_other": "As regras abaixo deixam de existir. As detecções já criadas continuam. Não há como desfazer.",
+      "confirm_one": "Excluir {{count}} regra",
+      "confirm_other": "Excluir {{count}} regras",
+      "phrase_one": "excluir {{count}} regra",
+      "phrase_other": "excluir {{count}} regras"
+    },
+    "priority": {
+      "title_one": "Alterar a prioridade de {{count}} regra",
+      "title_other": "Alterar a prioridade de {{count}} regras",
+      "modeLabel": "Como alterar",
+      "mode": {
+        "set": "Definir um valor",
+        "delta": "Somar ou subtrair"
+      },
+      "modeHelp": {
+        "set": "Todas as selecionadas passam a ter a mesma prioridade.",
+        "delta": "Cada regra mantém a ordem relativa; use negativo para rebaixar."
+      },
+      "valueSet": "Nova prioridade",
+      "valueDelta": "Quanto somar (negativo subtrai)",
+      "invalid": "Use um número inteiro; ao definir, entre {{min}} e {{max}}.",
+      "batchNote_one": "{{count}} selecionada está em lote: a prioridade fica guardada, mas só vale em voo.",
+      "batchNote_other": "{{count}} selecionadas estão em lote: a prioridade fica guardada, mas só vale em voo.",
+      "simulate": "Ver o efeito no teto",
+      "confirm_one": "Aplicar a {{count}} regra",
+      "confirm_other": "Aplicar a {{count}} regras"
+    },
+    "emit": {
+      "title_one": "Envio ao SIEM de {{count}} regra",
+      "title_other": "Envio ao SIEM de {{count}} regras",
+      "label": "Enviar a detecção ao SIEM",
+      "on": "Enviar",
+      "off": "Não enviar (só no console)",
+      "batchNote_one": "{{count}} selecionada está em lote: o envio ao SIEM só vale em voo.",
+      "batchNote_other": "{{count}} selecionadas estão em lote: o envio ao SIEM só vale em voo.",
+      "confirm_one": "Aplicar a {{count}} regra",
+      "confirm_other": "Aplicar a {{count}} regras"
+    },
+    "severity": {
+      "title_one": "Alterar a severidade de {{count}} regra",
+      "title_other": "Alterar a severidade de {{count}} regras",
+      "confirm_one": "Aplicar a {{count}} regra",
+      "confirm_other": "Aplicar a {{count}} regras"
+    },
+    "tooManyToSimulate": "Selecione até {{max}} regras: o efeito no teto é simulado de uma vez só."
+  },
+  "import": {
+    "title": "Importar regras",
+    "description": "Escolha um JSON exportado desta tela (até {{max}} regras). Nada é gravado antes da sua confirmação: primeiro o servidor valida cada regra.",
+    "fileLabel": "Arquivo JSON",
+    "fileSummary_one": "{{name}}: {{count}} regra",
+    "fileSummary_other": "{{name}}: {{count}} regras",
+    "fileInvalid": "O arquivo não é uma lista de regras em JSON.",
+    "fileEmpty": "O arquivo não tem nenhuma regra.",
+    "fileTooMany": "O arquivo tem {{count}} regras; o máximo por importação é {{max}}. Divida o arquivo.",
+    "organizationHelper": "As regras importadas pertencerão a esta organização.",
+    "validate": "Validar",
+    "validationSummary": "Validadas: {{count}}. Válidas: {{valid}}. Recusadas: {{rejected}}.",
+    "ignoredFields": "Campos ignorados na importação: {{fields}}",
+    "confirm_one": "Importar {{count}} regra válida",
+    "confirm_other": "Importar {{count}} regras válidas",
+    "resultSummary_one": "{{count}} regra importada. Recusadas: {{rejected}}.",
+    "resultSummary_other": "{{count}} regras importadas. Recusadas: {{rejected}}.",
+    "resultHint": "Revise as regras importadas e habilite as que devem rodar.",
+    "close": "Fechar",
+    "tableLabel": "Resultado da validação por regra",
+    "unnamed": "Regra {{n}} (sem nome)",
+    "column": {
+      "rule": "Regra",
+      "status": "Situação",
+      "detail": "Detalhe"
+    },
+    "status": {
+      "valid": "Válida",
+      "created": "Importada",
+      "rejected": "Recusada"
     }
   }
 }

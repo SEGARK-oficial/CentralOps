@@ -6,6 +6,7 @@ import type {
   DiscoveredTenant,
   HealthResponse,
   Integration,
+  IntegrationBulkPauseResponse,
   IntegrationCollectionFilters,
   IntegrationHealth,
   IntegrationOverview,
@@ -213,10 +214,37 @@ export async function updateAutoApprovePolicy(
   )
 }
 
-export async function testIntegrationConnection(id: number) {
+export async function testIntegrationConnection(
+  id: number,
+  options?: { signal?: AbortSignal; redirectOnForbidden?: boolean },
+) {
+  // Em lote (fan-out), um 403 de UM item não pode tirar o operador da tela:
+  // `redirectOnForbidden: false` devolve o erro como falha daquele item.
+  const redirect = options?.redirectOnForbidden ?? true
   return apiRequest<TestConnectionResponse>(`/integrations/${encodeURIComponent(id)}/test-connection`, {
     method: "POST",
-    forbiddenRedirectTo: ADMIN_REDIRECT_PATH,
+    signal: options?.signal,
+    forbiddenRedirectTo: redirect ? ADMIN_REDIRECT_PATH : undefined,
+  })
+}
+
+/**
+ * Pausa a COLETA (não desativa): cursor, credencial e agendamento ficam
+ * intactos; o que já foi coletado segue sendo processado. Exige
+ * `integration.pause`. Erros por item: `not_found`, `not_collectable`.
+ */
+export async function bulkPauseIntegrations(ids: number[]) {
+  return apiRequest<IntegrationBulkPauseResponse>("/integrations/bulk/pause", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  })
+}
+
+/** Retoma a coleta: o próximo ciclo continua do cursor em que parou. */
+export async function bulkResumeIntegrations(ids: number[]) {
+  return apiRequest<IntegrationBulkPauseResponse>("/integrations/bulk/resume", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
   })
 }
 

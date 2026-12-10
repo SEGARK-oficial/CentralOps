@@ -6,9 +6,10 @@
  */
 
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
-import { MemoryRouter, Route, Routes } from "react-router-dom"
-import MappingEditorPage from "@/pages/MappingEditorPage"
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
+import MappingEditorPage, { MappingEditorRoute } from "@/pages/MappingEditorPage"
 import * as hooks from "@/hooks/useMapping"
+import * as api from "@/services/api"
 import * as dryRunHooks from "@/hooks/useMappingDryRun"
 import * as permissionHooks from "@/hooks/usePermission"
 import * as auditHooks from "@/hooks/useMappingAudit"
@@ -44,10 +45,39 @@ vi.mock("@/hooks/useMappingDiff", () => ({
 // SaveModal vira um espião do payload. É aqui que o editor entrega o que vai virar
 // a próxima versão, então é aqui que dá para provar que nenhum bloco do dict v2 se
 // perdeu — sem precisar de testid de mentira no componente de produção.
+// `reloadResults`: o que a página devolveu ao "recarregar" do 409 (M2).
+const saveModalSpy = vi.hoisted(() => ({ reloadResults: [] as unknown[] }))
 vi.mock("@/components/mappings/SaveModal", () => ({
-  SaveModal: ({ open, draftPayload }: { open: boolean; draftPayload: unknown }) =>
-    open ? <pre data-testid="save-modal-payload">{JSON.stringify(draftPayload)}</pre> : null,
+  SaveModal: ({
+    open,
+    draftPayload,
+    baseVersionId,
+    currentVersionNumber,
+    onReloadCurrent,
+  }: {
+    open: boolean
+    draftPayload: unknown
+    baseVersionId: string | null
+    currentVersionNumber: number | null
+    onReloadCurrent?: () => unknown
+  }) =>
+    open ? (
+      <>
+        <pre data-testid="save-modal-payload">{JSON.stringify(draftPayload)}</pre>
+        <span data-testid="save-modal-base">{String(baseVersionId)}</span>
+        <span data-testid="save-modal-from">{String(currentVersionNumber)}</span>
+        <button
+          type="button"
+          data-testid="save-modal-reload"
+          onClick={() => void Promise.resolve(onReloadCurrent?.()).then((r) => saveModalSpy.reloadResults.push(r))}
+        />
+      </>
+    ) : null,
 }))
+vi.mock("@/services/api", async () => {
+  const actual = await vi.importActual<typeof import("@/services/api")>("@/services/api")
+  return { ...actual, rollbackMapping: vi.fn() }
+})
 
 const mockedUseMapping = vi.mocked(hooks.useMapping)
 const mockedUseDryRun = vi.mocked(dryRunHooks.useMappingDryRun)
@@ -90,12 +120,14 @@ const DRY_RUN_EMPTY: ReturnType<typeof dryRunHooks.useMappingDryRun> = {
   result: null,
   isPending: false,
   error: null,
+  isStale: false,
 }
 
 const DRY_RUN_PENDING: ReturnType<typeof dryRunHooks.useMappingDryRun> = {
   result: null,
   isPending: true,
   error: null,
+  isStale: false,
 }
 
 const DRY_RUN_RESULT: DryRunResult = {
@@ -134,13 +166,14 @@ const DRY_RUN_SUCCESS: ReturnType<typeof dryRunHooks.useMappingDryRun> = {
   result: DRY_RUN_RESULT,
   isPending: false,
   error: null,
+  isStale: false,
 }
 
 // ── Helper de render ──────────────────────────────────────────────────────────
 
-function renderPage(id = "m1") {
+function renderPage(id = "m1", search = "") {
   return render(
-    <MemoryRouter initialEntries={[`/mappings/${id}`]}>
+    <MemoryRouter initialEntries={[`/mappings/${id}${search}`]}>
       <Routes>
         <Route path="/mappings/:id" element={<MappingEditorPage />} />
         <Route path="/dashboard" element={<div>Dashboard</div>} />
@@ -161,6 +194,9 @@ beforeEach(() => {
     isLoading: false,
     error: null,
     availableActions: [],
+    total: 0,
+    isRefreshing: false,
+    refetch: vi.fn(),
   })
 })
 
@@ -245,7 +281,7 @@ describe("MappingEditorPage", () => {
 
     const occurrences = screen.getAllByText("Mapping não encontrado")
     expect(occurrences.length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByRole("button", { name: /voltar/i })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /voltar/i })).toHaveAttribute("href", "/mappings")
   })
 
   it("mostra Notice de erro genérico para erros que não são 404", () => {
@@ -320,6 +356,7 @@ describe("MappingEditorPage", () => {
       result: null,
       isPending: false,
       error: new Error("Backend indisponível"),
+      isStale: false,
     })
 
     renderPage()
@@ -500,7 +537,7 @@ describe("MappingEditorPage", () => {
 
     // Em edit mode, regras vêm colapsadas — expandir a primeira pra ver
     // o input do target.
-    const expandBtns = screen.getAllByRole("button", { name: /expandir regra/i })
+    const expandBtns = screen.getAllByRole("button", { name: /abrir regra/i })
     fireEvent.click(expandBtns[0])
 
     // Modifica o target da primeira regra
@@ -542,7 +579,7 @@ describe("MappingEditorPage", () => {
     fireEvent.click(screen.getByTestId("edit-mode-button"))
 
     // Expande a primeira regra pra acessar o input do target
-    const expandBtns = screen.getAllByRole("button", { name: /expandir regra/i })
+    const expandBtns = screen.getAllByRole("button", { name: /abrir regra/i })
     fireEvent.click(expandBtns[0])
 
     // Faz uma edição
@@ -725,8 +762,9 @@ describe("MappingEditorPage", () => {
     // Confirma que badge está visível
     expect(screen.getByTestId("preprocess-badge")).toBeInTheDocument()
 
-    // Descarta sem alterações nas regras — vai direto (não abre confirm dialog)
+    // O pré-processamento conta como alteração: Descartar pede confirmação.
     fireEvent.click(screen.getByTestId("discard-button"))
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^descartar$/i }))
 
     // Volta para view mode e badge some
     expect(screen.queryByTestId("preprocess-badge")).not.toBeInTheDocument()
@@ -760,6 +798,7 @@ describe("MappingEditorPage", () => {
       result: DRY_RUN_RESULT_WITH_WARNINGS,
       isPending: false,
       error: null,
+      isStale: false,
     })
 
     renderPage()
@@ -779,6 +818,7 @@ describe("MappingEditorPage", () => {
       result: DRY_RUN_RESULT_WITH_WARNINGS,
       isPending: false,
       error: null,
+      isStale: false,
     })
 
     renderPage()
@@ -981,6 +1021,7 @@ describe("MappingEditorPage", () => {
       result: DRY_RUN_RESULT_WITH_WARNINGS,
       isPending: false,
       error: null,
+      isStale: false,
     })
 
     renderPage()
@@ -1050,5 +1091,312 @@ describe("MappingEditorPage — preservação de blocos não editados", () => {
     // e os blocos editáveis continuam vindo do rascunho, não da versão servida
     expect(payload).toHaveProperty("preprocess")
     expect(payload).toHaveProperty("rules")
+  })
+})
+
+// ── Revisão de UI/UX — defeitos do editor ─────────────────────────────────────
+
+describe("MappingEditorPage — salvar, trabalho não salvo e simulação", () => {
+  const MAPPING_SEM_VERSAO = {
+    ...MAPPING,
+    current_version_id: null,
+    versions: [],
+  } as Mapping & { versions: MappingVersion[] }
+
+  const PREPROCESS = [{ op: "json_parse" as const, source: "raw", target: "_parsed", tolerant: true }]
+  const MAPPING_COM_PREPROCESS = {
+    ...MAPPING,
+    versions: [{ ...VERSION, rules: { ...VERSION.rules, preprocess: PREPROCESS } }],
+  } as Mapping & { versions: MappingVersion[] }
+
+  function mockMapping(data: Mapping & { versions: MappingVersion[] }, refetch = vi.fn()) {
+    mockedUseMapping.mockReturnValue({ data, isLoading: false, error: null, refetch })
+  }
+
+  it("Salvar abre o modal num mapping SEM versão (base_version_id nulo) e avisa da quarentena", () => {
+    mockedUsePermission.mockReturnValue(true)
+    mockMapping(MAPPING_SEM_VERSAO)
+    renderPage()
+    expect(screen.getByTestId("no-version-notice")).toHaveTextContent(/quarentena/)
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    fireEvent.click(screen.getByTestId("save-button"))
+    expect(screen.getByTestId("save-modal-payload")).toBeInTheDocument()
+    expect(screen.getByTestId("save-modal-base")).toHaveTextContent("null")
+    expect(screen.getByTestId("save-modal-from")).toHaveTextContent("null")
+  })
+
+  it("Salvar manda a versão atual como base (concorrência otimista)", () => {
+    mockedUsePermission.mockReturnValue(true)
+    mockMapping(MAPPING)
+    renderPage()
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    fireEvent.click(screen.getByTestId("save-button"))
+    expect(screen.getByTestId("save-modal-base")).toHaveTextContent("v1")
+  })
+
+  it("alterar só o pré-processamento já conta como alteração não salva", () => {
+    mockedUsePermission.mockReturnValue(true)
+    mockMapping(MAPPING)
+    renderPage()
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    expect(screen.queryByTestId("unsaved-notice")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId("preprocess-add-button"))
+    expect(screen.getByTestId("unsaved-notice")).toBeInTheDocument()
+  })
+
+  it("Voltar é um link para a lista", () => {
+    mockMapping(MAPPING)
+    renderPage()
+    expect(screen.getByTestId("back-to-list")).toHaveAttribute("href", "/mappings")
+  })
+
+  it("em leitura a simulação usa o pré-processamento SALVO", () => {
+    mockMapping(MAPPING_COM_PREPROCESS)
+    renderPage()
+    const lastCall = mockedUseDryRun.mock.calls[mockedUseDryRun.mock.calls.length - 1]
+    expect(lastCall[2]?.preprocess).toEqual(PREPROCESS)
+  })
+
+  it("'Marcar como intencional' não aparece em modo leitura", () => {
+    mockMapping(MAPPING)
+    mockedUseDryRun.mockReturnValue({ result: DRY_RUN_RESULT_WITH_WARNINGS, isPending: false, error: null, isStale: false })
+    renderPage()
+    fireEvent.click(screen.getByTestId("default-hit-warnings-chip"))
+    expect(screen.getByTestId("warning-item-event.action")).toBeInTheDocument()
+    expect(screen.queryByTestId("mark-intentional-event.action")).not.toBeInTheDocument()
+  })
+
+  it("simulação nova que falha marca o envelope anterior como desatualizado", () => {
+    mockMapping(MAPPING)
+    mockedUseDryRun.mockReturnValue({ result: DRY_RUN_RESULT, isPending: false, error: new Error("timeout"), isStale: true })
+    renderPage()
+    expect(screen.getByTestId("envelope-stale")).toBeInTheDocument()
+    expect(screen.getByText("Desatualizado: simulação anterior")).toBeInTheDocument()
+  })
+
+  it("a falha da simulação aparece na regra culpada", () => {
+    mockMapping(MAPPING)
+    mockedUseDryRun.mockReturnValue({ ...DRY_RUN_SUCCESS })
+    renderPage()
+    const row = screen.getByTestId("rule-row-event.action")
+    expect(within(row).getByTestId("rule-failure-marker")).toBeInTheDocument()
+  })
+
+  it("trocar de aba não perde o JSON colado (aba do editor fica montada)", () => {
+    mockMapping(MAPPING)
+    renderPage()
+    fireEvent.click(screen.getByRole("tab", { name: /manual/i }))
+    fireEvent.change(screen.getByTestId("payload-manual-input"), { target: { value: '{ "a": 1 }' } })
+    fireEvent.click(screen.getByRole("tab", { name: /versões/i }))
+    fireEvent.click(screen.getByRole("tab", { name: /^editor$/i }))
+    expect(screen.getByTestId("payload-manual-input")).toHaveValue('{ "a": 1 }')
+  })
+
+  it("aba ativa vem da URL (?tab=versions)", () => {
+    mockMapping(MAPPING)
+    renderPage("m1", "?tab=versions")
+    expect(screen.getByRole("tab", { name: /versões/i })).toHaveAttribute("aria-selected", "true")
+  })
+
+  it("prefill_path do Drift abre em edição com a regra nova aberta", async () => {
+    mockedUsePermission.mockReturnValue(true)
+    mockMapping(MAPPING)
+    renderPage("m1", "?prefill_path=data.new_field")
+    await waitFor(() => expect(screen.getByTestId("prefill-banner")).toBeInTheDocument())
+    expect(screen.getByTestId("save-button")).toBeInTheDocument()
+    expect(screen.getByDisplayValue("data.new_field")).toBeInTheDocument()
+    expect(screen.getByText("Total: 3 regras")).toBeInTheDocument()
+  })
+
+  it("regra nova entra no rascunho e marca alteração não salva", () => {
+    mockedUsePermission.mockReturnValue(true)
+    mockMapping(MAPPING)
+    renderPage()
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    fireEvent.click(screen.getByTestId("add-rule-button"))
+    fireEvent.click(screen.getByTestId("add-scalar-rule"))
+    expect(screen.getByText("Total: 3 regras")).toBeInTheDocument()
+    expect(screen.getByTestId("unsaved-notice")).toBeInTheDocument()
+  })
+})
+
+// ── Revisão do editor: Desfazer, restaurar, 409, texto pendente, rota ────────
+
+describe("MappingEditorPage — achados da revisão do editor", () => {
+  const V2: MappingVersion = {
+    ...VERSION,
+    id: "v2",
+    version_number: 2,
+    commit_message: "Segunda versão",
+    created_at: "2026-01-02T00:00:00Z",
+  }
+  const MAPPING_2V = { ...MAPPING, current_version_id: "v2", versions: [VERSION, V2] } as Mapping & {
+    versions: MappingVersion[]
+  }
+  const mockedApi = vi.mocked(api)
+
+  beforeEach(() => {
+    saveModalSpy.reloadResults = []
+    mockedUsePermission.mockReturnValue(true)
+  })
+
+  function mockMapping(
+    data: Mapping & { versions: MappingVersion[] },
+    extra: Partial<ReturnType<typeof hooks.useMapping>> = {},
+  ) {
+    mockedUseMapping.mockReturnValue({ data, isLoading: false, error: null, refetch: vi.fn(), ...extra })
+  }
+
+  function deleteRule(target: string) {
+    const row = screen.getByTestId(`rule-row-${target}`)
+    fireEvent.click(within(row).getByTestId("rule-actions"))
+    fireEvent.click(within(row).getByTestId("rule-actions-delete"))
+  }
+
+  it("A1: Descartar e voltar a editar não traz o Desfazer (nem as regras) da sessão anterior", () => {
+    mockMapping(MAPPING)
+    renderPage()
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    deleteRule("event.action")
+    expect(screen.getByTestId("rules-undo")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId("discard-button"))
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Descartar" }))
+    expect(screen.getByTestId("edit-mode-button")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    expect(screen.queryByTestId("rules-undo")).not.toBeInTheDocument()
+    expect(screen.getByText("Total: 2 regras")).toBeInTheDocument()
+    expect(screen.queryByTestId("unsaved-notice")).not.toBeInTheDocument()
+  })
+
+  it("A1: Desfazer depois de editar outra regra não existe mais (a edição não é apagada)", () => {
+    mockMapping(MAPPING)
+    renderPage()
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    deleteRule("event.action")
+    expect(screen.getByTestId("rules-undo")).toBeInTheDocument()
+    fireEvent.click(within(screen.getByTestId("rule-row-event.user")).getByRole("button", { name: /abrir regra/i }))
+    fireEvent.change(screen.getByDisplayValue("event.user"), { target: { value: "event.user.name" } })
+    expect(screen.queryByTestId("rules-undo")).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue("event.user.name")).toBeInTheDocument()
+  })
+
+  it("M1: restaurar com rascunho abre a confirmação (com aviso de descarte); cancelar ou falhar MANTÉM o rascunho", async () => {
+    mockMapping(MAPPING_2V)
+    mockedApi.rollbackMapping.mockRejectedValueOnce(new Error("sem permissão"))
+    renderPage()
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    fireEvent.click(screen.getByTestId("add-rule-button"))
+    fireEvent.click(screen.getByTestId("add-scalar-rule"))
+    expect(screen.getByTestId("unsaved-notice")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("tab", { name: /versões/i }))
+    fireEvent.click(screen.getByTestId("rollback-v1"))
+    // Direto na confirmação de restaurar — sem descartar antes.
+    expect(screen.getByText("Restaurar a v1?")).toBeInTheDocument()
+    expect(screen.getByTestId("rollback-discards-draft")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }))
+    expect(screen.getByTestId("unsaved-notice")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId("rollback-v1"))
+    fireEvent.change(screen.getByPlaceholderText(/Motivo da restauração/), {
+      target: { value: "Volta para a versão estável" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Restaurar v1" }))
+    await waitFor(() => expect(screen.getByText("sem permissão")).toBeInTheDocument())
+    expect(screen.getByTestId("unsaved-notice")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }))
+    fireEvent.click(screen.getByRole("tab", { name: /^editor$/i }))
+    expect(screen.getByText("Total: 3 regras")).toBeInTheDocument()
+  })
+
+  it("M1: restauração bem-sucedida sai do modo edição", async () => {
+    mockMapping(MAPPING_2V)
+    mockedApi.rollbackMapping.mockResolvedValueOnce({ ...VERSION, id: "v3", version_number: 3 })
+    renderPage()
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    fireEvent.click(screen.getByTestId("add-rule-button"))
+    fireEvent.click(screen.getByTestId("add-scalar-rule"))
+    fireEvent.click(screen.getByRole("tab", { name: /versões/i }))
+    fireEvent.click(screen.getByTestId("rollback-v1"))
+    fireEvent.change(screen.getByPlaceholderText(/Motivo da restauração/), {
+      target: { value: "Volta para a versão estável" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Restaurar v1" }))
+    await waitFor(() => expect(screen.getByTestId("rollback-success")).toBeInTheDocument())
+    expect(screen.queryByTestId("unsaved-notice")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("tab", { name: /^editor$/i }))
+    expect(screen.getByTestId("edit-mode-button")).toBeInTheDocument()
+  })
+
+  it("M2: recarregar após 409 só é sucesso se a recarga chegou E a versão atual mudou", async () => {
+    const reload = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, error: new Error("rede caiu") })
+      .mockResolvedValueOnce({ ok: true, data: MAPPING })
+      .mockResolvedValueOnce({ ok: true, data: MAPPING_2V })
+    mockMapping(MAPPING, { reload })
+    renderPage()
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    fireEvent.click(screen.getByTestId("save-button"))
+
+    fireEvent.click(screen.getByTestId("save-modal-reload"))
+    await waitFor(() => expect(saveModalSpy.reloadResults).toHaveLength(1))
+    expect(saveModalSpy.reloadResults[0]).toMatchObject({ ok: false, message: expect.stringContaining("rede caiu") })
+
+    fireEvent.click(screen.getByTestId("save-modal-reload"))
+    await waitFor(() => expect(saveModalSpy.reloadResults).toHaveLength(2))
+    expect(saveModalSpy.reloadResults[1]).toMatchObject({ ok: false, message: expect.stringContaining("mesma versão") })
+
+    fireEvent.click(screen.getByTestId("save-modal-reload"))
+    await waitFor(() => expect(saveModalSpy.reloadResults).toHaveLength(3))
+    expect(saveModalSpy.reloadResults[2]).toEqual({ ok: true })
+  })
+
+  it("B3: texto inválido ainda não aplicado (value_map) já conta como alteração não salva", () => {
+    mockMapping(MAPPING)
+    renderPage()
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    fireEvent.click(within(screen.getByTestId("rule-row-event.action")).getByRole("button", { name: /abrir regra/i }))
+    expect(screen.queryByTestId("unsaved-notice")).not.toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('{"original": "mapeado"}'), { target: { value: '{"a": ' } })
+    expect(screen.getByTestId("unsaved-notice")).toBeInTheDocument()
+  })
+
+  it("B4: /mappings/A → /mappings/B monta um editor novo (não herda o modo edição de A)", () => {
+    const MAPPING_B = {
+      ...MAPPING,
+      id: "m2",
+      event_type: "network",
+      versions: [{ ...VERSION, definition_id: "m2" }],
+    } as Mapping & { versions: MappingVersion[] }
+    mockedUseMapping.mockImplementation((id: string) => ({
+      data: id === "m2" ? MAPPING_B : MAPPING,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    }))
+    function GoTo() {
+      const navigate = useNavigate()
+      return <button type="button" data-testid="goto-m2" onClick={() => navigate("/mappings/m2")} />
+    }
+    render(
+      <MemoryRouter initialEntries={["/mappings/m1"]}>
+        <GoTo />
+        <Routes>
+          <Route path="/mappings/:id" element={<MappingEditorRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByTestId("edit-mode-button"))
+    expect(screen.getByTestId("save-button")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId("goto-m2"))
+
+    expect(screen.getByText("wazuh · network")).toBeInTheDocument()
+    expect(screen.queryByTestId("save-button")).not.toBeInTheDocument()
+    expect(screen.getByTestId("edit-mode-button")).toBeInTheDocument()
   })
 })

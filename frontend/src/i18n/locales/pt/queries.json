@@ -1,27 +1,48 @@
 {
   "validation": {
-    "titleRequired": "Título é obrigatório",
+    "titleRequired": "Informe o título",
     "titleMinLength": "Use pelo menos 3 caracteres",
-    "statementRequired": "A consulta SQL é obrigatória"
+    "statementRequired": "Informe a consulta"
   },
-  "editModal": {
-    "title": "Editar query"
+  "page": {
+    "title": "Queries salvas",
+    "description": "Consultas reutilizáveis que alimentam os agendamentos e as investigações.",
+    "newQuery": "Nova query"
   },
-  "form": {
-    "submitErrorFallback": "Falha ao salvar a consulta"
+  "toolbar": {
+    "searchLabel": "Buscar",
+    "searchPlaceholder": "Título, descrição ou SQL",
+    "sortLabel": "Ordenar por",
+    "sort": {
+      "titleAsc": "Título (A–Z)",
+      "titleDesc": "Título (Z–A)",
+      "severityAsc": "Severidade (menor primeiro)",
+      "severityDesc": "Severidade (maior primeiro)",
+      "schedulesAsc": "Agendamentos (menos primeiro)",
+      "schedulesDesc": "Agendamentos (mais primeiro)",
+      "idAsc": "Mais antigas primeiro",
+      "idDesc": "Mais recentes primeiro"
+    }
+  },
+  "empty": {
+    "firstUseTitle": "Nenhuma query salva",
+    "firstUseDescription": "Crie a primeira query para usá-la em agendamentos e investigações.",
+    "firstUseReadOnly": "Quando alguém com permissão para salvar queries criar uma, ela aparece aqui.",
+    "noMatchTitle": "Nenhuma query encontrada",
+    "noMatchDescription": "Nenhum título, descrição ou SQL contém “{{q}}”.",
+    "clearSearch": "Limpar busca"
   },
   "shared": {
     "clientsLabel": "Clientes padrão",
-    "dialectLabel": "Dialeto (opcional)",
-    "dialectPlaceholder": "Sem dialeto específico",
-    "specKindLabel": "Spec kind (opcional)",
-    "specKindPlaceholder": "Padrão (passthrough)",
-    "specKindHelper": "passthrough = query literal; sigma = tradução automática via pySigma.",
-    "specKindDefault": "Padrão (passthrough)",
+    "dialectLabel": "Dialeto",
+    "dialectNone": "Sem dialeto específico",
+    "specKindLabel": "Formato da consulta",
+    "specKindHelper": "Passthrough envia a consulta como está; Sigma traduz a regra para o dialeto de cada fornecedor.",
+    "specKindPassthroughDefault": "Passthrough (padrão)",
     "specKindPassthrough": "Passthrough",
     "specKindSigma": "Sigma",
     "severityLabel": "Severidade do achado",
-    "severityHelper": "Vai na Detection e nos eventos enviados aos destinos (PRI do syslog, level da regra).",
+    "severityHelper": "Vai na detecção e nos eventos enviados aos destinos (PRI do syslog, nível da regra).",
     "findingShapeLabel": "Forma do achado nos destinos",
     "cancel": "Cancelar"
   },
@@ -32,63 +53,186 @@
     "high": "Alta (4) — padrão",
     "critical": "Crítica (5)"
   },
+  "severityShort": {
+    "serverDefault": "Padrão do servidor",
+    "unknown": "Desconhecida",
+    "informational": "Informativa",
+    "low": "Baixa",
+    "medium": "Média",
+    "high": "Alta",
+    "critical": "Crítica",
+    "fatal": "Fatal",
+    "other": "Outra ({{id}})"
+  },
   "findingShapeOptions": {
     "both": "Resumo + um achado por linha — padrão",
     "perRow": "Um achado por linha",
     "summary": "Só o resumo (tabela em evidences[])",
     "help": "Um achado por linha vira campos planos (host, usuário, processo) no Wazuh e um asset no IRIS; o resumo carrega a tabela inteira num evento só."
   },
-  "createForm": {
-    "titleLabel": "Título da query",
-    "titlePlaceholder": "Ex: Processos suspeitos via PowerShell",
-    "descriptionLabel": "Descrição",
-    "descriptionPlaceholder": "Contexto, objetivo ou análise esperada",
-    "statementLabel": "Query SQL",
-    "statementPlaceholder": "SELECT * FROM xdr_data WHERE process_name = 'cmd.exe' LIMIT 100",
-    "statementHelper": "Essa consulta pode ser reutilizada na tela de busca e em agendamentos.",
-    "clientsPlaceholder": "Selecione clientes para pré-preencher essa query",
-    "clientsHelper": "Opcional. Ajuda a abrir a consulta com tenants já selecionados.",
-    "dialectHelper": "Dialeto de query suportado pela plataforma (ex.: opensearch_dsl, fql).",
-    "bestPracticesTitle": "Boas práticas de consulta",
-    "bestPracticesBody": "Use filtros específicos e limite de registros para facilitar a leitura e reduzir custo operacional.",
-    "submit": "Criar query"
+  "findingShapeShort": {
+    "both": "Resumo + por linha",
+    "perRow": "Por linha",
+    "summary": "Só resumo"
   },
-  "editForm": {
-    "titleLabel": "Titulo",
+  "form": {
+    "createTitle": "Nova query",
+    "editTitle": "Editar “{{title}}”",
+    "copyTitle": "Cópia de {{title}}",
+    "close": "Fechar",
+    "impactTitle": "Alteração em uso",
+    "impactBody_one": "Esta query alimenta {{count}} agendamento; a alteração vale na próxima execução dele.",
+    "impactBody_other": "Esta query alimenta {{count}} agendamentos; a alteração vale na próxima execução de cada um.",
+    "createError": "Não foi possível criar a query",
+    "updateError": "Não foi possível salvar as alterações",
+    "titleLabel": "Título",
+    "titlePlaceholder": "Ex.: Processos suspeitos via PowerShell",
     "descriptionLabel": "Descrição",
-    "statementLabel": "Query SQL",
-    "statementHelper": "Atualize a consulta e ajuste os clientes padrão, se necessário.",
-    "clientsHelper": "Opcional. Define os tenants sugeridos ao reutilizar esta query.",
-    "dialectHelper": "Dialeto de query da plataforma (ex.: opensearch_dsl, fql).",
-    "reuseNoticeTitle": "Reuso operacional",
-    "reuseNoticeBody": "Alterações aqui impactam a tela de busca e novos agendamentos criados a partir desta consulta.",
-    "submit": "Salvar alterações"
+    "descriptionPlaceholder": "Objetivo ou contexto da consulta",
+    "statementLabel": "Consulta (SQL)",
+    "statementPlaceholder": "SELECT * FROM xdr_data WHERE process_name = 'cmd.exe' LIMIT 100",
+    "statementHelper": "Filtros específicos e LIMIT reduzem o custo de cada execução.",
+    "clientsPlaceholder": "Nenhum cliente padrão",
+    "clientsHelper": "Opcional. Pré-seleciona estes clientes ao agendar a query.",
+    "dialectHelper": "Dialeto de consulta da plataforma (ex.: opensearch_dsl, fql).",
+    "dialectUnavailable": "Não foi possível carregar a lista de dialetos. O valor atual é mantido.",
+    "submitCreate": "Criar query",
+    "submitEdit": "Salvar alterações"
   },
   "table": {
-    "loading": "Carregando queries...",
-    "emptyTitle": "Nenhuma query salva",
-    "emptyDescription": "Crie consultas reutilizáveis para acelerar buscas e automatizações.",
-    "listAriaLabel": "Lista de queries salvas",
+    "listAriaLabel": "Queries salvas",
     "columns": {
       "query": "Query",
-      "description": "Descrição",
-      "clients": "Clientes",
-      "preview": "Preview",
+      "severity": "Severidade",
+      "dialect": "Dialeto",
+      "clients": "Clientes padrão",
+      "schedules": "Agendamentos",
       "actions": "Ações"
     },
-    "idLabel": "ID #{{id}}",
-    "noDescription": "Sem descrição",
-    "clientsCount_one": "{{count}} cliente",
-    "clientsCount_other": "{{count}} clientes",
-    "noDefaultClients": "Nenhum padrão",
+    "queryFallback": "Query #{{id}}",
+    "clientFallback": "Cliente #{{id}}",
+    "noDialect": "Sem dialeto",
+    "noDefaultClients": "Sem clientes padrão",
+    "noSchedules": "Sem agendamentos",
+    "schedulesCount_one": "{{count}} agendamento",
+    "schedulesCount_other": "{{count}} agendamentos",
+    "schedulesLinkAriaLabel_one": "{{count}} agendamento de {{title}}",
+    "schedulesLinkAriaLabel_other": "{{count}} agendamentos de {{title}}",
+    "expandAriaLabel": "Mostrar SQL e detalhes de {{title}}",
+    "collapseAriaLabel": "Ocultar SQL e detalhes de {{title}}",
+    "showSql": "Ver SQL",
     "edit": "Editar",
-    "remove": "Remover",
-    "availableCount": "Consultas disponíveis"
+    "editAriaLabel": "Editar {{title}}",
+    "duplicate": "Duplicar",
+    "duplicateAriaLabel": "Duplicar {{title}}",
+    "delete": "Excluir",
+    "deleteAriaLabel": "Excluir {{title}}",
+    "deleteBlocked_one": "Usada por {{count}} agendamento. Exclua o agendamento antes.",
+    "deleteBlocked_other": "Usada por {{count}} agendamentos. Exclua os agendamentos antes.",
+    "detail": {
+      "statement": "Consulta",
+      "description": "Descrição",
+      "findingShape": "Forma do achado",
+      "specKind": "Formato da consulta",
+      "id": "ID"
+    }
   },
-  "queriesHook": {
-    "loadError": "Falha ao carregar queries",
-    "createError": "Falha ao criar query",
-    "updateError": "Falha ao atualizar query",
-    "deleteError": "Falha ao deletar query"
+  "feedback": {
+    "created": "Query “{{title}}” criada.",
+    "updated": "Query “{{title}}” salva.",
+    "deleted": "Query “{{title}}” excluída.",
+    "deleteFailed": "Não foi possível excluir “{{title}}”",
+    "loadError": "Não foi possível carregar as queries",
+    "refreshFailed": "Não foi possível atualizar a lista",
+    "showingFrom": "Mostrando os dados carregados às",
+    "retry": "Tentar novamente",
+    "clientsUnavailable": "Não foi possível carregar os clientes; alguns aparecem só pelo número."
+  },
+  "deleteDialog": {
+    "title": "Excluir query",
+    "description": "Excluir “{{title}}”? Ela sai do catálogo e não poderá ser usada em novos agendamentos. Esta ação não pode ser desfeita.",
+    "confirm": "Excluir query"
+  },
+  "bulk": {
+    "selected_one": "{{count}} query selecionada",
+    "selected_other": "{{count}} queries selecionadas",
+    "selectAll_one": "Selecionar a {{count}} query do filtro",
+    "selectAll_other": "Selecionar as {{count}} queries do filtro",
+    "selectPage": "Selecionar as queries desta página",
+    "allLinked": "Todas as selecionadas são usadas por agendamentos.",
+    "actions": {
+      "delete": "Excluir",
+      "severity": "Alterar severidade",
+      "shape": "Alterar forma do achado",
+      "clients": "Clientes padrão",
+      "schedule": "Agendar",
+      "export": "Exportar JSON"
+    },
+    "apply_one": "Aplicar a {{count}} query",
+    "apply_other": "Aplicar a {{count}} queries",
+    "updateFailed": "Não foi possível aplicar a alteração",
+    "deleteFailed": "Não foi possível excluir as queries",
+    "exported_one": "{{count}} query exportada.",
+    "exported_other": "{{count}} queries exportadas.",
+    "scheduleNoClients": "Sem clientes: a query não tem clientes padrão aptos e nenhum foi escolhido.",
+    "firstRunUnknownError": "a execução não informou o motivo",
+    "firstRunFailedTitle_one": "Agendamento criado, mas a primeira execução falhou em {{count}} query",
+    "firstRunFailedTitle_other": "Agendamentos criados, mas a primeira execução falhou em {{count}} queries",
+    "deleteDialog": {
+      "title_one": "Excluir {{count}} query",
+      "title_other": "Excluir {{count}} queries",
+      "description_one": "Esta query sai do catálogo. Esta ação não pode ser desfeita.",
+      "description_other": "Estas {{count}} queries saem do catálogo. Esta ação não pode ser desfeita.",
+      "andMore_one": "e mais {{count}}.",
+      "andMore_other": "e mais {{count}}.",
+      "blocked_one": "{{count}} selecionada é usada por agendamentos e não será excluída.",
+      "blocked_other": "{{count}} selecionadas são usadas por agendamentos e não serão excluídas.",
+      "confirm_one": "Excluir {{count}} query",
+      "confirm_other": "Excluir {{count}} queries",
+      "typedPhrase_one": "excluir {{count}} query",
+      "typedPhrase_other": "excluir {{count}} queries"
+    },
+    "severityDialog": {
+      "title_one": "Alterar severidade de {{count}} query",
+      "title_other": "Alterar severidade de {{count}} queries",
+      "effect_one": "Muda o nível do alerta enviado aos destinos a partir da próxima execução.",
+      "effect_other": "Muda o nível do alerta enviado aos destinos a partir da próxima execução de cada uma."
+    },
+    "shapeDialog": {
+      "title_one": "Alterar forma do achado de {{count}} query",
+      "title_other": "Alterar forma do achado de {{count}} queries",
+      "effect_one": "Vale a partir da próxima execução.",
+      "effect_other": "Vale a partir da próxima execução de cada uma."
+    },
+    "clientsDialog": {
+      "title_one": "Clientes padrão de {{count}} query",
+      "title_other": "Clientes padrão de {{count}} queries",
+      "operation": "Operação",
+      "add": "Adicionar clientes",
+      "remove": "Remover clientes",
+      "placeholder": "Escolha os clientes",
+      "addEffect_one": "Os clientes escolhidos passam a ser sugeridos ao agendar esta query. Agendamentos existentes não mudam.",
+      "addEffect_other": "Os clientes escolhidos passam a ser sugeridos ao agendar estas queries. Agendamentos existentes não mudam.",
+      "removeEffect_one": "Os clientes escolhidos deixam de ser sugeridos para esta query. Agendamentos existentes não mudam.",
+      "removeEffect_other": "Os clientes escolhidos deixam de ser sugeridos para estas queries. Agendamentos existentes não mudam."
+    },
+    "scheduleDialog": {
+      "title_one": "Agendar {{count}} query",
+      "title_other": "Agendar {{count}} queries",
+      "runsNowTitle": "Cada agendamento executa na hora",
+      "runsNowBody_one": "Criar o agendamento executa a query agora no fornecedor, além das próximas execuções.",
+      "runsNowBody_other": "Serão criados {{count}} agendamentos, e cada criação executa a query agora no fornecedor ({{count}} execuções imediatas).",
+      "runEvery": "Executar a cada",
+      "intervalUnit": "Unidade da recorrência",
+      "lookback": "Janela de busca",
+      "lookbackUnit": "Unidade da janela",
+      "invalidNumber": "Informe um número inteiro maior que zero",
+      "clients": "Clientes",
+      "clientsPlaceholder": "Clientes padrão de cada query",
+      "clientsHelper": "Sem escolha, cada agendamento usa os clientes padrão aptos da própria query.",
+      "notify": "Notificar por e-mail quando houver resultados",
+      "confirm_one": "Criar e executar {{count}} agendamento",
+      "confirm_other": "Criar e executar {{count}} agendamentos"
+    }
   }
 }

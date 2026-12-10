@@ -37,8 +37,10 @@ import { useAuth } from "@/contexts/AuthContext"
 import { usePlatform } from "@/contexts/PlatformContext"
 import { authStatusLabelKey, authStatusVariant } from "@/lib/labels"
 import { formatDateTime as formatDateTimeIntl } from "@/lib/intl"
+import { enumParam, useSearchParamState } from "@/hooks/useUrlState"
 
-type Tab = "overview" | "health" | "pipeline-health" | "destinations" | "config" | "backfill"
+const TABS = ["overview", "health", "pipeline-health", "destinations", "config", "backfill"] as const
+type Tab = (typeof TABS)[number]
 
 const IntegrationDetailPage: React.FC = () => {
   // R3-8.1: as abas Saúde/Backfill renderizam `HealthSummaryCard`/
@@ -66,7 +68,9 @@ const IntegrationDetailPage: React.FC = () => {
   )
 
   const [integration, setIntegration] = useState<Integration | null>(null)
-  const [activeTab, setActiveTab] = useState<Tab>("overview")
+  // Aba na URL (`?tab=`): links de outras telas (Saúde do pipeline) abrem a
+  // aba certa, e Voltar/recarregar/compartilhar preservam a aba.
+  const [activeTab, setActiveTab] = useSearchParamState("tab", enumParam(TABS, "overview"))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [overview, setOverview] = useState<IntegrationOverview | null>(null)
@@ -112,7 +116,7 @@ const IntegrationDetailPage: React.FC = () => {
     if (!isAdmin && activeTab === "config") {
       setActiveTab("overview")
     }
-  }, [activeTab, isAdmin])
+  }, [activeTab, isAdmin, setActiveTab])
 
   const loadTabData = useCallback(async (tab: Tab) => {
     setTabLoading(true)
@@ -473,7 +477,7 @@ const IntegrationDetailPage: React.FC = () => {
       )}
 
       {activeTab === "pipeline-health" && (
-        <IntegrationHealthPanel integrationId={integrationId} />
+        <IntegrationHealthPanel integrationId={integrationId} platform={integration.platform} />
       )}
 
       {activeTab === "destinations" && (

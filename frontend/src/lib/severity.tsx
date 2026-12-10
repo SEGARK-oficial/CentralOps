@@ -18,7 +18,8 @@
  *
  * O rotulo e chave, nao texto: o mapa e um modulo sem contexto de React, e texto
  * fixo aqui saia em portugues com o resto da UI em ingles. Mesmo padrao do
- * BREAKER_LABEL_KEY em DestinationHealthGrid.
+ * rotulo do disjuntor na tabela de destinos (`DestinationsTable` em
+ * components/health/PipelineTables.tsx, chave `pipelineHealthPage.breaker.*`).
  */
 
 import type React from "react"
