@@ -1,27 +1,23 @@
 /**
- * QueriesTable — R2-8.9: sem teste dedicado antes E 100% string hardcoded em
- * PT (título/descrição/colunas/ações), invisível para en/es apesar do resto
- * do módulo (`CreateQueryForm`/`EditQueryModal`) já ser i18n desde a Rodada 1.
+ * QueriesTable — colunas Severidade/Dialeto/Agendamentos, linha expansível com
+ * o SQL completo e ações condicionadas a `query.save`.
  */
-import { render, screen, fireEvent } from "@testing-library/react"
-import { QueriesTable } from "@/components/queries/QueriesTable"
-import type { Query } from "@/types"
+import { fireEvent, render, screen, within } from "@testing-library/react"
+import { MemoryRouter } from "react-router-dom"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { QueriesTable, type QueriesTableProps } from "@/components/queries/QueriesTable"
 import i18n from "@/i18n"
+import type { Query } from "@/types"
 
 beforeAll(async () => {
   await i18n.changeLanguage("pt")
 })
 
-/** R4-8.6: migrado pro `DataTable` (`renderMobileCard`) — o mock global de
- *  `matchMedia` (test/setup.ts) sempre devolve `matches:false`, então sem
- *  isto o `useMediaQuery` leria "não é desktop" e só os CARTÕES (sem
- *  `<table role="table">`/cabeçalhos) entrariam no DOM. Mesmo padrão do
- *  `HistoryPage`/`DetectionsTable`. */
 let restoreViewport: () => void
 beforeEach(() => {
   const original = window.matchMedia
   window.matchMedia = ((query: string) => ({
-    matches: true,
+    matches: query.includes("min-width"),
     media: query,
     onchange: null,
     addListener: () => {},
@@ -37,72 +33,62 @@ beforeEach(() => {
 afterEach(() => restoreViewport())
 
 function query(over: Partial<Query> = {}): Query {
-  return {
-    id: 1,
-    title: "Falhas de auth",
-    description: "Logins recusados na última hora",
-    statement: "SELECT * FROM events WHERE event_type = 'auth_failure'",
-    client_ids: [],
-    severity: "medium",
-    finding_shape: "list",
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-    ...over,
-  } as Query
+  return { id: 1, title: "Logins suspeitos", statement: "SELECT * FROM auth WHERE result = 'fail'", table: "auth", severity_id: 4, schedule_count: 0, ...over }
 }
 
-describe("QueriesTable — estados", () => {
-  it("loading mostra o spinner com texto traduzido", () => {
-    render(<QueriesTable queries={[]} loading onEdit={vi.fn()} onDelete={vi.fn()} />)
-    expect(screen.getByText("Carregando queries...")).toBeInTheDocument()
+function renderTable(props: Partial<QueriesTableProps> = {}) {
+  const handlers = { onEdit: vi.fn(), onDuplicate: vi.fn(), onDelete: vi.fn(), onToggleExpand: vi.fn() }
+  render(
+    <MemoryRouter>
+      <QueriesTable
+        queries={[query()]}
+        canSave
+        canOpenSchedules
+        clientsById={new Map()}
+        expandedId={null}
+        {...handlers}
+        {...props}
+      />
+    </MemoryRouter>,
+  )
+  return handlers
+}
+
+describe("QueriesTable", () => {
+  it("mostra as colunas e '—' acessível quando não há dialeto", () => {
+    renderTable()
+    for (const name of ["Query", "Severidade", "Dialeto", "Agendamentos"]) {
+      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument()
+    }
+    expect(screen.getByText("Sem dialeto")).toHaveClass("sr-only")
   })
 
-  it("lista vazia mostra EmptyState descritivo", () => {
-    render(<QueriesTable queries={[]} onEdit={vi.fn()} onDelete={vi.fn()} />)
-    expect(screen.getByText("Nenhuma query salva")).toBeInTheDocument()
-    expect(
-      screen.getByText("Crie consultas reutilizáveis para acelerar buscas e automatizações."),
-    ).toBeInTheDocument()
+  it("linha expandida mostra o SQL completo", () => {
+    renderTable({ expandedId: 1 })
+    expect(screen.getByText("SELECT * FROM auth WHERE result = 'fail'", { selector: "pre, pre *" })).toBeInTheDocument()
   })
 
-  it("com queries, mostra colunas traduzidas e dados da linha", () => {
-    render(<QueriesTable queries={[query()]} onEdit={vi.fn()} onDelete={vi.fn()} />)
-
-    expect(screen.getByRole("table", { name: "Lista de queries salvas" })).toBeInTheDocument()
-    expect(screen.getByText("Descrição")).toBeInTheDocument()
-    expect(screen.getByText("Ações")).toBeInTheDocument()
-    expect(screen.getAllByText("Falhas de auth").length).toBeGreaterThan(0)
-    expect(screen.getAllByText("ID #1").length).toBeGreaterThan(0)
-    expect(screen.getAllByText("Nenhum padrão").length).toBeGreaterThan(0)
+  it("agendamentos viram link filtrado e bloqueiam Excluir com motivo", () => {
+    const handlers = renderTable({ queries: [query({ schedule_count: 2 })] })
+    const row = screen.getByTestId("query-row-1")
+    expect(within(row).getByRole("link", { name: /2 agendamentos de Logins suspeitos/ })).toHaveAttribute("href", "/schedules?query=1")
+    const del = screen.getByTestId("delete-query-1")
+    expect(del).toHaveAttribute("aria-disabled", "true")
+    fireEvent.click(del)
+    expect(handlers.onDelete).not.toHaveBeenCalled()
   })
 
-  it("cliente único usa singular; múltiplos usam plural (i18next count)", () => {
-    render(
-      <QueriesTable queries={[query({ id: 2, client_ids: [10] })]} onEdit={vi.fn()} onDelete={vi.fn()} />,
-    )
-    expect(screen.getAllByText("1 cliente").length).toBeGreaterThan(0)
+  it("Editar e Excluir chamam os handlers com a query", () => {
+    const handlers = renderTable()
+    fireEvent.click(screen.getByRole("button", { name: "Editar Logins suspeitos" }))
+    fireEvent.click(screen.getByTestId("delete-query-1"))
+    expect(handlers.onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
+    expect(handlers.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
   })
 
-  it("sem descrição cai no fallback traduzido, não string vazia", () => {
-    render(<QueriesTable queries={[query({ description: undefined })]} onEdit={vi.fn()} onDelete={vi.fn()} />)
-    expect(screen.getAllByText("Sem descrição").length).toBeGreaterThan(0)
-  })
-})
-
-describe("QueriesTable — interação", () => {
-  it("clicar em Editar chama onEdit com a query certa", () => {
-    const onEdit = vi.fn()
-    render(<QueriesTable queries={[query()]} onEdit={onEdit} onDelete={vi.fn()} />)
-
-    fireEvent.click(screen.getAllByRole("button", { name: "Editar" })[0])
-    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
-  })
-
-  it("clicar em Remover chama onDelete com o id certo", () => {
-    const onDelete = vi.fn()
-    render(<QueriesTable queries={[query()]} onEdit={vi.fn()} onDelete={onDelete} />)
-
-    fireEvent.click(screen.getAllByRole("button", { name: "Remover" })[0])
-    expect(onDelete).toHaveBeenCalledWith(1)
+  it("sem query.save não há ações de escrita", () => {
+    renderTable({ canSave: false })
+    expect(screen.queryByRole("button", { name: /^Editar/ })).not.toBeInTheDocument()
+    expect(screen.queryByTestId("delete-query-1")).not.toBeInTheDocument()
   })
 })

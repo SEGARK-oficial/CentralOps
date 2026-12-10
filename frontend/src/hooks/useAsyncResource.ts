@@ -11,6 +11,11 @@
  *   - **Erro que apaga o dado**: erro numa atualização PRESERVA o último dado
  *     válido; `error` fica preenchido para a tela mostrar um aviso discreto
  *     ("Não foi possível atualizar — mostrando dados de 10:42").
+ *   - **Filtro novo que falha mostrando o recorte velho**: "atualizar o mesmo
+ *     recurso" (mesmas deps) é diferente de "deps mudaram". `currentData`
+ *     vira `null` quando a carga das deps NOVAS falha (o dado na memória é de
+ *     outro filtro); `isDataForCurrentDeps` diz se `data` é das deps atuais.
+ *     Telas de lista filtrada devem renderizar `currentData`.
  *
  * Polling opcional (`pollIntervalMs`) pausa com a aba oculta
  * (`document.visibilityState`) e, ao voltar, atualiza na hora. Polls são
@@ -26,7 +31,7 @@
  * (= inicial OU atualização) e `reload` seguem no retorno.
  */
 
-import { useCallback, useEffect, useRef, useState, type DependencyList } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type DependencyList } from "react"
 
 /** Função assíncrona que retorna os dados; recebe o `signal` para abortar a requisição. */
 export type AsyncFetcher<T> = (signal: AbortSignal) => Promise<T>
@@ -66,6 +71,20 @@ export interface AsyncResourceState<T> {
   refetch: (opts?: RefetchOptions) => Promise<void>
   /** Quando o `data` atual chegou. */
   lastUpdatedAt: Date | null
+  /**
+   * `data` foi carregado com as `deps` ATUAIS. `false` logo depois de trocar
+   * filtro/página (o dado na tela ainda é do recorte anterior) e, se essa
+   * carga falhar, continua `false`: mostrar `data` como resultado do filtro
+   * novo seria mentir. Distingue "atualização do mesmo recurso" (mantém o
+   * dado, aviso "dados de HH:MM") de "deps mudaram". Veja `currentData`.
+   */
+  isDataForCurrentDeps: boolean
+  /**
+   * `data`, exceto quando as `deps` mudaram e a carga NOVA falhou — aí
+   * `null` (o dado anterior é de outro recorte). Enquanto a carga nova está
+   * em voo, mantém o anterior (com `isRefreshing`) para não piscar.
+   */
+  currentData: T | null
   /** @deprecated use `isInitialLoading || isRefreshing`. */
   loading: boolean
   /** @deprecated use `refetch`. */
@@ -95,6 +114,14 @@ export function useAsyncResource<T>(
   const [loadingKind, setLoadingKind] = useState<"none" | "initial" | "refresh">(enabled ? "initial" : "none")
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
 
+  // Ficha das `deps`: nova identidade a cada mudança. O `data` guarda a ficha
+  // com que foi carregado — base de `isDataForCurrentDeps`.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const depsToken = useMemo(() => ({}), deps)
+  const depsTokenRef = useRef(depsToken)
+  depsTokenRef.current = depsToken
+  const [dataToken, setDataToken] = useState<object | null>(null)
+
   const fetcherRef = useRef(fetcher)
   fetcherRef.current = fetcher
   const hasDataRef = useRef(false)
@@ -116,6 +143,7 @@ export function useAsyncResource<T>(
     const controller = new AbortController()
     controllerRef.current = controller
     const requestId = ++requestIdRef.current
+    const token = depsTokenRef.current
     inFlightRef.current = true
     if (!silent || !hasDataRef.current) setLoadingKind(hasDataRef.current ? "refresh" : "initial")
 
@@ -125,6 +153,7 @@ export function useAsyncResource<T>(
       if (!isCurrent()) return
       hasDataRef.current = true
       setData(result)
+      setDataToken(token)
       setError(null)
       setLastUpdatedAt(new Date())
     } catch (err) {
@@ -149,10 +178,15 @@ export function useAsyncResource<T>(
       setLoadingKind("none")
       return
     }
-    if (resetOnDepsChange && !firstRunRef.current) {
-      hasDataRef.current = false
-      setData(null)
-      setLastUpdatedAt(null)
+    if (!firstRunRef.current) {
+      // O erro anterior era das deps antigas: não vale para as novas.
+      setError(null)
+      if (resetOnDepsChange) {
+        hasDataRef.current = false
+        setData(null)
+        setDataToken(null)
+        setLastUpdatedAt(null)
+      }
     }
     firstRunRef.current = false
     void run()
@@ -198,6 +232,8 @@ export function useAsyncResource<T>(
 
   const isInitialLoading = loadingKind === "initial"
   const isRefreshing = loadingKind === "refresh"
+  const isDataForCurrentDeps = data !== null && dataToken === depsToken
+  const currentData = isDataForCurrentDeps || !error ? data : null
 
   return {
     data,
@@ -206,6 +242,8 @@ export function useAsyncResource<T>(
     isRefreshing,
     refetch,
     lastUpdatedAt,
+    isDataForCurrentDeps,
+    currentData,
     loading: isInitialLoading || isRefreshing,
     reload,
   }

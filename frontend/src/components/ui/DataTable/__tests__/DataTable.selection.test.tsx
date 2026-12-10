@@ -164,6 +164,18 @@ describe("DataTable — seleção (tabela)", () => {
     expect(screen.getByTestId("selected")).toHaveTextContent("a,b,d")
   })
 
+  it("âncora do Shift+clique não atravessa páginas: em outra página, Shift+clique vale só pela linha", () => {
+    const page1 = [...rows, { id: "d", name: "Regra D", count: 1 }]
+    const page2: Row[] = ["e", "f", "g", "h"].map((id) => ({ id, name: `Regra ${id.toUpperCase()}`, count: 1 }))
+    const { rerender } = render(<Harness data={page1} />)
+    fireEvent.click(screen.getByRole("checkbox", { name: "Selecionar Regra A" }))
+    // Troca de página (servidor): mesma tabela, outras linhas.
+    rerender(<Harness data={page2} />)
+    fireEvent.click(screen.getByRole("checkbox", { name: "Selecionar Regra H" }), { shiftKey: true })
+    // Antes: a âncora era o ÍNDICE 0 da página anterior → selecionava e,f,g,h.
+    expect(screen.getByTestId("selected")).toHaveTextContent("a,h")
+  })
+
   it("clicar no checkbox não propaga para a linha", () => {
     const onRowClick = vi.fn()
     render(

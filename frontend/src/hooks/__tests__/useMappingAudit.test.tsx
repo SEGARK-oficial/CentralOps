@@ -56,7 +56,7 @@ describe("useMappingAudit", () => {
     expect(result.current.error).toBeNull()
   })
 
-  it("zera entries em erro de rede e expõe error", async () => {
+  it("primeira carga com erro: sem entries e error exposto", async () => {
     mockedApi.getMappingAudit.mockRejectedValue(new Error("ECONNRESET"))
     const { result } = renderHook(() => useMappingAudit("m1"))
 
@@ -93,7 +93,7 @@ describe("useMappingAudit", () => {
     ])
   })
 
-  it("preserva availableActions em erro de rede", async () => {
+  it("erro de recarga preserva availableActions e as linhas já mostradas", async () => {
     // O seletor de filtro não pode sumir da tela no meio de um erro — o
     // operador perderia o filtro que estava usando.
     mockedApi.getMappingAudit.mockResolvedValueOnce({
@@ -111,7 +111,21 @@ describe("useMappingAudit", () => {
     rerender({ user: "bob" })
 
     await waitFor(() => expect(result.current.error).not.toBeNull())
-    expect(result.current.entries).toEqual([])
+    // Falha de recarga não vira "nenhum registro": a tabela avisa o erro e
+    // mantém o que já mostrava.
+    expect(result.current.entries).toEqual(ENTRIES)
     expect(result.current.availableActions).toEqual(["create_version", "rollback"])
+  })
+
+  it("expõe total do envelope para a paginação e pede a página certa", async () => {
+    mockedApi.getMappingAudit.mockResolvedValue({ items: ENTRIES, total: 120, availableActions: [] })
+    const { result } = renderHook(() => useMappingAudit("m1", { limit: 50, offset: 50 }))
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    expect(result.current.total).toBe(120)
+    expect(mockedApi.getMappingAudit).toHaveBeenCalledWith(
+      "m1",
+      expect.objectContaining({ limit: 50, offset: 50 }),
+      expect.anything(),
+    )
   })
 })

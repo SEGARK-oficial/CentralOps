@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils"
 import type { ArrayBuilderRule, ArrayBuilderItem } from "@/types"
 import { Button } from "@/components/ui/Button/Button"
 import { Input } from "@/components/ui/Input/Input"
+import { HelpTooltip } from "@/components/ui/HelpTooltip/HelpTooltip"
 import { ArrayBuilderItemRow } from "@/components/mappings/ArrayBuilderItemRow"
 
 // ── Props ─────────────────────────────────────────────────────────────────────
@@ -224,19 +225,23 @@ export const ArrayBuilderEditor: React.FC<ArrayBuilderEditorProps> = ({
                   <th
                     scope="col"
                     className="px-2 py-1.5 text-center text-xs font-semibold text-text-secondary"
-                    title={t("arrayBuilder.columns.explodeTitle")}
                   >
-                    explode
+                    <span className="inline-flex items-center gap-1">
+                      explode
+                      <HelpTooltip label="explode" description={t("arrayBuilder.columns.explodeTitle")} />
+                    </span>
                   </th>
                   <th
                     scope="col"
                     className="px-2 py-1.5 text-center text-xs font-semibold text-text-secondary"
-                    title={t("arrayBuilder.columns.skipNullTitle")}
                   >
-                    skip_null
+                    <span className="inline-flex items-center gap-1">
+                      skip_null
+                      <HelpTooltip label="skip_null" description={t("arrayBuilder.columns.skipNullTitle")} />
+                    </span>
                   </th>
                   <th scope="col" className="px-2 py-1.5 text-right text-xs font-semibold text-text-secondary">
-                    ações
+                    {t("common:fields.actions")}
                   </th>
                 </tr>
               </thead>

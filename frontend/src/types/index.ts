@@ -111,6 +111,25 @@ export interface Integration {
   capabilities: string[]
   created_at?: string | null
   updated_at?: string | null
+  /** Coleta pausada pelo operador (`integration.pause`); cursor e credencial intactos. */
+  collection_paused?: boolean
+  collection_paused_at?: string | null
+}
+
+/** Erro por item dos endpoints de lote do backend (`{id, code, message}`). */
+export interface ApiBulkItemError {
+  id: number | string
+  code: string
+  message: string
+}
+
+/** Resposta de `POST /integrations/bulk/pause` e `/bulk/resume`. */
+export interface IntegrationBulkPauseResponse {
+  processed: number
+  updated: number
+  unchanged: number
+  errors: ApiBulkItemError[]
+  items: Integration[]
 }
 
 export interface CreateIntegrationRequest {
@@ -900,14 +919,14 @@ export interface SearchHistoryItem {
 export interface Query {
   id: number
   title: string
-  description?: string
+  description?: string | null
   statement: string
   table: string
-  client_ids?: number[]
+  client_ids?: number[] | null
   /** dialeto da query salva (↔ QueryCapability.dialect). Opcional. */
-  dialect?: QueryDialect
+  dialect?: QueryDialect | null
   /** passthrough (default) ou sigma. Opcional. */
-  spec_kind?: QuerySpecKind
+  spec_kind?: QuerySpecKind | null
   /**
    * Severidade OCSF (0..6 ou 99) da Detection E dos eventos que esta query
    * emite — o mesmo valor nos três. `null` = default global do servidor.
@@ -915,6 +934,47 @@ export interface Query {
   severity_id?: number | null
   /** Forma do achado no fio. `null` = default do servidor (`both`). */
   finding_shape?: QueryFindingShape | null
+  organization_id?: number | null
+  /**
+   * Quantos agendamentos usam esta query (global). É o MESMO critério do 409
+   * de exclusão: `> 0` ⇒ "Excluir" indisponível, e editar o SQL muda esses
+   * agendamentos na próxima execução de cada um.
+   */
+  schedule_count?: number
+  /** Ids desses agendamentos que o leitor pode abrir (pode ter menos itens que `schedule_count`). */
+  schedule_ids?: number[]
+}
+
+/** Item de um lote que NÃO foi aplicado (`{id, code, message}` do backend). */
+export interface QueryBulkItemError {
+  id: number
+  code: string
+  message: string
+}
+
+/** `POST /queries/bulk-delete` (query.save). */
+export interface QueryBulkDeleteResponse {
+  processed: number
+  deleted: number
+  /** `not_found` | `linked_to_schedule` */
+  errors: QueryBulkItemError[]
+}
+
+/** `POST /queries/bulk-update` (query.save). Ao menos uma operação. */
+export interface QueryBulkUpdateRequest {
+  ids: number[]
+  severity_id?: number
+  finding_shape?: QueryFindingShape
+  add_client_ids?: number[]
+  remove_client_ids?: number[]
+}
+
+export interface QueryBulkUpdateResponse {
+  processed: number
+  updated: number
+  unchanged: number
+  errors: QueryBulkItemError[]
+  items: Query[]
 }
 
 /**
@@ -938,22 +998,31 @@ export interface CreateQueryRequest {
   finding_shape?: QueryFindingShape | null
 }
 
+/**
+ * Edição de query salva. Ausente ≠ nulo: `description`, `dialect` e
+ * `spec_kind` enviados como `null` LIMPAM o valor (spec_kind volta a
+ * passthrough); ausentes não mudam.
+ */
 export interface UpdateQueryRequest {
   title?: string
-  description?: string
+  description?: string | null
   statement?: string
   table?: string
   client_ids?: number[]
-  dialect?: QueryDialect
-  spec_kind?: QuerySpecKind
+  dialect?: QueryDialect | null
+  spec_kind?: QuerySpecKind | null
   severity_id?: number | null
   finding_shape?: QueryFindingShape | null
 }
 
+/** `healthy` (última execução respondeu) | `degraded` (falhou, < 5 seguidas) | `failing` (5+ seguidas). */
+export type ScheduleHealthStatus = "healthy" | "degraded" | "failing"
+
 export interface Schedule {
   id: number
   query_id: number
-  query_title?: string
+  query_title?: string | null
+  organization_id?: number | null
   client_ids: number[]
   interval_value: number
   interval_unit: ScheduleTimeUnit
@@ -963,8 +1032,114 @@ export interface Schedule {
   days_back?: number
   next_run: string
   last_run_at?: string | null
+  /** Saúde. Ausente em respostas antigas = trate como desconhecida. */
+  status?: ScheduleHealthStatus
+  consecutive_failures?: number
+  last_error?: string | null
+  last_error_at?: string | null
+  /** Pausado: o tick ignora e `next_run` não avança até retomar. */
+  paused?: boolean
+  paused_at?: string | null
   created_at?: string | null
   updated_at?: string | null
+}
+
+/** Resultado de uma execução numa integração-alvo. */
+export interface ScheduleRunIntegrationOutcome {
+  integration_id: number
+  status: "answered" | "failed" | "skipped"
+  search_id?: string | null
+  results_count: number
+  error?: string | null
+}
+
+/** O que aconteceu numa execução disparada pela API (criação ou "Executar agora"). */
+export interface ScheduleRunOutcome {
+  /** Ao menos uma integração respondeu. */
+  success: boolean
+  skipped?: boolean
+  error?: string | null
+  results_count: number
+  search_id?: string | null
+  runs: ScheduleRunIntegrationOutcome[]
+}
+
+/** Resposta do `POST /schedules/`: o agendamento e a 1ª execução REAL. */
+export interface ScheduleCreateResult extends Schedule {
+  first_run: ScheduleRunOutcome
+}
+
+/** Resposta do `POST /schedules/{id}/run`. */
+export interface ScheduleRunNowResult {
+  schedule: Schedule
+  run: ScheduleRunOutcome
+}
+
+/** Uma execução no histórico (`GET /schedules/{id}/runs`), sem o payload. */
+export interface ScheduleRunSummary {
+  id: number
+  search_id: string
+  schedule_id?: number | null
+  integration_id?: number | null
+  status: string
+  statement: string
+  table: string
+  from_ts: string
+  to_ts: string
+  engine?: string
+  language?: string
+  error_message?: string | null
+  result_count?: number | null
+  created_at?: string | null
+}
+
+/** `GET /schedules/{id}/runs/{run_id}` — com o payload. */
+export interface ScheduleRunDetail extends ScheduleRunSummary {
+  result_json?: string | null
+}
+
+export interface ScheduleRunPage {
+  total: number
+  limit: number
+  offset: number
+  items: ScheduleRunSummary[]
+}
+
+export type ScheduleBulkAction =
+  | "delete"
+  | "pause"
+  | "resume"
+  | "set_notify"
+  | "set_interval"
+  | "set_lookback"
+  | "add_clients"
+  | "remove_clients"
+
+export interface ScheduleBulkParams {
+  notify_on_results?: boolean
+  interval_value?: number
+  interval_unit?: ScheduleTimeUnit
+  lookback_value?: number
+  lookback_unit?: ScheduleTimeUnit
+  client_ids?: number[]
+}
+
+/** `POST /schedules/bulk` (query.save). */
+export interface ScheduleBulkRequest {
+  ids: number[]
+  action: ScheduleBulkAction
+  params?: ScheduleBulkParams
+}
+
+export interface ScheduleBulkResponse {
+  action: ScheduleBulkAction
+  processed: number
+  /** Mudaram (ou foram excluídos, em `delete`). */
+  updated: number
+  unchanged: number
+  /** `not_found` | `would_be_empty` */
+  errors: QueryBulkItemError[]
+  items: Schedule[]
 }
 
 export interface CreateScheduleRequest {
@@ -990,6 +1165,8 @@ export interface UpdateScheduleRequest {
   lookback_value?: number
   lookback_unit?: ScheduleTimeUnit
   notify_on_results?: boolean
+  /** `true` pausa (o tick ignora, `next_run` não anda); `false` retoma. */
+  paused?: boolean
 }
 
 export interface EmailRecipient {
@@ -1148,6 +1325,24 @@ export interface CollectorTriggerResponse {
   queue: string
   integration_id: number
   stream: string
+}
+
+/** `POST /collectors/{id}/run` (202). Enfileirada NÃO é concluída. */
+export interface CollectorRunResponse {
+  integration_id: number
+  enqueued: { stream: string; task_id: string; queue: string }[]
+  /** `stream: null` = recusa da integração inteira. */
+  refused: { stream: string | null; code: string; message: string }[]
+}
+
+/** `POST /collectors/bulk/run` (202). */
+export interface CollectorBulkRunResponse {
+  processed: number
+  enqueued_integrations: number
+  enqueued_streams: number
+  items: CollectorRunResponse[]
+  /** Integração inteira recusada: `not_found`, `paused`, `not_collectable`. */
+  errors: ApiBulkItemError[]
 }
 
 // ── Collector Config (gerenciado na UI /config) ─────────────────────
@@ -1393,6 +1588,8 @@ export interface Mapping {
   current_version_id: string | null
   created_at: string
   updated_at: string
+  /** Classe OCSF de saída (o backend devolve no detalhe e na listagem). */
+  ocsf_class_uid?: number | null
 }
 
 /**
@@ -1665,7 +1862,8 @@ export interface CreateBackfillJobRequest {
 
 // ── Sprint 5: Pipeline Health ────────────────────────────────────────
 
-export type PipelineHealthStatus = "healthy" | "degraded" | "unhealthy" | "unknown"
+/** `paused` = coleta pausada pelo operador (precede os demais no backend). */
+export type PipelineHealthStatus = "healthy" | "degraded" | "unhealthy" | "unknown" | "paused"
 
 export interface IntegrationPipelineHealth {
   integration_id: number
@@ -1700,6 +1898,19 @@ export interface IntegrationPipelineHealth {
   mapped_field_ratio: number | null
   drift_count_24h: number
   quarantine_count_24h: number
+  cached_at: string
+  /** Stream PARADO (o que mais perdeu ciclos face à própria cadência); `null` = nenhum. */
+  stale_stream?: string | null
+  /** `agora − last_success_at` do stream em `stale_stream`. */
+  stale_stream_lag_seconds?: number | null
+  /** Desde quando a coleta está pausada (só com `status === "paused"`). */
+  paused_at?: string | null
+}
+
+/** `GET /integrations/pipeline-health` — `cached_at` é o instante do dado. */
+export interface PipelineHealthBatch {
+  items: IntegrationPipelineHealth[]
+  total: number
   cached_at: string
 }
 
@@ -2331,15 +2542,46 @@ export interface QueryCapabilityRead {
   supported_by?: string[]
 }
 
-export type QueryJobStatus = "submitted" | "running" | "finished" | "partial" | "failed"
+/** Status do job: `partial` = alguma fonte falhou; `cancelled` = espera local interrompida. */
+export type QueryJobStatus = "submitted" | "running" | "finished" | "partial" | "failed" | "cancelled"
+
+/**
+ * Status por fonte (vocabulário do backend EE): `answered` (respondeu),
+ * `partial` (resultado truncado no teto de bytes), `failed`,
+ * `submitted_to_vendor` (aguardando o fornecedor), `cancelled`, `unknown` (legado).
+ */
+export type QueryJobSourceStatus =
+  | "answered"
+  | "partial"
+  | "failed"
+  | "submitted_to_vendor"
+  | "cancelled"
+  | "unknown"
+
+/** Origem do job: submetido por pessoa/cliente de API ou por regra de correlação. */
+export type QueryJobOrigin = "manual" | "correlation"
 
 /** Resultado por-fonte dentro de um job federado. */
 export interface QueryJobSourceRead {
   integration_id: number
-  status: string
+  /** Nome/plataforma da integração AGORA (`null` se ela foi excluída). */
+  integration_name?: string | null
+  platform?: string | null
+  /** Vocabulário conhecido; valor novo do servidor cai no rótulo genérico da UI. */
+  status: QueryJobSourceStatus
   count: number
   error?: string | null
+  /** Resultado truncado no teto de bytes por fonte. */
   partial: boolean
+  /** Linhas em `GET /search/history/result/{search_id}` (dono + org). */
+  search_id?: string | null
+}
+
+/** Integração-alvo de um job (inclusive as que ainda não começaram). */
+export interface QueryJobTargetRead {
+  integration_id: number
+  integration_name?: string | null
+  platform?: string | null
 }
 
 /** Job de query federada. Resposta de GET /query-jobs/{job_id}. */
@@ -2348,17 +2590,98 @@ export interface QueryJobRead {
   status: QueryJobStatus
   dialect: QueryDialect
   organization_id?: number
+  organization_name?: string | null
   integration_ids: number[]
+  targets?: QueryJobTargetRead[]
+  /** Statement EXECUTADO (em Sigma, o já traduzido). */
   statement: string
   spec_kind?: QuerySpecKind
+  /** Regra Sigma digitada, antes da tradução. `null` em passthrough. */
+  original_statement?: string | null
   from_ts: string
   to_ts: string
   allow_partial_results?: boolean
   total_results: number
   per_source: QueryJobSourceRead[]
+  sources_total?: number
+  sources_done?: number
+  origin?: QueryJobOrigin
+  correlation_rule_id?: number | null
+  /** Autor (nome/e-mail/login); `null` para agendamento, service account ou usuário excluído. */
+  created_by?: string | null
+  is_mine?: boolean
   error_message?: string | null
   created_at?: string
   finished_at?: string | null
+}
+
+/** Filtros de GET /query-jobs (total no header `X-Total-Count`). */
+export interface QueryJobListParams {
+  limit?: number
+  offset?: number
+  organization_id?: number | null
+  status?: QueryJobStatus[]
+  mine?: boolean
+  origin?: QueryJobOrigin | null
+  q?: string
+}
+
+/** Página da lista de jobs: itens + total da população filtrada. */
+export interface QueryJobListPage {
+  items: QueryJobRead[]
+  total: number
+  offset: number
+  limit: number
+}
+
+/** Teto de um dialeto entre as integrações acessíveis (GET /query-jobs/limits). */
+export interface QueryDialectLimitRead {
+  dialect: string
+  /** Menor teto entre as integrações do dialeto; `null` = sem teto declarado. */
+  max_window_seconds?: number | null
+  spec_kinds: string[]
+  supports_async: boolean
+  rate_limit?: string | null
+}
+
+/** Integração consultável, com a capacidade resolvida por integração. */
+export interface QueryJobTargetLimitRead {
+  integration_id: number
+  integration_name: string
+  platform: string
+  organization_id: number
+  organization_name?: string | null
+  is_active: boolean
+  dialect: string
+  max_window_seconds?: number | null
+  spec_kinds: string[]
+  supports_async: boolean
+}
+
+/** O que a UI precisa para impedir seleção inválida ANTES do envio. */
+export interface QueryJobLimitsRead {
+  max_sources_per_job: number
+  org_rate_limit_per_minute: number
+  same_organization_required: boolean
+  same_dialect_required: boolean
+  dialects: QueryDialectLimitRead[]
+  targets: QueryJobTargetLimitRead[]
+}
+
+export interface QueryJobBulkCancelError {
+  id: string
+  /** `not_found` (inexistente ou fora do escopo) | `already_finished`. */
+  code: string
+  message: string
+  status?: string | null
+}
+
+/** Resposta de POST /query-jobs/bulk/cancel. */
+export interface QueryJobBulkCancelResponse {
+  processed: number
+  cancelled: number
+  cancelled_ids: string[]
+  errors: QueryJobBulkCancelError[]
 }
 
 /** Payload de POST /query-jobs (202 → QueryJobRead com status submitted). */
@@ -2372,13 +2695,60 @@ export interface QueryJobSubmitRequest {
   spec_kind?: QuerySpecKind
 }
 
-export type DetectionSource = "scheduled_query" | "live_query" | "correlation"
+/** `inflight` = detecção emitida pela correlação EM VOO (antes do SIEM). */
+export type DetectionSource = "scheduled_query" | "live_query" | "correlation" | "inflight"
 export type DetectionStatus = "open" | "ack" | "closed"
+
+/** Ordenação aceita por `GET /detections` (padrão `-last_seen`). */
+export type DetectionSort = "-last_seen" | "last_seen" | "-severity" | "severity" | "-created_at" | "created_at"
+
+/** Filtros comuns a `GET /detections` e `GET /detections/counts` (mesmo predicado). */
+export interface DetectionFilterParams {
+  organization_id?: number | null
+  severity_id?: number[]
+  min_severity_id?: number
+  source?: DetectionSource[]
+  /** Busca no nome (ou id) da regra. */
+  q?: string
+}
+
+/** Parâmetros de `GET /detections`: filtros + status + ordenação + página. */
+export interface DetectionListParams extends DetectionFilterParams {
+  status_filter?: DetectionStatus
+  sort?: DetectionSort
+  offset?: number
+  /** 1..500 */
+  limit?: number
+}
+
+/** `GET /detections/counts` — totais por status sob os mesmos filtros da lista. */
+export interface DetectionCountsResponse {
+  total: number
+  by_status: Record<DetectionStatus, number>
+  generated_at: string
+}
+
+/** `POST /detections/bulk/status` (QUERY_RUN, até 500 ids). */
+export interface DetectionBulkStatusRequest {
+  ids: number[]
+  status: DetectionStatus
+}
+
+export interface DetectionBulkStatusResponse {
+  processed: number
+  /** Mudaram de status (cada um emitiu o evento de transição, se ligado). */
+  updated: number
+  /** Já estavam no status pedido. */
+  unchanged: number
+  errors: Array<{ id: number; code: string; message: string }>
+}
 
 /** Detecção de 1ª classe. NÃO confundir com Alert (coleta). */
 export interface DetectionRead {
   id: number
   organization_id: number
+  /** Nome da organização dona (`null` só se a org sumiu entre a leitura e o join). */
+  organization_name?: string | null
   source: DetectionSource
   source_query_id?: number | null
   integration_id?: number | null
@@ -2457,6 +2827,8 @@ export interface SequenceLeg {
 export interface CorrelationRuleRead {
   id: number
   organization_id: number
+  /** Nome da organização dona da regra (coluna "Organização" para escopo global). */
+  organization_name?: string | null
   name: string
   description?: string | null
   enabled: boolean
@@ -2759,6 +3131,102 @@ export interface CorrelationRuleMetricsRead {
   absence_last_tick?: number | null
 }
 
+/** Ações de POST /correlation-rules/bulk. Todas exigem `query.save`. */
+export type CorrelationRuleBulkAction =
+  | "enable"
+  | "disable"
+  | "delete"
+  | "set_priority"
+  | "set_emit_event"
+  | "set_severity"
+
+/** Corpo de POST /correlation-rules/bulk (até 200 ids). */
+export interface CorrelationRuleBulkRequest {
+  ids: number[]
+  action: CorrelationRuleBulkAction
+  /** `set_priority`: inteiro; `set_emit_event`: booleano; `set_severity`: 0–6 ou 99. */
+  value?: number | boolean
+  /** Só em `set_priority`: valor fixo ou soma ao atual. */
+  priority_mode?: "set" | "delta"
+  /** `true` simula sem gravar (confirmação "X ficarão fora do teto"). */
+  dry_run?: boolean
+}
+
+export interface CorrelationRuleBulkWarning {
+  /** `inflight_over_cap` | `inflight_uncompilable` | `inflight_evaluation_disabled` | … */
+  code: string
+  message: string
+}
+
+export interface CorrelationRuleBulkItem {
+  id: number
+  ok: boolean
+  outcome: "updated" | "deleted" | "unchanged" | "failed"
+  code?: string | null
+  message?: string | null
+  warnings: CorrelationRuleBulkWarning[]
+}
+
+/** Efeito de um lote sobre o conjunto avaliado em voo de UMA organização. */
+export interface CorrelationInflightImpact {
+  organization_id: number
+  organization_name?: string | null
+  inflight_cap: number
+  evaluated_before: number
+  evaluated_after: number
+  /** Regras DO LOTE que ficam habilitadas em voo e NÃO serão avaliadas. */
+  left_out_ids: number[]
+  /** Regras FORA do lote que deixam de ser avaliadas. */
+  displaced_ids: number[]
+  /** Regras FORA do lote que passam a ser avaliadas. */
+  newly_evaluated_ids: number[]
+}
+
+export interface CorrelationRuleBulkResponse {
+  action: CorrelationRuleBulkAction | string
+  dry_run: boolean
+  processed: number
+  succeeded: number
+  unchanged: number
+  failed: number
+  items: CorrelationRuleBulkItem[]
+  errors: { id: number; code: "not_found" | "priority_out_of_range" | "write_failed" | string; message: string }[]
+  inflight_impact: CorrelationInflightImpact[]
+}
+
+/** Corpo de POST /correlation-rules/import. `dry_run` é `true` por padrão no backend. */
+export interface CorrelationRuleImportRequest {
+  organization_id?: number
+  /** Formato do GET (campos de identidade/estado são ignorados). Até 200. */
+  rules: Record<string, unknown>[]
+  dry_run: boolean
+}
+
+export interface CorrelationRuleImportItem {
+  index: number
+  name?: string | null
+  ok: boolean
+  status: "valid" | "created" | "rejected"
+  id?: number | null
+  code?: string | null
+  reason?: string | null
+  http_status?: number | null
+  message?: string | null
+  warnings: CorrelationRuleBulkWarning[]
+}
+
+export interface CorrelationRuleImportResponse {
+  organization_id: number
+  dry_run: boolean
+  total: number
+  valid: number
+  created: number
+  rejected: number
+  ignored_fields: string[]
+  items: CorrelationRuleImportItem[]
+  errors: { index: number; name?: string | null; code: string; reason?: string | null; message: string }[]
+}
+
 // ── OCSF governance ────────────────────────────────────────────
 export type OcsfEnforcementMode = "tag_and_pass" | "quarantine" | "fail_closed"
 
@@ -2767,6 +3235,17 @@ export interface OcsfPolicy {
   organization_name: string | null
   enforcement_mode: OcsfEnforcementMode
   is_default: boolean
+  /** Última alteração (explícita ou "voltar ao padrão"); `null` = nunca mudou. */
+  updated_at?: string | null
+  /** Autor da última alteração (trilha de auditoria); `null` = sem registro. */
+  updated_by?: OcsfPolicyActor | null
+}
+
+export interface OcsfPolicyActor {
+  user_id: number | null
+  username: string | null
+  display_name: string | null
+  email: string | null
 }
 
 export interface OcsfComplianceItem {
@@ -2775,6 +3254,20 @@ export interface OcsfComplianceItem {
   organization_id: number | null
   enforcement_mode: OcsfEnforcementMode
   invalid_quarantined_24h: number
+  organization_name?: string | null
+  /** `true` só quando a contagem é medição (validação ligada E modo `quarantine`). */
+  measured?: boolean
+}
+
+/** Agregado por organização (`group_by=organization`). */
+export interface OcsfComplianceOrgItem {
+  organization_id: number
+  organization_name: string | null
+  enforcement_mode: OcsfEnforcementMode
+  is_default: boolean
+  measured: boolean
+  integrations: number
+  invalid_quarantined_24h: number
 }
 
 export interface OcsfCompliance {
@@ -2782,4 +3275,17 @@ export interface OcsfCompliance {
   global_default: OcsfEnforcementMode
   ocsf_version: string
   items: OcsfComplianceItem[]
+  generated_at?: string
+  /** Janela das contagens, em horas. */
+  window_hours?: number
+  organizations?: OcsfComplianceOrgItem[] | null
+}
+
+/** `POST /ocsf/policies/bulk`. */
+export interface OcsfPolicyBulkResponse {
+  processed: number
+  updated: number
+  unchanged: number
+  errors: ApiBulkItemError[]
+  items: OcsfPolicy[]
 }

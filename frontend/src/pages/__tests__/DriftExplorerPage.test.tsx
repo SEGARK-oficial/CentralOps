@@ -5,8 +5,9 @@
  * Fase 4.3: coluna "Mapeado por" e drawer de regras.
  */
 
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { renderWithDataRouter } from "@/test/renderWithDataRouter"
 import DriftExplorerPage from "@/pages/DriftExplorerPage"
 import * as driftHooks from "@/hooks/useDrift"
 import * as permHooks from "@/hooks/usePermission"
@@ -352,5 +353,44 @@ describe("DriftExplorerPage — Fase 4.3 cross-reference", () => {
       "href",
       "/mappings/def-wazuh-001",
     )
+  })
+})
+
+describe("DriftExplorerPage — filtros na URL", () => {
+  function renderAt(url: string) {
+    return render(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/drift" element={<DriftExplorerPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it("lê vendor e status da URL (link da Saúde do pipeline)", () => {
+    renderAt("/drift?vendor=sophos&status=new")
+    expect(mockedUseDrift).toHaveBeenLastCalledWith(
+      expect.objectContaining({ vendor: "sophos", status: "new", offset: 0 }),
+    )
+  })
+
+  it("ignora status inválido na URL", () => {
+    renderAt("/drift?status=whatever")
+    expect(mockedUseDrift.mock.calls.at(-1)?.[0]?.status).toBeUndefined()
+  })
+
+  it("Voltar para outro filtro volta à página 1 (e não carrega a página 2 do filtro anterior)", async () => {
+    mockedUseDrift.mockReturnValue({ ...HOOK_DEFAULT, total: 60 })
+    const { router } = renderWithDataRouter(<DriftExplorerPage />, {
+      path: "/drift",
+      initialEntries: ["/drift?vendor=sophos", "/drift?vendor=wazuh"],
+      initialIndex: 1,
+    })
+    fireEvent.click(screen.getByRole("button", { name: /próxima/i }))
+    await waitFor(() => expect(mockedUseDrift.mock.calls.at(-1)?.[0]).toMatchObject({ vendor: "wazuh", offset: 20 }))
+    await act(async () => {
+      await router.navigate(-1)
+    })
+    await waitFor(() => expect(mockedUseDrift.mock.calls.at(-1)?.[0]).toMatchObject({ vendor: "sophos", offset: 0 }))
   })
 })

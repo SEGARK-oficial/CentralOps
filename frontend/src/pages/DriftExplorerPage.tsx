@@ -5,7 +5,7 @@
  * Fase 4.3: cross-reference de regras por field_path com drawer lateral.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type React from "react"
 import { useTranslation } from "react-i18next"
 import { ActivityIcon, SearchXIcon } from "lucide-react"
@@ -22,6 +22,7 @@ import { DriftRulesDrawer } from "@/components/normalization/DriftRulesDrawer"
 import { useDrift } from "@/hooks/useDrift"
 import { useFieldRules } from "@/hooks/useFieldRules"
 import { useBulkSelection } from "@/hooks/useBulkSelection"
+import { optionalStringParam, useUrlState } from "@/hooks/useUrlState"
 import { listDrift, listMappings } from "@/services/api"
 import type { MappingListItem } from "@/services/api"
 import type { DriftEntry } from "@/types"
@@ -32,12 +33,32 @@ import type { SelectOption } from "@/components/ui/Select/Select"
 
 const PAGE_SIZE = 20
 
+const DRIFT_STATUSES = ["new", "ignored", "mapped"] as const
+type DriftStatus = (typeof DRIFT_STATUSES)[number]
+function asDriftStatus(value: string | null): DriftStatus | undefined {
+  return value && (DRIFT_STATUSES as readonly string[]).includes(value) ? (value as DriftStatus) : undefined
+}
+
 export const DriftExplorerPage: React.FC = () => {
   const { t } = useTranslation("drift")
-  const [filters, setFilters] = useState<DriftFilters>({
-    limit: PAGE_SIZE,
-    offset: 0,
+  // Filtros na URL: links da Saúde do pipeline (`?vendor=&status=new`)
+  // chegam filtrados e Voltar/recarregar preservam o recorte. Paginação local.
+  const [urlFilters, setUrlFilters] = useUrlState({
+    vendor: optionalStringParam(),
+    event_type: optionalStringParam(),
+    status: optionalStringParam(),
   })
+  const [page, setPage] = useState({ limit: PAGE_SIZE, offset: 0 })
+  const filters = useMemo<DriftFilters>(
+    () => ({
+      vendor: urlFilters.vendor ?? undefined,
+      event_type: urlFilters.event_type ?? undefined,
+      status: asDriftStatus(urlFilters.status),
+      limit: page.limit,
+      offset: page.offset,
+    }),
+    [urlFilters, page],
+  )
 
   const [pagination, setPagination] = useState<PaginationConfig>({
     current: 1,
@@ -154,25 +175,35 @@ export const DriftExplorerPage: React.FC = () => {
 
   const handlePaginationChange = (p: PaginationConfig) => {
     setPagination(p)
-    setFilters((prev) => ({
-      ...prev,
-      limit: p.pageSize,
-      offset: (p.current - 1) * p.pageSize,
-    }))
+    setPage({ limit: p.pageSize, offset: (p.current - 1) * p.pageSize })
   }
 
   const handleFiltersChange = (newFilters: DriftFilters) => {
-    setFilters({ ...newFilters, limit: pagination.pageSize, offset: 0 })
-    setPagination((p) => ({ ...p, current: 1 }))
+    // Página 1 vem do efeito abaixo (vale também para Voltar/Avançar).
+    setUrlFilters({
+      vendor: newFilters.vendor ?? null,
+      event_type: newFilters.event_type ?? null,
+      status: newFilters.status ?? null,
+    })
   }
 
-  // Limpa seleção quando os filtros mudam — evita bulk em ids não visíveis
+  // Filtro da URL mudou (barra, Voltar/Avançar, link): volta à página 1.
+  // Chave estável (texto), não a identidade do objeto.
+  const urlFiltersKey = JSON.stringify([urlFilters.vendor, urlFilters.event_type, urlFilters.status])
+  const lastUrlFiltersKeyRef = useRef(urlFiltersKey)
+  useEffect(() => {
+    if (lastUrlFiltersKeyRef.current === urlFiltersKey) return
+    lastUrlFiltersKeyRef.current = urlFiltersKey
+    setPage((p) => (p.offset === 0 ? p : { ...p, offset: 0 }))
+    setPagination((p) => (p.current === 1 ? p : { ...p, current: 1 }))
+  }, [urlFiltersKey])
+
+  // Limpa a seleção quando o recorte (filtro OU página) muda — evita lote em
+  // ids que não estão na tela.
   const filtersKey = JSON.stringify(filters)
   useEffect(() => {
     clearSelection()
-    // `clearSelection` é estável (useBulkSelection, deps []).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtersKey])
+  }, [filtersKey, clearSelection])
 
   const handleMutationSuccess = () => {
     refetch()

@@ -1,104 +1,133 @@
 "use client"
 
 import type React from "react"
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
-import {
-  CheckCircleIcon,
-  ClockIcon,
-  ShieldAlertIcon,
-  XIcon,
-} from "lucide-react"
+import { CheckIcon, EyeIcon, RotateCcwIcon, Undo2Icon, XIcon } from "lucide-react"
 import type { DetectionRead, DetectionStatus } from "@/types"
-import { Badge } from "@/components/ui/Badge/Badge"
 import { Button } from "@/components/ui/Button/Button"
-import { Card } from "@/components/ui/Card/Card"
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog/ConfirmDialog"
+import { DateTime } from "@/components/ui/DateTime/DateTime"
 import { Drawer } from "@/components/ui/Drawer/Drawer"
+import { ErrorState } from "@/components/ui/ErrorState"
 import { Notice } from "@/components/ui/Notice/Notice"
+import { Skeleton } from "@/components/ui/Skeleton"
 import { usePermission } from "@/hooks/usePermission"
-import { formatDate } from "@/lib/utils"
+import { cn } from "@/lib/utils"
+import {
+  DetectionSeverityBadge,
+  DetectionStatusBadge,
+  formatDurationSeconds,
+  isCriticalSeverity,
+  sourceLabel,
+} from "./detectionPresentation"
+import { organizationDisplayName } from "./DetectionsTable"
+
+/** Aviso de resultado de uma ação de triagem, com "Desfazer" quando cabe. */
+export interface DetectionTriageFeedback {
+  message: string
+  onUndo?: () => void
+  undoing?: boolean
+  onDismiss: () => void
+}
 
 interface DetectionDetailsDrawerProps {
   open: boolean
   detection: DetectionRead | null
+  /** Abrindo por link direto (`?open=<id>`): carregando o item. */
+  loading?: boolean
+  /** Falha ao carregar o item aberto por link direto. */
+  loadError?: string | null
+  onRetryLoad?: () => void
+  /** Nome da integração de origem (resolvido pela página); cai no id. */
+  integrationName?: string | null
+  /** @deprecated o drawer controla o próprio estado de carregamento por ação. */
   triageLoading?: boolean
   triageError?: string | null
+  feedback?: DetectionTriageFeedback | null
   onClose: () => void
   onTriage: (id: number, status: DetectionStatus) => Promise<void>
 }
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-type BadgeVariant = "default" | "primary" | "success" | "warning" | "danger" | "outline"
-
-function severityBadgeVariant(severityId: number): BadgeVariant {
-  if (severityId <= 2) return "default"
-  if (severityId === 3) return "primary"
-  if (severityId === 4) return "warning"
-  return "danger"
-}
-
-function severityLabel(t: (key: string, opts?: Record<string, unknown>) => string, severityId: number): string {
-  switch (severityId) {
-    case 1: return t("detailsDrawer.severity.informational")
-    case 2: return t("detailsDrawer.severity.low")
-    case 3: return t("detailsDrawer.severity.medium")
-    case 4: return t("detailsDrawer.severity.high")
-    case 5: return t("detailsDrawer.severity.critical")
-    case 6: return t("detailsDrawer.severity.fatal")
-    default: return t("detailsDrawer.severity.unknown", { id: severityId })
-  }
-}
-
-function statusBadgeVariant(status: DetectionStatus): BadgeVariant {
-  switch (status) {
-    case "open": return "danger"
-    case "ack": return "warning"
-    case "closed": return "success"
-    default: return "default"
-  }
-}
-
-function statusLabel(t: (key: string) => string, status: DetectionStatus): string {
-  switch (status) {
-    case "open": return t("detailsDrawer.status.open")
-    case "ack": return t("detailsDrawer.status.ack")
-    case "closed": return t("detailsDrawer.status.closed")
-    default: return status
-  }
-}
-
-function sourceLabel(t: (key: string) => string, source: string): string {
-  switch (source) {
-    case "scheduled_query": return t("detailsDrawer.source.scheduledQuery")
-    case "live_query": return t("detailsDrawer.source.liveQuery")
-    case "correlation": return t("detailsDrawer.source.correlation")
-    default: return source
-  }
-}
-
-// ── Classes ───────────────────────────────────────────────────────────────────
-
-const sectionTitleCls = "text-sm font-semibold uppercase tracking-wider text-text-secondary"
-const valueCls = "break-words text-sm text-text"
+const sectionTitleCls = "text-xs font-semibold uppercase tracking-wider text-text-tertiary"
 const labelCls = "text-xs font-medium text-text-secondary"
+const valueCls = "break-words text-sm text-text"
 
-// ── Component ─────────────────────────────────────────────────────────────────
+function Field({ label, children, wide = false }: { label: string; children: React.ReactNode; wide?: boolean }) {
+  return (
+    <div className={cn(wide && "sm:col-span-2")}>
+      <dt className={labelCls}>{label}</dt>
+      <dd className={cn(valueCls, "mt-0.5")}>{children}</dd>
+    </div>
+  )
+}
+
+/**
+ * Botão de triagem de posição FIXA: indisponível vira `aria-disabled` (não
+ * some e não troca de lugar com o vizinho sob o ponteiro) e continua focável —
+ * o foco não cai no `<body>` quando o próprio botão clicado deixa de valer.
+ */
+function TriageButton({
+  label,
+  icon,
+  unavailable,
+  loading,
+  busy,
+  onClick,
+  describedBy,
+  testId,
+}: {
+  label: string
+  icon: React.ReactNode
+  unavailable: boolean
+  loading: boolean
+  busy: boolean
+  onClick: () => void
+  describedBy?: string
+  testId: string
+}) {
+  const inert = unavailable || busy
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      leftIcon={icon}
+      loading={loading}
+      aria-disabled={inert || undefined}
+      aria-describedby={unavailable ? describedBy : undefined}
+      className={cn(unavailable && "cursor-not-allowed opacity-50")}
+      onClick={() => {
+        if (!inert) onClick()
+      }}
+      data-testid={testId}
+    >
+      {label}
+    </Button>
+  )
+}
 
 export const DetectionDetailsDrawer: React.FC<DetectionDetailsDrawerProps> = ({
   open,
   detection,
+  loading = false,
+  loadError = null,
+  onRetryLoad,
+  integrationName,
   triageLoading = false,
   triageError,
+  feedback,
   onClose,
   onTriage,
 }) => {
-  const [actionLoading, setActionLoading] = useState<DetectionStatus | null>(null)
   const { t } = useTranslation("detections")
+  const [actionLoading, setActionLoading] = useState<DetectionStatus | null>(null)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const titleId = useId()
+  const statusNoteId = useId()
 
   const canTriage = usePermission("query.run")
 
-  const handleTriage = async (status: DetectionStatus) => {
+  const runTriage = async (status: DetectionStatus) => {
     if (!detection) return
     setActionLoading(status)
     try {
@@ -108,202 +137,263 @@ export const DetectionDetailsDrawer: React.FC<DetectionDetailsDrawerProps> = ({
     }
   }
 
-  return (
-    <Drawer open={open} onClose={onClose} size="xl" ariaLabel={t("detailsDrawer.ariaLabel")} data-testid="detection-details-drawer">
-      <div className="flex h-full w-full flex-col overflow-hidden">
-        {/* Header */}
-        <div className="shrink-0 border-b border-border px-6 py-5">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0 space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                {detection && (
+  const busy = triageLoading || actionLoading !== null
+  const status = detection?.status
+
+  const contextFields: Array<{ key: string; label: string; value: React.ReactNode; mono?: boolean; wide?: boolean }> = []
+  if (detection) {
+    if (detection.dialect) contextFields.push({ key: "dialect", label: t("detailsDrawer.fields.dialect"), value: detection.dialect, mono: true })
+    if (detection.integration_id != null) {
+      contextFields.push({
+        key: "integration",
+        label: t("detailsDrawer.fields.integration"),
+        value: integrationName || t("detailsDrawer.fields.integrationFallback", { id: detection.integration_id }),
+      })
+    }
+    if (detection.source !== "correlation" && detection.source !== "inflight" && detection.source_query_id != null) {
+      contextFields.push({
+        key: "query",
+        label: t("detailsDrawer.fields.savedQuery"),
+        value: t("detailsDrawer.fields.idValue", { id: detection.source_query_id }),
+      })
+    }
+    if (detection.search_result_id != null) {
+      contextFields.push({
+        key: "searchResult",
+        label: t("detailsDrawer.fields.searchResult"),
+        value: t("detailsDrawer.fields.idValue", { id: detection.search_result_id }),
+      })
+    }
+    if (detection.ocsf_ref) {
+      contextFields.push({ key: "ocsf", label: t("detailsDrawer.fields.ocsfRef"), value: detection.ocsf_ref, mono: true, wide: true })
+    }
+  }
+
+  const header = (
+    <div className="shrink-0 border-b border-border px-6 py-5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 space-y-2">
+          {detection && (
+            <div className="flex flex-wrap items-center gap-2">
+              <DetectionSeverityBadge severityId={detection.severity_id} />
+              <DetectionStatusBadge status={detection.status} />
+              <span className="text-xs text-text-secondary">{sourceLabel(t, detection.source)}</span>
+            </div>
+          )}
+          <div className="min-w-0">
+            <h2 id={titleId} className="break-words text-xl font-semibold text-text">
+              {detection?.rule_name || detection?.rule_id || t("detailsDrawer.fallbackTitle")}
+            </h2>
+            {detection && (
+              <p className="mt-1 text-sm text-text-secondary">
+                {organizationDisplayName(t, detection)}
+                {detection.rule_name && detection.rule_id && (
                   <>
-                    <Badge variant={severityBadgeVariant(detection.severity_id)} size="sm">
-                      {severityLabel(t, detection.severity_id)}
-                    </Badge>
-                    <Badge variant={statusBadgeVariant(detection.status)} size="sm">
-                      {statusLabel(t, detection.status)}
-                    </Badge>
-                    <Badge variant="outline" size="sm">
-                      {sourceLabel(t, detection.source)}
-                    </Badge>
+                    <span aria-hidden="true">{" · "}</span>
+                    <span className="sr-only">{", "}</span>
+                    <span className="font-mono">{detection.rule_id}</span>
                   </>
                 )}
-              </div>
-              <div className="min-w-0">
-                <h2 className="break-words text-xl font-semibold text-text">
-                  {detection?.rule_name || t("detailsDrawer.fallbackTitle")}
-                </h2>
-                {detection?.rule_id && (
-                  <p className="mt-1 font-mono text-sm text-text-secondary">
-                    {detection.rule_id}
-                  </p>
-                )}
-              </div>
-            </div>
-            <Button variant="ghost" size="xs" onClick={onClose} aria-label={t("detailsDrawer.closeAriaLabel")}>
-              <XIcon size={18} />
-            </Button>
-          </div>
-        </div>
-
-        {/* Body */}
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
-          {triageError && (
-            <Notice variant="danger" title={t("detailsDrawer.triageErrorTitle")}>
-              {triageError}
-            </Notice>
-          )}
-
-          {detection && (
-            <>
-              {/* Triage actions */}
-              {canTriage && (
-                <Card padding="md" className="shadow-sm">
-                  <div className="flex items-center gap-2">
-                    <ShieldAlertIcon size={16} className="text-text-tertiary" />
-                    <h3 className={sectionTitleCls}>{t("detailsDrawer.sections.triage")}</h3>
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {detection.status !== "ack" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        leftIcon={<ClockIcon size={14} />}
-                        loading={actionLoading === "ack"}
-                        disabled={triageLoading || actionLoading !== null}
-                        onClick={() => handleTriage("ack")}
-                      >
-                        {t("detailsDrawer.actions.ack")}
-                      </Button>
-                    )}
-                    {detection.status !== "closed" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        leftIcon={<CheckCircleIcon size={14} />}
-                        loading={actionLoading === "closed"}
-                        disabled={triageLoading || actionLoading !== null}
-                        onClick={() => handleTriage("closed")}
-                      >
-                        {t("detailsDrawer.actions.close")}
-                      </Button>
-                      )}
-                      {detection.status !== "open" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          leftIcon={<ShieldAlertIcon size={14} />}
-                          loading={actionLoading === "open"}
-                          disabled={triageLoading || actionLoading !== null}
-                          onClick={() => handleTriage("open")}
-                        >
-                          {t("detailsDrawer.actions.reopen")}
-                        </Button>
-                      )}
-                    </div>
-                  </Card>
-                )}
-
-                {/* Identification */}
-                <Card padding="md" className="space-y-4 shadow-sm">
-                  <div className="flex items-center gap-2">
-                    <ShieldAlertIcon size={16} className="text-text-tertiary" />
-                    <h3 className={sectionTitleCls}>{t("detailsDrawer.sections.identification")}</h3>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <div className={labelCls}>{t("detailsDrawer.fields.id")}</div>
-                      <div className={`${valueCls} font-mono text-xs`}>{detection.id}</div>
-                    </div>
-                    <div>
-                      <div className={labelCls}>{t("detailsDrawer.fields.organization")}</div>
-                      <div className={`${valueCls} font-mono text-xs`}>{detection.organization_id}</div>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <div className={labelCls}>{t("detailsDrawer.fields.dedupKey")}</div>
-                      <div className={`${valueCls} break-all font-mono text-xs`}>{detection.dedup_key}</div>
-                    </div>
-                    <div>
-                      <div className={labelCls}>{t("detailsDrawer.fields.count")}</div>
-                      <div className={valueCls}>{detection.count ?? 1}</div>
-                    </div>
-                    {detection.suppression_window_seconds != null && (
-                      <div>
-                        <div className={labelCls}>{t("detailsDrawer.fields.suppressionWindow")}</div>
-                        <div className={valueCls}>{detection.suppression_window_seconds}s</div>
-                      </div>
-                    )}
-                  </div>
-                </Card>
-
-                {/* Temporal */}
-                <Card padding="md" className="space-y-4 shadow-sm">
-                  <div className="flex items-center gap-2">
-                    <ClockIcon size={16} className="text-text-tertiary" />
-                    <h3 className={sectionTitleCls}>{t("detailsDrawer.sections.temporal")}</h3>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <div className={labelCls}>{t("detailsDrawer.fields.firstSeen")}</div>
-                      <div className={valueCls}>{detection.first_seen ? formatDate(detection.first_seen) : "-"}</div>
-                    </div>
-                    <div>
-                      <div className={labelCls}>{t("detailsDrawer.fields.lastSeen")}</div>
-                      <div className={valueCls}>{detection.last_seen ? formatDate(detection.last_seen) : "-"}</div>
-                    </div>
-                    {detection.created_at && (
-                      <div>
-                        <div className={labelCls}>{t("detailsDrawer.fields.createdAt")}</div>
-                        <div className={valueCls}>{formatDate(detection.created_at)}</div>
-                      </div>
-                    )}
-                  </div>
-                </Card>
-
-                {/* Context */}
-                <Card padding="md" className="space-y-4 shadow-sm">
-                  <div className="flex items-center gap-2">
-                    <ShieldAlertIcon size={16} className="text-text-tertiary" />
-                    <h3 className={sectionTitleCls}>{t("detailsDrawer.sections.context")}</h3>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    {detection.dialect && (
-                      <div>
-                        <div className={labelCls}>{t("detailsDrawer.fields.dialect")}</div>
-                        <div className={`${valueCls} font-mono text-xs`}>{detection.dialect}</div>
-                      </div>
-                    )}
-                    {detection.integration_id != null && (
-                      <div>
-                        <div className={labelCls}>{t("detailsDrawer.fields.integrationId")}</div>
-                        <div className={`${valueCls} font-mono text-xs`}>{detection.integration_id}</div>
-                      </div>
-                    )}
-                    {detection.source !== "correlation" && detection.source_query_id != null && (
-                      <div>
-                        <div className={labelCls}>{t("detailsDrawer.fields.queryId")}</div>
-                        <div className={`${valueCls} font-mono text-xs`}>{detection.source_query_id}</div>
-                      </div>
-                    )}
-                    {detection.search_result_id != null && (
-                      <div>
-                        <div className={labelCls}>{t("detailsDrawer.fields.searchResultId")}</div>
-                        <div className={`${valueCls} font-mono text-xs`}>{detection.search_result_id}</div>
-                      </div>
-                    )}
-                    {detection.ocsf_ref && (
-                      <div className="sm:col-span-2">
-                        <div className={labelCls}>{t("detailsDrawer.fields.ocsfRef")}</div>
-                        <div className={`${valueCls} break-all font-mono text-xs`}>{detection.ocsf_ref}</div>
-                      </div>
-                    )}
-                  </div>
-                </Card>
-              </>
+              </p>
             )}
           </div>
         </div>
+        <Button variant="ghost" size="sm" onClick={onClose} aria-label={t("detailsDrawer.closeAriaLabel")}>
+          <XIcon size={18} aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
+  )
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      size="xl"
+      ariaLabelledBy={titleId}
+      data-testid="detection-details-drawer"
+    >
+      {/* Cabeçalho DENTRO do corpo de propósito: o foco inicial do Drawer vai
+          ao 1º focável do corpo, e ele deve ser "Fechar detalhes" — não
+          "Reconhecer", que um Enter distraído acionaria. */}
+      {header}
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+        {!detection && loading && (
+          <div className="space-y-3" role="status" aria-label={t("detailsDrawer.loading")}>
+            <Skeleton className="h-5 w-1/2" />
+            <Skeleton className="h-4 w-3/4" />
+            <Skeleton className="h-4 w-2/3" />
+          </div>
+        )}
+
+        {!detection && !loading && loadError && (
+          <ErrorState title={t("detailsDrawer.loadErrorTitle")} message={loadError} onRetry={onRetryLoad} headingLevel={3} />
+        )}
+
+        {detection && (
+          <>
+            {canTriage && (
+              <section aria-labelledby={`${titleId}-triage`} className="space-y-3">
+                <h3 id={`${titleId}-triage`} className={sectionTitleCls}>
+                  {t("detailsDrawer.sections.triage")}
+                </h3>
+                <div className="flex flex-wrap gap-2">
+                  <TriageButton
+                    label={t("detailsDrawer.actions.ack")}
+                    icon={<EyeIcon size={14} />}
+                    unavailable={status !== "open"}
+                    loading={actionLoading === "ack"}
+                    busy={busy}
+                    onClick={() => void runTriage("ack")}
+                    describedBy={statusNoteId}
+                    testId="detection-action-ack"
+                  />
+                  <TriageButton
+                    label={t("detailsDrawer.actions.close")}
+                    icon={<CheckIcon size={14} />}
+                    unavailable={status === "closed"}
+                    loading={actionLoading === "closed"}
+                    busy={busy}
+                    onClick={() => setConfirmClose(true)}
+                    describedBy={statusNoteId}
+                    testId="detection-action-close"
+                  />
+                  <TriageButton
+                    label={t("detailsDrawer.actions.reopen")}
+                    icon={<RotateCcwIcon size={14} />}
+                    unavailable={status === "open"}
+                    loading={actionLoading === "open"}
+                    busy={busy}
+                    onClick={() => void runTriage("open")}
+                    describedBy={statusNoteId}
+                    testId="detection-action-reopen"
+                  />
+                </div>
+                <p id={statusNoteId} className="text-xs text-text-secondary">
+                  {t(`detailsDrawer.statusNote.${detection.status}`)}
+                </p>
+
+                {feedback && (
+                  <Notice
+                    variant="success"
+                    announce="action"
+                    onDismiss={feedback.onDismiss}
+                    action={
+                      feedback.onUndo ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          leftIcon={<Undo2Icon size={14} />}
+                          loading={feedback.undoing}
+                          onClick={feedback.onUndo}
+                          data-testid="detection-undo"
+                        >
+                          {t("feedback.undo")}
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {feedback.message}
+                  </Notice>
+                )}
+
+                {triageError && (
+                  <Notice variant="danger" announce="action" title={t("detailsDrawer.triageErrorTitle")}>
+                    {triageError}
+                  </Notice>
+                )}
+              </section>
+            )}
+
+            <section aria-labelledby={`${titleId}-identification`} className="space-y-3 border-t border-border pt-5">
+              <h3 id={`${titleId}-identification`} className={sectionTitleCls}>
+                {t("detailsDrawer.sections.identification")}
+              </h3>
+              <dl className="grid gap-4 sm:grid-cols-2">
+                <Field label={t("detailsDrawer.fields.organization")}>{organizationDisplayName(t, detection)}</Field>
+                <Field label={t("detailsDrawer.fields.id")}>
+                  <span className="font-mono text-xs">{detection.id}</span>
+                </Field>
+                <Field label={t("detailsDrawer.fields.count")}>
+                  <span className="tabular-nums">{detection.count ?? 1}</span>
+                </Field>
+                {detection.suppression_window_seconds != null && detection.suppression_window_seconds > 0 && (
+                  <Field label={t("detailsDrawer.fields.suppressionWindow")}>
+                    {formatDurationSeconds(t, detection.suppression_window_seconds)}
+                  </Field>
+                )}
+                <Field label={t("detailsDrawer.fields.dedupKey")} wide>
+                  <span className="break-all font-mono text-xs">{detection.dedup_key}</span>
+                </Field>
+              </dl>
+            </section>
+
+            <section aria-labelledby={`${titleId}-timeline`} className="space-y-3 border-t border-border pt-5">
+              <h3 id={`${titleId}-timeline`} className={sectionTitleCls}>
+                {t("detailsDrawer.sections.timeline")}
+              </h3>
+              <dl className="grid gap-4 sm:grid-cols-2">
+                <Field label={t("detailsDrawer.fields.firstSeen")}>
+                  <DateTime value={detection.first_seen} zone="inline" fallback={t("detailsDrawer.noDate")} />
+                </Field>
+                <Field label={t("detailsDrawer.fields.lastSeen")}>
+                  <DateTime value={detection.last_seen} zone="inline" fallback={t("detailsDrawer.noDate")} />
+                </Field>
+                {detection.created_at && (
+                  <Field label={t("detailsDrawer.fields.createdAt")}>
+                    <DateTime value={detection.created_at} zone="inline" />
+                  </Field>
+                )}
+              </dl>
+            </section>
+
+            {/* Card "Contexto" só existe quando há algo nele (antes renderizava vazio). */}
+            {contextFields.length > 0 && (
+              <section aria-labelledby={`${titleId}-context`} className="space-y-3 border-t border-border pt-5">
+                <h3 id={`${titleId}-context`} className={sectionTitleCls}>
+                  {t("detailsDrawer.sections.context")}
+                </h3>
+                <dl className="grid gap-4 sm:grid-cols-2">
+                  {contextFields.map((f) => (
+                    <Field key={f.key} label={f.label} wide={f.wide}>
+                      <span className={cn(f.mono && "break-all font-mono text-xs")}>{f.value}</span>
+                    </Field>
+                  ))}
+                </dl>
+              </section>
+            )}
+          </>
+        )}
+      </div>
+
+      {detection && (
+        <ConfirmDialog
+          open={confirmClose}
+          title={t("confirmClose.singleTitle")}
+          description={
+            <div className="space-y-2">
+              <p>
+                {t("confirmClose.singleTarget", {
+                  name: detection.rule_name || detection.rule_id || t("detailsDrawer.fallbackTitle"),
+                  organization: organizationDisplayName(t, detection),
+                })}
+                {isCriticalSeverity(detection.severity_id) && (
+                  <strong className="font-semibold text-text"> {t("confirmClose.singleCritical")}</strong>
+                )}
+              </p>
+              <p>{t("confirmClose.effect")}</p>
+            </div>
+          }
+          confirmLabel={t("confirmClose.confirmSingle")}
+          loading={actionLoading === "closed"}
+          onClose={() => setConfirmClose(false)}
+          onConfirm={async () => {
+            await runTriage("closed")
+            setConfirmClose(false)
+          }}
+          data-testid="detection-confirm-close"
+        />
+      )}
     </Drawer>
   )
 }

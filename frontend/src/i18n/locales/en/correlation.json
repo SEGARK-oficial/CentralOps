@@ -9,65 +9,67 @@
     "eyebrow": "Detection",
     "badgeBeta": "Beta",
     "title": "Correlation rules",
-    "description": "Correlation rules evaluated per event in the pipeline (in-flight mode) or over the results of a federated search (batch mode).",
+    "description": "Rules that turn events into detections: in-flight, in the ingestion pipeline, event by event; in batch, over the result of a federated search.",
     "actions": {
       "newRule": "New rule",
-      "closeForm": "Close form"
+      "import": "Import",
+      "refresh": "Refresh"
     },
     "betaNotice": {
       "noInflight": {
-        "title": "Beta: evaluation is not continuous",
-        "body": "A rule only runs when a <strong>federated search finishes</strong>, and only over its results. No search, no detection. Do not rely on this as your only coverage."
+        "body": "Beta. Batch rules only run when a <strong>federated search finishes</strong> (manual or scheduled), and only over its results. Do not rely on them as your only coverage."
       },
       "withInflight": {
-        "title": "Beta: the trigger depends on the rule's mode",
-        "body": "The <strong>in-flight</strong> mode evaluates in the pipeline, event by event, during collection. The <strong>batch</strong> mode only runs when a federated search finishes, and only over its results — no search, no detection from those rules."
+        "body": "Beta. <strong>In-flight</strong> rules evaluate every event in the ingestion pipeline; <strong>batch</strong> rules only run when a federated search finishes, over its results."
       }
     },
-    "kpi": {
-      "total": "Total rules",
-      "enabled": "Enabled",
-      "inflight": "In-flight",
-      "notEvaluated": "Not evaluated"
-    },
     "loadError": {
-      "title": "Failed to load rules"
+      "title": "Could not load the rules"
     },
     "feedback": {
-      "successTitle": "Operation completed",
-      "errorTitle": "Could not complete",
-      "dismissAriaLabel": "Dismiss notice",
       "toggleEnabled": "Rule \"{{name}}\" enabled.",
       "toggleDisabled": "Rule \"{{name}}\" disabled. It stops generating detections within 1 collection cycle.",
-      "createSuccess": "Correlation rule created successfully.",
-      "createError": "Failed to create rule.",
-      "updateSuccess": "Rule updated successfully.",
-      "updateError": "Failed to update rule.",
-      "deleteSuccess": "Rule removed successfully.",
-      "deleteError": "Failed to remove rule."
-    },
-    "createCard": {
-      "title": "New rule",
-      "description": "Configure the correlation criteria and pick the mode: evaluation over the results of each completed federated search (batch) or per event in the pipeline (in-flight)."
-    },
-    "catalogCard": {
-      "title": "Rule catalog",
-      "description": "The platform's correlation rules. The mode sets when each enabled rule is evaluated: on the next federated search (batch) or in the next collection cycle (in-flight)."
+      "deleteSuccess": "Rule \"{{name}}\" deleted.",
+      "deleteError": "Could not delete the rule.",
+      "toggleDisabledBatch": "Rule \"{{name}}\" disabled. It no longer runs after federated searches or on its schedule.",
+      "createdEnabled": "Rule \"{{name}}\" created and enabled.",
+      "createdDisabled": "Rule \"{{name}}\" created disabled. Test it against samples and enable it with the list switch when it is ready.",
+      "updated": "Rule \"{{name}}\" updated.",
+      "imported_one": "{{count}} rule imported.",
+      "imported_other": "{{count}} rules imported."
     },
     "search": {
-      "placeholder": "Search by name, description or group-by field…",
+      "placeholder": "Search by name, description, grouping or organization…",
       "ariaLabel": "Search correlation rules",
-      "resultCount": "{{visible}} of {{total}} rule(s)"
+      "resultCount_one": "{{visible}} of {{count}} rule",
+      "resultCount_other": "{{visible}} of {{count}} rules"
     },
-    "filter": {
-      "ariaLabel": "Filter by evaluation mode",
+    "view": {
+      "ariaLabel": "Catalog view",
       "all": "All",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
       "inflight": "In-flight",
-      "batch": "Batch"
+      "batch": "Batch",
+      "notEvaluated": "Not evaluated"
     },
-    "editCard": {
-      "title": "Edit rule"
-    }
+    "refreshError": {
+      "title": "Could not refresh the list",
+      "description": "The list below is from the last successful read. Detail: {{message}}",
+      "retry": "Try again"
+    },
+    "empty": {
+      "title": "No correlation rules yet",
+      "description": "Create a rule from scratch or import a JSON exported from another environment. New rules start disabled.",
+      "descriptionReadOnly": "When someone with write permission creates rules, they will show up here."
+    },
+    "filteredEmpty": {
+      "title": "No rules in this view",
+      "description": "No rule matches the search and view you chose.",
+      "clear": "Clear filters"
+    },
+    "readOnly": "You can view rules and counters. Creating, editing and deleting requires the save-searches permission.",
+    "limitsPickOrg": "In-flight evaluation caps are per organization: pick an organization in the global filter to see how many rules fall outside the cap."
   },
   "table": {
     "ariaLabel": "Correlation rules list",
@@ -76,62 +78,78 @@
       "status": "Status",
       "severity": "Severity",
       "evalPriority": "Priority",
-      "groupBy": "Group by",
-      "minCount": "Min. events",
-      "window": "Window (s)",
       "actions": "Actions",
       "schedule": "Schedule",
-      "emit": "SIEM"
+      "emit": "SIEM",
+      "organization": "Organization",
+      "modeType": "Mode · Type",
+      "condition": "Condition"
     },
     "idLabel": "ID #{{id}}",
     "toggle": {
       "ariaLabelEnable": "Enable rule {{name}}",
       "ariaLabelDisable": "Disable rule {{name}}",
-      "tooltipInflight": "Stops generating new detections within 1 collection cycle. Does not remove detections already created.",
-      "tooltipDefault": "Stops being evaluated on the next federated search.",
+      "tooltipInflight": "Turning it off stops new detections within 1 collection cycle. Detections already created remain.",
+      "tooltipDefault": "Turning it off removes the rule from the next federated search and from its schedule.",
       "applying": "Applying…",
-      "statusChangeError": "Failed to change status"
+      "statusChangeError": "Could not change the status."
     },
     "status": {
       "enabled": "Enabled",
       "disabled": "Disabled"
     },
     "actions": {
-      "edit": "Edit",
-      "remove": "Remove",
-      "metrics": "Metrics",
-      "metricsAriaLabel": "View 24h counters for rule {{name}}"
-    },
-    "loading": "Loading rules...",
-    "empty": {
-      "title": "No correlation rules",
-      "description": "Create rules to detect cross-source patterns and automatically generate detections."
-    },
-    "mobile": {
-      "severity": "Severity: {{value}}",
-      "evalPriority": "Priority: {{value}}",
-      "minCount": "Min: {{value}} events",
-      "window": "Window: {{value}}s",
-      "groupBy": "Group by:"
-    },
-    "footer": {
-      "label": "Registered rules"
+      "metricsAriaLabel": "View 24 h counters for rule {{name}}",
+      "editAriaLabel": "Edit rule {{name}}",
+      "duplicateAriaLabel": "Duplicate rule {{name}}",
+      "deleteAriaLabel": "Delete rule {{name}}"
     },
     "deleteDialog": {
-      "title": "Remove correlation rule",
-      "description": "Delete the rule <strong>{{name}}</strong>? Future detections generated by it will stop.",
-      "confirmLabel": "Delete rule"
+      "title": "Delete correlation rule",
+      "description": "Delete rule <strong>{{name}}</strong>? It stops generating detections; detections already created remain.",
+      "confirmLabel": "Delete"
     },
     "inflight": {
       "notEvaluatedBadge": "Not evaluated",
-      "notEvaluatedTooltip": "Enabled in-flight rule that does NOT enter the evaluation cycle. Two possible causes: it fell above the per-cycle rule cap (the highest evaluation priority survives; ties break toward the oldest), or its filter (where) does not compile. The notice above the table says which one, and how many rules."
+      "notEvaluatedCause": {
+        "both": "Outside the per-cycle cap or with a filter that does not compile; the notice above says which.",
+        "truncated": "Fell outside the per-cycle rule cap: raise the evaluation priority.",
+        "uncompilable": "The filter does not compile: edit the rule and fix the filter.",
+        "evaluationOff": "In-flight evaluation is turned off in this environment."
+      }
     },
     "evalPriorityTooltip": "In-flight evaluation order: higher priority runs first; ties break toward the oldest. No effect in batch.",
-    "scheduleManual": "manual",
-    "emitOn": "sends",
-    "emitOff": "—",
-    "sequenceLegs": "sequence · {{legs}} legs",
-    "absenceBadge": "absence · deadline {{window}}s"
+    "emitOn": "Sends",
+    "emitOff": "Does not send",
+    "organizationFallback": "Organization #{{id}}",
+    "inert": "—",
+    "priorityInert": "No effect in batch",
+    "scheduleInert": "Does not apply in-flight",
+    "emitInert": "Does not apply in batch",
+    "condition": {
+      "threshold_one": "≥ {{count}} event in {{window}}",
+      "threshold_other": "≥ {{count}} events in {{window}}",
+      "sequence_one": "{{count}} leg in {{window}}",
+      "sequence_other": "{{count}} legs in {{window}}",
+      "absence": "silence > {{window}}",
+      "noWindow": "no window",
+      "groupBy": "by"
+    },
+    "schedule": {
+      "every": "Every {{cadence}}",
+      "manual": "Manual",
+      "failed": "Failed",
+      "lastRun": "Last run:",
+      "lastRunShort": "Last:",
+      "nextRun": "Next run:",
+      "neverRan": "Never ran",
+      "notScheduled": "not scheduled",
+      "lastError": "Error:",
+      "detailAria": "Schedule details for rule {{name}}",
+      "detailFailedAria": "The last run failed. Schedule details for rule {{name}}"
+    },
+    "rowLabel": "{{name}} (#{{id}})",
+    "rowLabelWithOrg": "{{name}} (#{{id}}, {{org}})"
   },
   "form": {
     "field": {
@@ -142,7 +160,8 @@
         "label": "Description"
       },
       "status": {
-        "label": "Status"
+        "label": "Status",
+        "helperTextCreate": "New rules start disabled: test against samples and enable when ready. In-flight, enabling makes the rule compete for a slot in the per-cycle cap."
       },
       "severity": {
         "label": "Severity (OCSF)"
@@ -150,15 +169,13 @@
       "evalMode": {
         "label": "Evaluation mode",
         "option": {
-          "batch": "Batch — at the end of each federated search",
-          "inflight": "In-flight — inside the ingestion pipeline"
+          "batch": "Batch",
+          "inflight": "In-flight"
         },
         "explain": {
-          "batch": "Batch: the rule only runs when a federated search FINISHES, and only over its results. It counts occurrences — it needs N events in the same group within the window. With no search, no detection is born.",
-          "inflight": "In-flight: the rule is evaluated event by event in the ingestion pipeline, BEFORE data reaches the SIEM. With min = 1 the first matching event becomes a detection; with min > 1 and a window, the detection is born when the sliding count for the group key reaches the minimum."
-        },
-        "ignoredFields": "In-flight the timestamp field is ignored: the sliding window uses the receive clock and per-group-key counters in Redis. Min and window apply; min = 1 or window = 0 turns counting off.",
-        "opsCaveat": "In-flight the builder also offers the in, not in and exists operators. Batch does not have them: switching a rule that uses one to batch is a 422."
+          "batch": "Runs when a federated search FINISHES (manual or scheduled), only over its results. Counts occurrences: N events of the same group within the window, by the timestamp field.",
+          "inflight": "Evaluates every event in the ingestion pipeline, BEFORE the data reaches the SIEM. The window uses the receive clock (the timestamp field does not apply) and the filter also accepts the in, not in and exists operators."
+        }
       },
       "evalPriority": {
         "label": "Evaluation priority",
@@ -166,7 +183,7 @@
         "helperTextBatch": "No effect in batch — the rule is always evaluated. The value is kept and applies again if you switch the mode to in-flight."
       },
       "groupBy": {
-        "label": "Group by (dotted path)",
+        "label": "Group by",
         "placeholder": "E.g.: normalized.src_endpoint.ip",
         "helperTextBatch": "Event field used to group occurrences within the window. The minimum event count is counted PER group.",
         "helperTextInflight": "In-flight there is no aggregation: this field becomes the DEDUP key of the detection. Each distinct value opens one detection per suppression window — a high-cardinality field (a command line, for instance) blows the per-cycle key cap and the excess is discarded.",
@@ -180,7 +197,7 @@
         "label": "Window (seconds)",
         "helperText": "Requires a timestamp field below.",
         "inflightHelper": "In-flight: fires when ≥ min events for the same group key fit in the window (sliding count, up to 1 h). Leave min = 1 to fire on the first event.",
-        "absenceHelper": "Silence tolerated per key (60 s to 7 days). Daily backup: 93600 (26 h)."
+        "absenceHelper": "Silence tolerated per key (60 s to 7 days). E.g. daily backup = 93600 (26 h)."
       },
       "suppression": {
         "label": "Suppression (seconds)"
@@ -191,8 +208,8 @@
         "helperText": "Field the window uses. Without it the window is off and every event counts."
       },
       "emitEvent": {
-        "label": "Send the detection to the SIEM (OCSF 2004 event)",
-        "helperText": "On, each new detection from this rule leaves as a routed event — it lands wherever the routes say. Off, the detection only exists in the console. Per rule: you choose what pays volume in the SIEM."
+        "label": "Send the detection to the SIEM",
+        "helperText": "On, each new detection from this rule becomes an OCSF event (class 2004) and follows the configured routes. Off, the detection stays in the console only. It is per rule: only what you choose costs SIEM volume."
       },
       "schedule": {
         "label": "Run every",
@@ -205,19 +222,19 @@
         "every24h": "24 hours",
         "queryLabel": "Saved search that feeds the rule",
         "queryPlaceholder": "Pick a saved search",
-        "queryHelperText": "Must have target integrations. Its statement and dialect are what runs.",
+        "queryHelperText": "The search must have target integrations; its query and dialect are what runs.",
         "queryNone": "No saved search with targets",
         "lookbackLabel": "Search window (seconds)",
         "lookbackHelperText": "Empty = rule window + one period, so no event falls between two cycles.",
-        "lastRun": "Last tick",
-        "nextRun": "Next tick",
-        "lastJob": "Job",
-        "lastError": "Last tick error",
+        "lastRun": "Last run",
+        "nextRun": "Next run",
+        "lastJob": "Search",
+        "lastError": "Last run error",
         "neverRan": "never ran"
       },
       "maxDedupKeys": {
         "label": "Key cap per cycle",
-        "helperText": "Empty = environment cap (256). Measured on real data: grouping sophos.siem_event by endpoint_id reaches 192 keys per cycle — above the cap, matches keep counting and no new detection is created."
+        "helperText": "Empty = environment default cap (256). Real example: grouping Sophos events by endpoint reaches 192 keys per cycle. Above the cap, matches are still counted but no new detection is created."
       },
       "ruleType": {
         "label": "Rule type",
@@ -226,8 +243,10 @@
           "sequence": "Cross-source sequence — legs with a join",
           "absence": "Absence — watches an event that must keep arriving"
         },
-        "explain": "Sequence: each leg matches one event from one source (e.g. MFA failed in Okta; suspicious process in Sophos). The rule fires when every leg has been seen for the same join value within the window. In-flight only.",
-        "explainAbsence": "Absence: the rule learns the keys that show up (e.g. every customer that creates a restore point) and alerts when a known key stays silent past the deadline. It only alerts if the engine can prove it was watching; a forgotten key leaves the watch without alerting."
+        "explain": "Sequence: each leg matches an event from one source (e.g. MFA failed in Okta; suspicious process in Sophos). Fires when every leg shows up with the same join value within the window.",
+        "explainAbsence": "Absence: the rule learns the keys that show up (e.g. every customer that creates a restore point) and alerts when a known key stays silent past the deadline. It only alerts if the engine can prove it was watching; a forgotten key leaves the watch without alerting.",
+        "batchOnlyThreshold": "Batch only supports threshold. Sequence and absence require in-flight mode.",
+        "explainThreshold": "Threshold: counts the events that pass the filters, per grouping value, and fires when the minimum is reached within the window."
       },
       "legs": {
         "heading": "Sequence legs",
@@ -248,6 +267,13 @@
       "absenceForget": {
         "label": "Forget after (seconds)",
         "helper": "After this much silence the key is no longer expected and its alert closes. Empty = 3 × the deadline. A customer that left does not become a permanent alert; neither does an ephemeral host."
+      },
+      "organization": {
+        "label": "Organization",
+        "placeholder": "Choose the organization",
+        "loading": "Loading organizations…",
+        "helperText": "The rule only applies to this organization's events and cannot move to another organization later.",
+        "readonly": "Organization: {{name}}"
       }
     },
     "status": {
@@ -261,7 +287,7 @@
       "minCountMin": "Minimum of 1 event",
       "windowMin": "Minimum window of 10 seconds",
       "timestampRequired": "Required when there is a window. Without it the window is ignored",
-      "whereRequiredInflight": "In-flight at least one filter is required: with no filter the rule would match 100% of events, and the API refuses to store it.",
+      "whereRequiredInflight": "In-flight, at least one filter is required: without a filter the rule would match every event and saving is refused.",
       "evalPriorityRange": "Use a whole number between {{min}} and {{max}}",
       "pathRoot": "In-flight the path resolves from the envelope root: start with normalized., _centralops. or raw. (e.g.: normalized.{{path}})",
       "scheduleQueryRequired": "Pick the saved search that feeds the rule",
@@ -276,7 +302,8 @@
       "absenceInflightOnly": "Absence only exists in-flight.",
       "absenceWindowRange": "For absence the deadline ranges from 60 s to 604800 s (7 days).",
       "absenceForgetMin": "Forget-after must be greater than or equal to the deadline.",
-      "absenceGroupByRequired": "Absence needs a watched key (group by)."
+      "absenceGroupByRequired": "Absence needs a watched key (group by).",
+      "organizationRequired": "Choose the rule's organization."
     },
     "actions": {
       "cancel": "Cancel"
@@ -299,11 +326,10 @@
     }
   },
   "editForm": {
-    "modalTitle": "Edit correlation rule",
     "evalModeChange": {
       "title": "This changes the rule's semantics, not a value",
-      "toInflight": "It starts being evaluated event by event inside the ingestion pipeline, before the SIEM. The timestamp field STOPS applying: the {{window}}s window switches to the reception clock and the minimum of {{minCount}} event(s) becomes a sliding count per key. The group-by field stops aggregating and becomes the dedup key. Effective from the next collection cycle.",
-      "toBatch": "It leaves the ingestion pipeline and goes back to running only when a federated search FINISHES, over its results. The timestamp field and the search aggregation APPLY again: minimum of {{minCount}} event(s) within the {{window}}s window. With no federated search, it stops producing detections."
+      "toInflight": "It becomes evaluated event by event in the ingestion pipeline, before the SIEM. The timestamp field stops applying: the {{window}} window uses the receive clock and the minimum event count ({{minCount}}) becomes a sliding count per key. The grouping field stops aggregating and becomes the deduplication key. Applies from the next collection cycle.",
+      "toBatch": "It leaves the ingestion pipeline and only runs again when a federated search FINISHES, over its results. The timestamp field and aggregation apply again: minimum event count ({{minCount}}) within the {{window}} window. Without a federated search, it stops generating detections."
     },
     "actions": {
       "submit": "Save changes"
@@ -311,13 +337,16 @@
   },
   "severity": {
     "options": {
+      "0": "Unknown (0)",
       "1": "Informational (1)",
       "2": "Low (2)",
       "3": "Medium (3)",
       "4": "High (4)",
       "5": "Critical (5)",
-      "6": "Fatal (6)"
-    }
+      "6": "Fatal (6)",
+      "99": "Other (99)"
+    },
+    "unknown": "Severity {{id}}"
   },
   "whereFilter": {
     "heading": "Filters (where)",
@@ -384,10 +413,11 @@
       "singleSample": "Single sample, captured at {{time}}.",
       "unknown": "Could not determine the samples' time window.",
       "staleWarningTitle": "Stale samples",
-      "staleWarning": "The newest sample is more than {{days}} day(s) old. The reservoir does not expire on its own, so the integration may be stopped."
+      "staleWarning_one": "The most recent sample is more than {{count}} day old. Samples do not expire on their own: an integration may have stopped.",
+      "staleWarning_other": "The most recent sample is more than {{count}} days old. Samples do not expire on their own: an integration may have stopped."
     },
     "summary": {
-      "matched": "{{matched}} of {{total}} sample(s) matched the full rule"
+      "matched": "Matched the full rule: {{matched}} of {{total}} samples"
     },
     "state": {
       "empty": {
@@ -400,14 +430,7 @@
       },
       "invalid": {
         "title": "Invalid rule",
-        "description": "This rule does not compile and would never be evaluated.",
-        "reason": {
-          "bad_json": "The filter (where) has an invalid shape. Review field, operator and value on each row.",
-          "empty_where": "The rule has no filter (where). Add at least one before testing.",
-          "unknown_op": "One of the operators used isn't supported by the correlation engine.",
-          "over_cap": "The rule has more filters than the correlation engine supports. Reduce the number of clauses.",
-          "fallback": "Reason: {{reason}}"
-        }
+        "description": "This rule does not compile and would never be evaluated."
       },
       "requestError": {
         "title": "Failed to test the rule",
@@ -426,35 +449,39 @@
       "pathResolvedValue": "{{resolved}} of {{total}}",
       "matchedValue": "{{matched}} of {{total}}",
       "pathNotFound": "Field \"{{path}}\" not found in any sample. The path may be wrong.",
-      "pathFoundNoMatch": "Field exists in {{resolved}} of {{total}} sample(s), but the value doesn't match the operator.",
+      "pathFoundNoMatch": "The field exists in {{resolved}} of {{total}} samples, but the value does not match the operator.",
       "noObserved": "none"
     }
   },
   "limits": {
     "truncated": {
       "title": "Enabled rules that are not being evaluated",
-      "description": "{{truncated}} of {{total}} enabled in-flight rule(s) fell OUTSIDE the per-cycle cap of {{cap}}. The HIGHEST evaluation priority survives; ties break toward the oldest. The dropped ones show as enabled in the list and never fire — raise the evaluation priority of the rule that must run."
+      "description_one": "{{count}} enabled in-flight rule (of {{total}}) is outside the cap of {{cap}} per cycle. Rules with the highest evaluation priority survive; ties go to the oldest. The one left out shows as enabled and never fires: raise the evaluation priority of the rule that must run.",
+      "description_other": "{{count}} enabled in-flight rules (of {{total}}) are outside the cap of {{cap}} per cycle. Rules with the highest evaluation priority survive; ties go to the oldest. The ones left out show as enabled and never fire: raise the evaluation priority of the rule that must run."
     },
     "uncompilable": {
-      "description": "{{uncompilable}} rule(s) are INSIDE the cap and still get dropped when the cycle loads them, because their filter (where) does not compile. Raising the cap does not fix this cause: fix the filter."
+      "description_one": "{{count}} rule is inside the cap and is still dropped when the cycle loads, because its filter (where) does not compile. Raising the cap does not fix this: fix the filter.",
+      "description_other": "{{count}} rules are inside the cap and are still dropped when the cycle loads, because their filter (where) does not compile. Raising the cap does not fix this: fix the filter."
     },
     "disabled": {
       "title": "In-flight evaluation is switched off",
-      "description": "The per-cycle rule cap is 0 in this environment — that is a kill switch, not an absence of rules. The {{total}} enabled in-flight rule(s) are still saved, and none of them is evaluated while the cap is 0."
+      "description": "The per-cycle rule cap is 0 in this environment: it was turned off on purpose, not a lack of rules. The enabled in-flight rules ({{total}}) remain saved, and none is evaluated while the cap is 0."
     },
-    "capSource": "Cap as read by the API process: {{cap}} per cycle, against {{creationCap}} for creation. If the variable is declared only on the workers, the collector may be cutting at a different number.",
+    "capSource": "Cap read by the API process: {{cap}} per cycle, against {{creationCap}} for creation. If the cap is configured only in the collection services, the real cut may be a different number.",
     "loadError": {
       "title": "Could not read the evaluation caps",
       "description": "Without them this screen cannot explain why an enabled rule never fires. Detail: {{message}}"
     },
     "emission": {
       "title": "Detections that reach no destination",
-      "notEmitting": "{{rules}} enabled in-flight rule(s) only write the Detection to the database: emission as an event is off on the rule (\"send to SIEM\") and in the environment (INFLIGHT_EMIT_OCSF_EVENT). Turn one of them on, otherwise the alert exists only on this screen.",
-      "noRoute": "Rules are emitting detection events, but no enabled route admits them and there is no default destination: the event leaves the pipeline into the unrouted queue. Create a route with the detection_matched condition, or by detection stream/event_type."
+      "noRoute": "Some rules are sending detections, but no enabled route accepts them and there is no default destination: the event leaves the pipeline with nowhere to go. Create a route with the detection_matched condition, or by detection stream or event type.",
+      "notEmitting_one": "{{count}} enabled in-flight rule stores its detection in the console only: SIEM sending is off in the rule and in the environment. Turn on \"Send the detection to the SIEM\" in the rule, or the alert only exists on this screen.",
+      "notEmitting_other": "{{count}} enabled in-flight rules store their detections in the console only: SIEM sending is off in the rules and in the environment. Turn on \"Send the detection to the SIEM\" in the rules, or the alert only exists on this screen."
     },
     "absence": {
-      "unobservable": "{{rules}} absence rule(s) had no observer heartbeat on the last tick: the engine does not alert until it can prove it was watching (worker down, rule outside the per-cycle cap, or Redis unavailable at flush).",
-      "title": "Absence rules the engine could not evaluate"
+      "title": "Absence rules the engine could not evaluate",
+      "unobservable_one": "{{count}} absence rule had no observer heartbeat on the last tick: the engine does not alert until it proves it was watching (collection stopped, rule outside the per-cycle cap or storage unavailable).",
+      "unobservable_other": "{{count}} absence rules had no observer heartbeat on the last tick: the engine does not alert until it proves it was watching (collection stopped, rule outside the per-cycle cap or storage unavailable)."
     }
   },
   "metrics": {
@@ -478,29 +505,19 @@
       "hint": "Events that matched. It can exceed the number of detections: dedup and the key cap sit in between."
     },
     "overflow": {
-      "label": "Dropped by key cap (overflow)",
+      "label": "Dropped by key cap",
       "zero": "No key dropped in this window.",
       "hint": "Matches lost because the cycle blew past the cap on distinct keys."
     },
     "cardinality": {
       "title": "group_by cardinality",
-      "description": "High matches WITH high overflow diagnose the cardinality of {{field}}, not a bug: the cycle caps distinct keys per rule and drops the excess. Lower the field's cardinality, or read matches as a floor, never as a total."
+      "description": "High matches WITH high overflow diagnose the cardinality of {{field}}, not a bug: the cycle caps distinct keys per rule and drops the excess. Lower the field's cardinality, or read matches as a floor, never as a total.",
+      "noField": "the grouping field"
     },
     "errors": {
       "heading": "Errors attributed to this rule",
       "empty": "No error reason is attributed to this rule.",
-      "footnote": "Only reasons attributable to a rule show up here; failures that happen before a rule is picked have no owner and stay out.",
-      "reason": {
-        "group_by_unresolved": "group_by field not found in the event",
-        "key_cap": "Cap on distinct keys reached in the cycle",
-        "flush_lost": "Counter lost while flushing the cycle",
-        "group_value_truncated": "group_by value truncated (key too long)",
-        "fallback": "Reason: {{reason}}",
-        "absence_unavailable": "Redis unavailable for presence",
-        "absence_key_cap": "Watched-key cap reached",
-        "absence_unobservable": "Tick without observer heartbeat",
-        "absence_source_lagging": "Source backlog: rule held"
-      }
+      "footnote": "Only reasons attributable to a rule show up here; failures that happen before a rule is picked have no owner and stay out."
     },
     "actions": {
       "closeAriaLabel": "Close the rule counters"
@@ -508,11 +525,14 @@
     "absence": {
       "tracked": "Watched keys",
       "silent": "Silent now",
-      "state": "Last tick",
       "stateOk": "evaluated",
       "stateUnobservable": "no heartbeat",
       "stateLagging": "source lagging",
-      "stateUnavailable": "Redis unavailable"
+      "stateUnavailable": "storage unavailable",
+      "silentZero": "No key is silent right now.",
+      "silentHint_one": "{{count}} known key passed its deadline without showing up.",
+      "silentHint_other": "{{count}} known keys passed their deadline without showing up.",
+      "stateLine": "Last tick: {{state}}"
     }
   },
   "studio": {
@@ -524,9 +544,10 @@
       "hint": "Each node is an engine stage, in the order it runs. Click to configure; arrow keys move between stages.",
       "previewBadge": "{{matched}}/{{total}} match",
       "state": {
-        "issues": "{{count}} pending item(s)",
         "preview": "test: {{matched}} of {{total}} samples match",
-        "muted": "inert in this mode"
+        "muted": "inert in this mode",
+        "issues_one": "{{count}} pending item",
+        "issues_other": "{{count}} pending items"
       },
       "addLegAria": "Add a leg to the flow"
     },
@@ -562,8 +583,10 @@
       },
       "filters": {
         "none": "No filter",
-        "count": "{{count}} filter(s)",
-        "expected": "{{count}} condition(s) of the expected event"
+        "count_one": "{{count}} filter",
+        "count_other": "{{count}} filters",
+        "expected_one": "{{count}} condition of the expected event",
+        "expected_other": "{{count}} conditions of the expected event"
       },
       "group": {
         "empty": "Set the field",
@@ -574,21 +597,23 @@
       "join": {
         "leg": "join path",
         "legEmpty": "Set the join",
-        "merge": "{{count}} leg(s) · same value",
-        "metaWindow": "within the window"
+        "metaWindow": "within the window",
+        "merge_one": "{{count}} leg · same value",
+        "merge_other": "{{count}} legs · same value"
       },
       "window": {
-        "threshold": "≥ {{min}} in {{window}}s",
-        "sequence": "{{window}}s for all legs",
+        "threshold": "≥ {{min}} in {{window}}",
+        "sequence": "{{window}} for all legs",
         "timestamp": "by {{field}}",
         "noTimestamp": "no timestamp: window off",
-        "absence": "silence > {{window}}s · forget after {{forget}}s"
+        "absence": "silence > {{window}} · forget after {{forget}}",
+        "unset": "no window"
       },
       "detect": {
         "emit": "→ SIEM (OCSF 2004)",
-        "dbOnly": "database only",
-        "batchDetection": "Detection when the search ends",
-        "suppression": "suppression {{seconds}}s",
+        "dbOnly": "console only",
+        "batchDetection": "detection after the search",
+        "suppression": "suppression {{duration}}",
         "disabled": "disabled",
         "autoClose": "closes itself when the key returns"
       }
@@ -628,13 +653,23 @@
     },
     "legs": {
       "joinPaths": "Join paths",
-      "empty": "No legs yet. A sequence needs at least two."
+      "empty": "No legs yet. A sequence needs at least two.",
+      "joinPathMissing": "not set"
     },
     "review": {
       "title": "Before saving",
-      "ready": "Everything filled in. Ready to save.",
-      "pending": "{{count}} pending item(s)",
-      "goTo": "Go to {{section}}"
+      "ready": "All filled in. Ready to save.",
+      "readyPristine": "Nothing pending. Review and save when you want.",
+      "pending_one": "{{count}} item left",
+      "pending_other": "{{count}} items left",
+      "blocked_one": "Cannot save: {{count}} item left.",
+      "blocked_other": "Cannot save: {{count}} items left.",
+      "itemCount_one": "{{count}} item",
+      "itemCount_other": "{{count}} items",
+      "headerSection": "Identification",
+      "goTo_one": "Go to {{section}} ({{count}} item)",
+      "goTo_other": "Go to {{section}} ({{count}} items)",
+      "saveErrorTitle": "Could not save"
     },
     "fieldPicker": {
       "kind": {
@@ -648,160 +683,675 @@
   },
   "queryJobs": {
     "status": {
-      "submitted": "Submitted",
+      "submitted": "Queued",
       "running": "Running",
-      "finished": "Finished",
-      "partial": "Partial",
-      "failed": "Failed"
+      "finished": "Completed",
+      "partial": "Completed with failures",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "sourceStatus": {
+      "answered": "Answered",
+      "partial": "Truncated",
+      "failed": "Failed",
+      "submitted_to_vendor": "Waiting for the vendor",
+      "cancelled": "Cancelled",
+      "pending": "Queued",
+      "notRun": "Not run",
+      "unknown": "Unknown"
+    },
+    "specKind": {
+      "passthrough": "Native query",
+      "sigma": "Sigma rule"
+    },
+    "origin": {
+      "manual": "Manual",
+      "correlation": "Correlation"
     },
     "common": {
       "yes": "Yes",
-      "no": "No"
+      "no": "No",
+      "you": "You",
+      "noAuthor": "No recorded author",
+      "schedule": "Schedule",
+      "correlationRule": "Correlation rule {{id}}",
+      "unknownOrg": "Unnamed organization"
+    },
+    "duration": {
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min",
+      "hours_one": "{{count}} h",
+      "hours_other": "{{count}} h",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "hoursMinutes": "{{hours}} h {{minutes}} min"
+    },
+    "window": {
+      "lastMinutes_one": "last minute",
+      "lastMinutes_other": "last {{count}} min",
+      "lastHours_one": "last hour",
+      "lastHours_other": "last {{count}} h",
+      "lastDays_one": "last day",
+      "lastDays_other": "last {{count}} days",
+      "range": "{{from}} – {{to}} ({{duration}})"
     },
     "errors": {
-      "submitFailed": "Failed to submit search.",
-      "loadRecentFailed": "Failed to load recent jobs."
+      "generic": "Something went wrong. Try again."
     },
-    "table": {
-      "loading": "Loading jobs...",
-      "empty": {
-        "title": "No searches yet",
-        "description": "Use the form above to start an asynchronous federated search."
-      },
-      "ariaLabel": "Federated search jobs",
-      "column": {
-        "jobId": "Job ID",
-        "status": "Status",
-        "dialect": "Dialect",
-        "results": "Results",
-        "createdAt": "Created at",
-        "details": "Details"
-      },
-      "view": "View",
-      "viewDetailsAriaLabel": "View details for job {{id}}",
-      "mobileCardAriaLabel": "Job {{id}} — {{status}}",
-      "resultsCount": "{{count}} result(s)"
-    },
-    "drawer": {
-      "ariaLabel": "Federated search job details",
-      "title": "Job details",
-      "titleWithId": "Job {{id}}…",
-      "closeAriaLabel": "Close job details",
-      "selectPrompt": "Select a job to see the details.",
-      "notice": {
-        "finished": "{{total}} result(s) found.",
-        "partial": "Partial search: {{total}} result(s). Some sources failed.",
-        "failed": "The search failed. See the error below."
-      },
-      "summary": {
-        "heading": "Summary",
-        "jobId": "Job ID",
-        "status": "Status",
-        "dialect": "Dialect",
-        "specKind": "Translation mode",
-        "totalResults": "Total results",
-        "allowPartial": "Partial results allowed",
-        "windowStart": "Window — start",
-        "windowEnd": "Window — end",
-        "finishedAt": "Finished at",
-        "errorMessage": "Error message"
-      },
-      "statement": {
-        "heading": "Statement"
-      },
-      "perSource": {
-        "heading": "Result by source",
-        "column": {
-          "integration": "Integration",
-          "status": "Status",
-          "results": "Results",
-          "partial": "Partial",
-          "error": "Error"
-        }
-      }
+    "refusal": {
+      "quota_exceeded": "The organization's per-minute search quota was reached",
+      "quotaRetry": "Per-minute search quota reached; try again in {{seconds}} s",
+      "window_too_large": "Window above the sources' maximum",
+      "too_many_sources": "Too many sources for one search",
+      "mixed_dialects": "Sources with different dialects",
+      "mixed_organizations": "Sources from different organizations",
+      "integration_not_found": "Source not found or not accessible",
+      "query_unsupported": "Query not accepted by the source",
+      "already_finished": "The search had already finished",
+      "not_found": "Search not found or not accessible",
+      "running": "Still running",
+      "noResults": "No results to export"
     },
     "page": {
-      "eyebrow": "Investigation",
+      "eyebrow": "Detection",
       "title": "Federated search",
-      "description": "Run asynchronous queries across multiple integrations and track status in real time.",
+      "description": "Query an organization's integrations live and read the results per source.",
       "actions": {
-        "closeForm": "Close form",
-        "newSearch": "New search"
+        "newSearch": "New search",
+        "closeForm": "Close form"
       },
-      "feedback": {
-        "submitSuccess": "Search submitted. Track its status in the table below.",
-        "successTitle": "Operation completed",
-        "errorTitle": "Could not complete",
-        "dismissAriaLabel": "Dismiss notice"
+      "submitted": {
+        "title": "Search queued",
+        "body": "The search in {{org}} is queued. Progress shows in the list and in the details.",
+        "open": "Open search"
+      }
+    },
+    "list": {
+      "heading": "Searches",
+      "total_one": "{{count}} search",
+      "total_other": "{{count}} searches",
+      "scope": "organization {{org}} (global bar)",
+      "updatedAt": "Updated at {{time}}",
+      "polling_one": "tracking {{count}} running",
+      "polling_other": "tracking {{count}} running",
+      "refresh": "Refresh",
+      "refreshAriaLabel": "Refresh the search list",
+      "stale": {
+        "title": "Could not refresh",
+        "body": "Showing data from {{time}}. Retries continue automatically.",
+        "retry": "Try now"
       },
-      "recentError": {
-        "title": "Failed to load recent jobs"
+      "loadError": {
+        "title": "Could not load the searches"
       },
-      "permission": {
-        "title": "Permission required",
-        "body": "You don't have the <code>query.run</code> permission to start federated searches."
+      "empty": {
+        "title": "No searches yet",
+        "description": "Start with “New search”: pick an organization's sources, write the query and set the time window."
       },
-      "createCard": {
-        "title": "New federated search",
-        "description": "Select integrations, choose the dialect, and write the query statement."
+      "noMatch": {
+        "title": "No searches match these filters",
+        "description": "Active filters: {{filters}}.",
+        "clear": "Clear filters"
+      }
+    },
+    "filters": {
+      "search": {
+        "label": "Search in query",
+        "placeholder": "Part of the query or Sigma rule"
       },
-      "recentCard": {
-        "title": "Recent jobs",
-        "description": "Last {{count}} job(s) from your organization.",
-        "refreshAriaLabel": "Refresh job list",
-        "refresh": "Refresh"
+      "status": {
+        "label": "Status",
+        "placeholder": "All"
+      },
+      "origin": {
+        "label": "Origin",
+        "all": "All"
+      },
+      "mine": "Only mine",
+      "summary": {
+        "organization": "organization {{org}}",
+        "q": "query contains “{{q}}”",
+        "status": "status {{list}}",
+        "origin": "origin {{origin}}",
+        "mine": "only mine"
+      }
+    },
+    "table": {
+      "ariaLabel": "Federated searches",
+      "column": {
+        "query": "Query",
+        "organization": "Organization",
+        "sources": "Sources",
+        "status": "Status",
+        "results": "Results",
+        "author": "Author",
+        "createdAt": "Created",
+        "actions": "Actions"
+      },
+      "open": "Open",
+      "openAriaLabel": "Open the search “{{query}}” in {{org}}",
+      "mobileCardAriaLabel": "Open the search “{{query}}”, {{status}}",
+      "rowLabel": "{{query}} ({{org}}, {{time}})",
+      "progress": "{{done}} of {{total}} sources",
+      "sourcesCount_one": "{{count}} source",
+      "sourcesCount_other": "{{count}} sources",
+      "resultsCount_one": "{{count}} result",
+      "resultsCount_other": "{{count}} results",
+      "resultsPending": "Running: results not counted yet",
+      "resultsFailed": "No results: the search failed"
+    },
+    "bulk": {
+      "selected_one": "{{count}} search selected",
+      "selected_other": "{{count}} searches selected",
+      "headerLabel": "Select all searches on this page",
+      "back": "Back",
+      "exportItemLabel": "{{query}} · {{source}}",
+      "actions": {
+        "export": "Export results",
+        "rerunFailed": "Rerun failed sources",
+        "rerun": "Rerun",
+        "otherOrgs": "Search other organizations",
+        "cancel": "Cancel searches"
+      },
+      "disabled": {
+        "export": "No selected search has results to export.",
+        "rerunFailed": "No selected search finished with a failed source.",
+        "otherOrgs": "Select exactly one search.",
+        "cancel": "No selected search is running."
+      },
+      "cancel": {
+        "title_one": "Cancel 1 running search?",
+        "title_other": "Cancel {{count}} running searches?",
+        "body": "CentralOps stops waiting for and storing the results. The query already sent to the vendor keeps running there until it finishes.",
+        "skipped_one": "{{count}} selected search has already finished and will not change.",
+        "skipped_other": "{{count}} selected searches have already finished and will not change.",
+        "confirm_one": "Cancel search",
+        "confirm_other": "Cancel {{count}} searches"
+      },
+      "rerun": {
+        "title_one": "Rerun 1 search?",
+        "title_other": "Rerun {{count}} searches?",
+        "body_one": "The search is sent again with the same query, sources and window, querying the vendors live.",
+        "body_other": "Each search becomes a new search with the same query, sources and window, querying the vendors live.",
+        "sources_one": "Total: {{count}} source.",
+        "sources_other": "Total: {{count}} sources.",
+        "quota_one": "Limit: {{count}} search per minute per organization. Refused ones are listed with the reason and stay selected.",
+        "quota_other": "Limit: {{count}} searches per minute per organization. Refused ones are listed with the reason and stay selected.",
+        "confirm_one": "Rerun search",
+        "confirm_other": "Rerun {{count}} searches"
+      },
+      "rerunFailed": {
+        "title_one": "Rerun the failed sources?",
+        "title_other": "Rerun the failed sources of {{count}} searches?",
+        "body": "One new search per item, only with the sources that failed, in the same window:",
+        "item": "{{query}}: {{sources}}",
+        "confirm_one": "Rerun sources",
+        "confirm_other": "Rerun sources of {{count}} searches"
       }
     },
     "form": {
+      "heading": "New federated search",
+      "sources": {
+        "legend": "Sources",
+        "help": "A search queries sources from a single organization and the same dialect.",
+        "scopeNote": "Showing the sources of {{org}}, the organization chosen in the global bar.",
+        "description": "{{platform}} · {{dialect}}",
+        "filter": "Filter sources",
+        "filterPlaceholder": "Name or platform",
+        "noMatch": "No source matches “{{q}}”.",
+        "loading": "Loading sources…",
+        "loadError": {
+          "title": "Could not load the sources"
+        },
+        "empty": {
+          "title": "No queryable source",
+          "description": "No accessible integration supports live search. Register or enable an integration that supports queries."
+        },
+        "disabled": {
+          "inactive": "Inactive integration.",
+          "otherOrg": "Another organization: a search queries one organization at a time.",
+          "otherDialect": "Dialect {{dialect}}: pick sources with the same dialect as the first one.",
+          "sigma": "Does not accept Sigma rules.",
+          "max_one": "Limit of {{count}} source per search reached.",
+          "max_other": "Limit of {{count}} sources per search reached."
+        },
+        "pruned_one": "{{count}} source from the original search is not available here (deleted, inactive or outside the selected organization) and was removed.",
+        "pruned_other": "{{count}} sources from the original search are not available here (deleted, inactive or outside the selected organization) and were removed.",
+        "selectedCount_one": "{{count}} source selected",
+        "selectedCount_other": "{{count}} sources selected",
+        "clear": "Clear source selection"
+      },
       "specKind": {
-        "passthrough": "Passthrough",
-        "sigma": "Sigma (experimental)"
-      },
-      "errors": {
-        "integrationsRequired": "Select at least one integration.",
-        "statementRequired": "Statement is required.",
-        "windowRequired": "Select the time window (start and end)."
-      },
-      "submitErrorTitle": "Failed to submit search",
-      "integrations": {
-        "label": "Integrations",
-        "placeholder": "Select the integrations to query",
-        "ariaLabel": "Select integrations"
-      },
-      "dialect": {
-        "label": "Dialect",
-        "placeholderLoading": "Loading dialects...",
-        "placeholder": "Select the dialect (optional)",
-        "ariaLabel": "Select query dialect",
-        "tooltipLabel": "Dialect: {{dialect}}",
-        "tooltip": {
-          "rateLimit": "Rate limit: {{value}}",
-          "maxWindow": "Max window: {{hours}}h",
-          "supportsAsync": "Supports asynchronous execution.",
-          "supportedBy": "Platforms: {{platforms}}"
-        }
-      },
-      "specKindField": {
-        "label": "Translation mode",
-        "ariaLabel": "Select statement translation mode"
+        "label": "Query type",
+        "passthrough": "Native dialect query",
+        "sigma": "Sigma rule (experimental)",
+        "sigmaUnavailable": "A chosen source does not accept Sigma rules."
       },
       "statement": {
-        "label": "Statement",
-        "placeholderSigma": "Paste the Sigma rule here...",
+        "label": "Query",
+        "labelSigma": "Sigma rule",
         "placeholderDefault": "E.g.: process where process.name == 'cmd.exe'",
-        "helperSigma": "Sigma mode (experimental): the rule will be converted by the backend before execution.",
-        "helperDefault": "Statement in the selected native dialect."
+        "placeholderSigma": "Paste the Sigma rule in YAML",
+        "helperDefault": "Written in the dialect of the chosen sources.",
+        "helperDialect": "Written in {{dialect}}, the dialect of the chosen sources.",
+        "helperSigma": "The rule is translated to each source's dialect before running."
       },
       "window": {
         "label": "Time window",
-        "ariaLabel": "Select the time window"
+        "ariaLabel": "Select the time window",
+        "max": "Maximum for these sources: {{max}}.",
+        "tooLarge": "The chosen window ({{window}}) exceeds the maximum for these sources ({{max}}). Shorten the period.",
+        "invalid": "The window end must be after its start."
       },
       "allowPartial": {
-        "ariaLabel": "Accept partial results when a source fails",
         "label": "Accept partial results",
-        "hint": "(returns data from sources that responded, even if others fail)"
+        "description": "If a source fails, the search finishes with data from the ones that answered."
       },
-      "submit": "Run search"
+      "errors": {
+        "sourcesRequired": "Select at least one source.",
+        "statementRequired": "Write the query.",
+        "statementRequiredSigma": "Paste the Sigma rule.",
+        "windowRequired": "Choose the window start and end."
+      },
+      "review": {
+        "label": "Review:",
+        "incomplete": "Choose the sources and the window to see the search summary.",
+        "sources_one": "{{count}} source",
+        "sources_other": "{{count}} sources",
+        "sigma": "Sigma → {{dialect}}"
+      },
+      "submitErrorTitle": "The search was not sent",
+      "submit": "Run search",
+      "reset": "Clear form"
+    },
+    "drawer": {
+      "title": "Search in {{org}}",
+      "titleFallback": "Search details",
+      "closeAriaLabel": "Close search details",
+      "loading": "Loading the search…",
+      "updatedAt": "Updated at {{time}}",
+      "stale": "Could not refresh; showing data from {{time}}.",
+      "loadError": {
+        "title": "Could not load the search"
+      },
+      "notFound": {
+        "title": "Search not found",
+        "description": "It does not exist or belongs to an organization outside your access."
+      },
+      "failedNotice": "The search failed",
+      "failedFallback": "No source answered. See each source's error below.",
+      "partialNotice": "Some sources failed. Results from the ones that answered are below.",
+      "cancelledNotice": "Search cancelled. The query sent to the vendor may have kept running there; only results stored before the cancellation are shown here.",
+      "summary": {
+        "heading": "Summary",
+        "window": "Window",
+        "results": "Results",
+        "resultsPending": "Running",
+        "resultsNone": "None: the search failed",
+        "dialect": "Dialect and type",
+        "progress": "Progress",
+        "author": "Author and origin",
+        "allowPartial": "Accepts partial results",
+        "createdAt": "Created",
+        "finishedAt": "Finished"
+      },
+      "query": {
+        "heading": "Query run",
+        "original": "Original Sigma rule",
+        "translated": "Translation run in {{dialect}}"
+      },
+      "sources": {
+        "heading": "Sources",
+        "caption": "Status and results per source",
+        "column": {
+          "source": "Source",
+          "status": "Status",
+          "results": "Results",
+          "actions": "Actions"
+        },
+        "selectAll": "Select all sources with results",
+        "selectAria": "Select {{source}}",
+        "viewResults": "View results",
+        "viewResultsAria": "View results from {{source}}",
+        "downloadCsv": "Download CSV",
+        "downloadCsvAria": "Download CSV from {{source}}",
+        "noRows": "No results",
+        "errorLabel": "Error from {{source}}:",
+        "truncatedHint": "Exceeded the storage cap: only part of the rows was stored.",
+        "unnamed": "Integration {{id}} (deleted)",
+        "exportSelected_one": "Export {{count}} source",
+        "exportSelected_other": "Export {{count}} sources",
+        "rerunFailed_one": "Rerun {{count}} failed source",
+        "rerunFailed_other": "Rerun {{count}} failed sources",
+        "accessibleName": "{{source}} ({{platform}}, #{{id}})",
+        "accessibleNameNoPlatform": "{{source}} (#{{id}})"
+      },
+      "actions": {
+        "cancel": "Cancel search",
+        "otherOrgs": "Search other organizations",
+        "duplicate": "Duplicate search"
+      }
+    },
+    "results": {
+      "back": "Back to the search",
+      "heading": "Results from {{source}}",
+      "summary_one": "{{count}} stored row",
+      "summary_other": "{{count}} stored rows",
+      "truncated": "The source found {{total}}; only part was stored because of the storage cap.",
+      "download": "Download CSV",
+      "loading": "Loading results…",
+      "empty": "The source answered with no rows.",
+      "invalid": "The stored result could not be read.",
+      "tableAria": "Rows returned by {{source}}",
+      "error": {
+        "title": "Could not open the results",
+        "notFound": "The results are not available. They expire after the retention period, and only whoever ran the search or an administrator can open them."
+      }
+    },
+    "multiOrg": {
+      "title": "Same search in other organizations",
+      "intro": "“{{query}}” will be sent to each chosen organization as its own search, with the compatible {{dialect}} sources and the same window.",
+      "orgsLegend": "Organizations",
+      "none": "No other organization has active, compatible {{dialect}} sources.",
+      "sourcesSummary_one": "{{count}} source: {{names}}",
+      "sourcesSummary_other": "{{count}} sources: {{names}}",
+      "windowOver": "The window ({{window}}) exceeds the maximum for these sources ({{max}}).",
+      "limitedSources_one": "Limited to the first source (per-search cap).",
+      "limitedSources_other": "Limited to the first {{count}} sources (per-search cap).",
+      "quota_one": "Limit: {{count}} search per minute per organization.",
+      "quota_other": "Limit: {{count}} searches per minute per organization.",
+      "review": {
+        "heading": "Review",
+        "empty": "Select at least one organization.",
+        "organization": "Organization",
+        "sources": "Sources",
+        "window": "Window"
+      },
+      "result": {
+        "heading": "Result per organization",
+        "created": "Search queued",
+        "refused": "Refused: {{reason}}",
+        "open": "Open",
+        "openAria": "Open the search for {{org}}"
+      },
+      "close": "Close",
+      "submit_one": "Run in {{count}} organization",
+      "submit_other": "Run in {{count}} organizations",
+      "retry_one": "Retry in {{count}} organization",
+      "retry_other": "Retry in {{count}} organizations",
+      "alreadyCreated": "Search already queued in this organization."
+    }
+  },
+  "editor": {
+    "titleCreate": "New rule",
+    "titleEdit": "Edit rule",
+    "titleDuplicate": "Duplicate rule",
+    "descriptionCreate": "Choose the evaluation mode, build the flow and save. The rule starts disabled so you can test it before turning it on.",
+    "descriptionEdit": "Editing \"{{name}}\". Changes apply from the next cycle.",
+    "descriptionDuplicate": "Copy of \"{{name}}\". The copy starts disabled.",
+    "copyName": "Copy of {{name}}",
+    "backToCatalog": "Back to catalog",
+    "loading": "Loading the rule…",
+    "loadError": {
+      "title": "Could not load the rule",
+      "description": "Check your connection and try again."
+    },
+    "notFound": {
+      "title": "Rule not found",
+      "description": "It may have been deleted or belong to an organization outside your scope."
+    },
+    "organizationsLoadError": "Could not load the organizations: {{message}}",
+    "invalidId": {
+      "title": "Invalid rule address",
+      "description": "The rule identifier in the address is not a number. Go back to the catalog and open the rule from there."
+    }
+  },
+  "mode": {
+    "batch": "Batch",
+    "inflight": "In-flight",
+    "withType": "{{mode}} · {{type}}"
+  },
+  "ruleType": {
+    "threshold": "Threshold",
+    "sequence": "Sequence",
+    "absence": "Absence",
+    "sequenceWithSteps_one": "Sequence ({{count}} leg)",
+    "sequenceWithSteps_other": "Sequence ({{count}} legs)"
+  },
+  "reasons": {
+    "unknown": "Uncatalogued reason ({{code}})",
+    "withDetail": "{{base}} {{detail}}",
+    "notEvaluated": {
+      "bad_json": "The filter (where) has an invalid format. Review the field, operator and value of each line.",
+      "empty_where": "The rule has no filter (where). Add at least one.",
+      "unknown_op": "One of the operators is not supported by the correlation engine. Change the operator.",
+      "over_cap": "The rule has more filters than the correlation engine supports. Reduce the number of conditions.",
+      "truncated": "Fell outside the per-cycle rule cap. Raise the evaluation priority or disable less important rules.",
+      "load_failed": "The engine could not load the rule. Save it again; if it persists, contact support.",
+      "group_by_root": "The grouping field must start with normalized., _centralops. or raw.",
+      "window_over_cap": "The window exceeds the in-flight maximum. Shorten the window or use batch mode.",
+      "window_count_over_cap": "The minimum event count exceeds what the in-flight window can count. Lower the minimum.",
+      "bad_legs": "The sequence legs are invalid. Review the filter and join path of each leg.",
+      "legs_over_cap": "The sequence has more legs than the engine supports. Remove legs.",
+      "join_root": "The join path must start with normalized., _centralops. or raw.",
+      "bad_absence": "The absence configuration is invalid. Review the deadline, forget time and watched key.",
+      "absence_window_over_cap": "The absence deadline exceeds the maximum (7 days). Shorten it."
+    },
+    "error": {
+      "group_by_unresolved": "Group_by field not found in the event: check the path in \"Group by\".",
+      "key_cap": "Distinct-key cap reached in the cycle: reduce the grouping cardinality or raise the key cap.",
+      "flush_cap": "Cycle write cap reached: some detections were left for the next cycle.",
+      "flush_lost": "Counter lost while flushing the cycle: the numbers for this window may be lower than reality.",
+      "group_value_truncated": "Group_by value truncated (key too long): choose a shorter grouping field.",
+      "matcher": "Failed to evaluate the filter on an event: review operators and value types.",
+      "emit_failed": "Failed to send the detection to the SIEM: check routes and destinations.",
+      "mark_failed": "Failed to record the detection: it may be re-emitted in the next cycle.",
+      "window_below": "Event arrived late, before the window start, and was not counted.",
+      "window_unavailable": "Window storage unavailable: this cycle's count was skipped.",
+      "sequence_below": "Leg arrived late, outside the sequence window, and was not considered.",
+      "sequence_unavailable": "Sequence storage unavailable: this cycle's legs were skipped.",
+      "absence_unavailable": "Presence storage unavailable: the engine could not assert silence and did not alert.",
+      "absence_key_cap": "Watched-key cap reached: new keys are not being watched.",
+      "absence_unobservable": "Tick without observer heartbeat: the engine did not alert because it could not prove it was watching.",
+      "absence_source_lagging": "Source lagging: the rule was held back to avoid a false silence alert."
+    },
+    "emitSkip": {
+      "suppressed": "Suppressed: a detection for the same key already exists within the suppression window.",
+      "loop_guard": "Blocked to avoid a loop: the event was already a detection.",
+      "cycle_cap": "Per-cycle send cap reached: the excess stayed in the console only.",
+      "rule_opt_out": "Sending to the SIEM is turned off for this rule."
+    },
+    "bulk": {
+      "not_found": "Rule not found (it may have been deleted).",
+      "priority_out_of_range": "The resulting priority is outside the allowed range.",
+      "write_failed": "Failed to save the change. Try again.",
+      "bulk_invalid_value": "Invalid value for this action.",
+      "invalid_payload": "Invalid rule format.",
+      "invalid_where": "Invalid filter (where).",
+      "invalid_group_by": "Invalid grouping field.",
+      "invalid_window": "Invalid window.",
+      "invalid_sequence": "Invalid sequence.",
+      "invalid_absence": "Invalid absence configuration.",
+      "invalid_schedule": "Invalid schedule.",
+      "schedule_query_not_found": "The scheduled saved search does not exist in this organization.",
+      "quota_exceeded": "The organization's rule limit was reached.",
+      "duplicate_name": "A rule with this name already exists.",
+      "inflight_over_cap": "Falls outside the per-cycle evaluation cap: enabled but not evaluated. Raise the priority.",
+      "inflight_uncompilable": "The filter does not compile: enabled but not evaluated.",
+      "inflight_evaluation_disabled": "In-flight evaluation is turned off in this environment: the rule will not be evaluated.",
+      "organization_required": "Choose the target organization.",
+      "organization_not_found": "Organization not found.",
+      "imported_disabled": "Imported disabled: review it and enable it when you want it to run."
+    },
+    "validation": {
+      "field_root": "the path must start with normalized., _centralops. or raw.",
+      "group_by_root": "the grouping field must start with normalized., _centralops. or raw.",
+      "needs_window": "a minimum event count above 1 requires a window.",
+      "out_of_range": "the value is outside the allowed range.",
+      "count_over_cap": "the minimum event count exceeds what the window can count.",
+      "bad_value": "the value is invalid.",
+      "inflight_only": "this only exists in in-flight mode.",
+      "schedule_requires_batch": "scheduling only applies in batch mode.",
+      "schedule_incomplete": "set the cadence and the saved search together.",
+      "query_not_found": "the saved search does not exist in this organization.",
+      "query_without_targets": "the saved search has no target integrations.",
+      "window_over_cap": "the window exceeds the allowed maximum."
+    }
+  },
+  "saveError": {
+    "organization_required": "Choose the rule's organization.",
+    "organization_not_found": "The chosen organization no longer exists. Choose another one.",
+    "quota_exceeded": "This organization reached its limit of {{limit}} rules. Delete rules you do not use before creating another.",
+    "quota_exceeded_noLimit": "This organization reached its rule limit. Delete rules you do not use before creating another.",
+    "invalid_where": "The filter was not accepted: {{reason}}",
+    "invalid_group_by": "The grouping field was not accepted: {{reason}}",
+    "invalid_window": "The window was not accepted: {{reason}}",
+    "invalid_sequence": "The sequence was not accepted: {{reason}}",
+    "invalid_absence": "The absence settings were not accepted: {{reason}}",
+    "invalid_schedule": "The schedule was not accepted: {{reason}}",
+    "schedule_query_not_found": "The chosen saved search does not belong to this organization. Choose another one.",
+    "noReason": "review the highlighted field.",
+    "forbidden": "You do not have permission to save rules.",
+    "network": "No response from the server. Check your connection and try again.",
+    "generic": "Could not save: {{message}}"
+  },
+  "bulk": {
+    "selection_one": "{{count}} rule selected",
+    "selection_other": "{{count}} rules selected",
+    "unknownRule": "Rule #{{id}}",
+    "andMore_one": "and {{count}} more",
+    "andMore_other": "and {{count}} more",
+    "warningsTitle_one": "{{count}} warning",
+    "warningsTitle_other": "{{count}} warnings",
+    "warningLine": "{{name}}: {{warning}}",
+    "actions": {
+      "enable": "Enable",
+      "disable": "Disable",
+      "priority": "Priority",
+      "emit": "SIEM",
+      "severity": "Severity",
+      "export": "Export JSON",
+      "delete": "Delete"
+    },
+    "result": {
+      "enable": "Enable rules",
+      "disable": "Disable rules",
+      "delete": "Delete rules",
+      "set_priority": "Change priority",
+      "set_emit_event": "Change SIEM sending",
+      "set_severity": "Change severity"
+    },
+    "impact": {
+      "simulating": "Simulating the effect on the evaluation cap…",
+      "none": "No rule falls outside the per-cycle evaluation cap.",
+      "leftOut_one": "{{count}} rule will fall outside the cap of {{cap}} per cycle (enabled but not evaluated):",
+      "leftOut_other": "{{count}} rules will fall outside the cap of {{cap}} per cycle (enabled but not evaluated):",
+      "displaced_one": "{{count}} rule evaluated today will be pushed outside the cap:",
+      "displaced_other": "{{count}} rules evaluated today will be pushed outside the cap:",
+      "hint": "Evaluation priority decides who stays inside the cap; ties go to the oldest rule.",
+      "warningsTitle_one": "{{count}} rule will not be evaluated as expected:",
+      "warningsTitle_other": "{{count}} rules will not be evaluated as expected:",
+      "failedTitle_one": "{{count}} rule would not be changed:",
+      "failedTitle_other": "{{count}} rules would not be changed:",
+      "unchanged_one": "{{count}} rule is already like this and stays the same:",
+      "unchanged_other": "{{count}} rules are already like this and stay the same:"
+    },
+    "enable": {
+      "title_one": "Enable {{count}} rule",
+      "title_other": "Enable {{count}} rules",
+      "description_one": "The rule is evaluated again from the next cycle.",
+      "description_other": "The rules are evaluated again from the next cycle.",
+      "confirm_one": "Enable {{count}} rule",
+      "confirm_other": "Enable {{count}} rules"
+    },
+    "disable": {
+      "title_one": "Disable {{count}} rule",
+      "title_other": "Disable {{count}} rules",
+      "description_one": "The rule stops generating detections within 1 collection cycle. Detections already created remain.",
+      "description_other": "The rules stop generating detections within 1 collection cycle. Detections already created remain.",
+      "confirm_one": "Disable {{count}} rule",
+      "confirm_other": "Disable {{count}} rules"
+    },
+    "delete": {
+      "title_one": "Delete {{count}} rule",
+      "title_other": "Delete {{count}} rules",
+      "description_one": "The rule below will no longer exist. Detections already created remain. This cannot be undone.",
+      "description_other": "The rules below will no longer exist. Detections already created remain. This cannot be undone.",
+      "confirm_one": "Delete {{count}} rule",
+      "confirm_other": "Delete {{count}} rules",
+      "phrase_one": "delete {{count}} rule",
+      "phrase_other": "delete {{count}} rules"
+    },
+    "priority": {
+      "title_one": "Change the priority of {{count}} rule",
+      "title_other": "Change the priority of {{count}} rules",
+      "modeLabel": "How to change",
+      "mode": {
+        "set": "Set a value",
+        "delta": "Add or subtract"
+      },
+      "modeHelp": {
+        "set": "All selected rules get the same priority.",
+        "delta": "Each rule keeps its relative order; use a negative number to lower it."
+      },
+      "valueSet": "New priority",
+      "valueDelta": "Amount to add (negative subtracts)",
+      "invalid": "Use a whole number; when setting, between {{min}} and {{max}}.",
+      "batchNote_one": "{{count}} selected rule is batch: the priority is stored but only applies in-flight.",
+      "batchNote_other": "{{count}} selected rules are batch: the priority is stored but only applies in-flight.",
+      "simulate": "See the effect on the cap",
+      "confirm_one": "Apply to {{count}} rule",
+      "confirm_other": "Apply to {{count}} rules"
+    },
+    "emit": {
+      "title_one": "SIEM sending for {{count}} rule",
+      "title_other": "SIEM sending for {{count}} rules",
+      "label": "Send the detection to the SIEM",
+      "on": "Send",
+      "off": "Do not send (console only)",
+      "batchNote_one": "{{count}} selected rule is batch: SIEM sending only applies in-flight.",
+      "batchNote_other": "{{count}} selected rules are batch: SIEM sending only applies in-flight.",
+      "confirm_one": "Apply to {{count}} rule",
+      "confirm_other": "Apply to {{count}} rules"
+    },
+    "severity": {
+      "title_one": "Change the severity of {{count}} rule",
+      "title_other": "Change the severity of {{count}} rules",
+      "confirm_one": "Apply to {{count}} rule",
+      "confirm_other": "Apply to {{count}} rules"
+    },
+    "tooManyToSimulate": "Select up to {{max}} rules: the effect on the cap is simulated in a single pass."
+  },
+  "import": {
+    "title": "Import rules",
+    "description": "Choose a JSON exported from this screen (up to {{max}} rules). Nothing is saved before you confirm: the server validates each rule first.",
+    "fileLabel": "JSON file",
+    "fileSummary_one": "{{name}}: {{count}} rule",
+    "fileSummary_other": "{{name}}: {{count}} rules",
+    "fileInvalid": "The file is not a JSON list of rules.",
+    "fileEmpty": "The file has no rules.",
+    "fileTooMany": "The file has {{count}} rules; the maximum per import is {{max}}. Split the file.",
+    "organizationHelper": "Imported rules will belong to this organization.",
+    "validate": "Validate",
+    "validationSummary": "Validated: {{count}}. Valid: {{valid}}. Rejected: {{rejected}}.",
+    "ignoredFields": "Fields ignored on import: {{fields}}",
+    "confirm_one": "Import {{count}} valid rule",
+    "confirm_other": "Import {{count}} valid rules",
+    "resultSummary_one": "{{count}} rule imported. Rejected: {{rejected}}.",
+    "resultSummary_other": "{{count}} rules imported. Rejected: {{rejected}}.",
+    "resultHint": "Review the imported rules and enable the ones that should run.",
+    "close": "Close",
+    "tableLabel": "Validation result per rule",
+    "unnamed": "Rule {{n}} (no name)",
+    "column": {
+      "rule": "Rule",
+      "status": "Status",
+      "detail": "Detail"
+    },
+    "status": {
+      "valid": "Valid",
+      "created": "Imported",
+      "rejected": "Rejected"
     }
   }
 }

@@ -1,8 +1,8 @@
 {
   "title": "OCSF governance",
-  "subtitle": "Per-organization validation policy and pipeline conformance.",
   "refresh": "Refresh",
   "loadError": "Failed to load OCSF data.",
+  "globalDefault": "global default",
   "modes": {
     "tag_and_pass": "Tag and pass",
     "quarantine": "Quarantine",
@@ -11,33 +11,117 @@
     "quarantine_hint": "Sends to quarantine (recoverable); does not dispatch.",
     "fail_closed_hint": "Drops without quarantine."
   },
-  "policies": {
-    "title": "Enforcement per organization",
-    "description": "How the pipeline treats a structurally-invalid OCSF event, per organization.",
+  "summary": {
+    "validationOn": "Validation on",
+    "validationOff": "Validation off",
+    "version": "OCSF {{version}}",
+    "globalDefault": "Global default: {{mode}}",
+    "dataAt": "Data from {{time}}",
+    "organizations_one": "{{count}} organization",
+    "organizations_other": "{{count}} organizations"
+  },
+  "validationDisabled": {
+    "title": "OCSF validation is off",
+    "body": "No event is validated: the modes below have no effect and invalid events are not measured. Mode controls stay disabled until validation is turned on in the server.",
+    "controlReason": "OCSF validation is off: the mode has no effect."
+  },
+  "table": {
+    "title": "Mode by organization",
+    "description": "What the pipeline does with an invalid OCSF event from each organization.",
+    "ariaLabel": "Organizations and OCSF validation mode",
     "columns": {
       "organization": "Organization",
-      "mode": "Enforcement mode"
+      "mode": "Effective mode",
+      "integrations": "Integrations",
+      "invalid": "Invalid {{hours}} h",
+      "changed": "Changed",
+      "action": "Action"
     },
-    "default": "global default",
-    "saved": "Policy updated.",
-    "saveError": "Failed to update the policy.",
+    "invalidHelp": "Invalid OCSF events sent to quarantine in the last {{hours}} h. Only measured in Quarantine mode with validation on: in the other modes invalid events do not go through quarantine.",
+    "explicit": "set for the organization",
+    "notMeasured": "Not measured in this mode",
+    "never": "Never changed",
+    "changedBy": "{{who}} · {{when}}",
+    "unknownActor": "author not recorded",
+    "modeSelect": "Mode of {{org}}",
+    "review": "Review change",
+    "discardDraft": "Cancel",
+    "draftLabel": "Draft for {{org}}: {{from}} → {{to}}",
+    "resetToDefault": "Back to global default",
+    "resetToDefaultFor": "Move {{org}} back to the global default",
+    "expand": "Integrations of {{org}}",
+    "openQuarantineFor_one": "Open {{count}} invalid event in quarantine for {{name}}",
+    "openQuarantineFor_other": "Open {{count}} invalid events in quarantine for {{name}}",
+    "noIntegrations": "No integrations in this organization.",
+    "integrationColumn": "Integration",
     "empty": "No organizations."
   },
-  "compliance": {
-    "title": "OCSF conformance (24h)",
-    "description": "Invalid OCSF events sent to quarantine per integration in the last 24h.",
-    "columns": {
-      "integration": "Integration",
-      "mode": "Mode",
-      "invalid": "Quarantined invalid (24h)"
+  "review": {
+    "title": "Change mode of {{org}}",
+    "change": "{{org}}: {{from}} → {{to}}",
+    "inheritedSuffix": "{{mode}} (global default)",
+    "now": "Now",
+    "next": "After",
+    "invalidCount_one": "{{count}} invalid event quarantined in the last {{hours}} h",
+    "invalidCount_other": "{{count}} invalid events quarantined in the last {{hours}} h",
+    "notMeasured": "Invalid events: not measured in the current mode",
+    "integrations_one": "{{count}} integration",
+    "integrations_other": "{{count}} integrations",
+    "failClosedWarning": "Invalid events from this organization will be dropped without quarantine and cannot be recovered.",
+    "confirm": "Apply change"
+  },
+  "reset": {
+    "title": "Move {{org}} back to the global default",
+    "description": "{{org}} stops having its own mode and follows the global default: {{mode}}.",
+    "current": "Current mode: {{mode}}.",
+    "confirm": "Back to global default"
+  },
+  "feedback": {
+    "changed": "{{org}}: mode changed to {{mode}}.",
+    "reset": "{{org}}: back to the global default ({{mode}}).",
+    "undo": "Undo",
+    "undone": "{{org}}: change undone.",
+    "saveError": "Could not change the mode of {{org}}: {{message}}",
+    "undoError": "Could not undo for {{org}}: {{message}}"
+  },
+  "bulk": {
+    "selected_one": "{{count}} organization selected",
+    "selected_other": "{{count}} organizations selected",
+    "applyMode": "Apply mode…",
+    "resetToDefault": "Back to global default",
+    "openQuarantine": "Open quarantine of affected",
+    "quarantineNone": "No selected integration has measured invalid events.",
+    "quarantineMany": "Quarantine filters one integration at a time: open each one from the organization row.",
+    "needsQuarantineRead": "Requires quarantine read permission.",
+    "itemsLabel": "Organizations",
+    "moreItems_one": "and {{count}} more",
+    "moreItems_other": "and {{count}} more",
+    "apply": {
+      "title_one": "Apply mode to {{count}} organization",
+      "title_other": "Apply mode to {{count}} organizations",
+      "modeLabel": "New mode",
+      "item": "{{org}}: {{from}} → {{to}}",
+      "unchanged": "{{org}}: already in {{mode}}",
+      "invalidSum_one": "Measured invalid events ({{hours}} h): {{count}}",
+      "invalidSum_other": "Measured invalid events ({{hours}} h): {{count}}",
+      "notMeasured_one": "{{count}} organization not measured in its current mode.",
+      "notMeasured_other": "{{count}} organizations not measured in their current mode.",
+      "typedPhrase": "DROP",
+      "confirm": "Apply"
     },
-    "empty": "No integrations.",
-    "status": {
-      "enabled": "OCSF validation on",
-      "disabled": "OCSF validation off",
-      "disabledHint": "Validation is off. The counts reflect only what was already quarantined.",
-      "version": "OCSF version: {{version}}",
-      "globalDefault": "Global default: {{mode}}"
+    "reset": {
+      "title_one": "Move {{count}} organization back to the global default",
+      "title_other": "Move {{count}} organizations back to the global default",
+      "description": "The organizations below will follow the global default: {{mode}}.",
+      "confirm": "Back to global default"
+    },
+    "results": {
+      "applied_one": "{{count}} organization changed.",
+      "applied_other": "{{count}} organizations changed.",
+      "unchanged_one": "{{count}} was already set.",
+      "unchanged_other": "{{count}} were already set.",
+      "failed_one": "{{count}} failed.",
+      "failed_other": "{{count}} failed."
     }
   }
 }

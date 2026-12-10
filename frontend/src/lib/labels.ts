@@ -7,9 +7,10 @@
  * O rótulo é CHAVE, não texto. Este módulo não tem contexto de React, então
  * texto fixo aqui saía em português com o resto da UI em inglês — era o que
  * acontecia em /integrations: a página toda em inglês e os selos de status em
- * português. Mesmo padrão do `labelKey` em `severity.tsx` e do
- * `BREAKER_LABEL_KEY` em DestinationHealthGrid: o mapa devolve a chave, o
- * componente resolve com `useTranslation`.
+ * português. Mesmo padrão do `labelKey` em `severity.tsx` e do rótulo do
+ * disjuntor na tabela de destinos (`DestinationsTable` em
+ * components/health/PipelineTables.tsx, chave `pipelineHealthPage.breaker.*`):
+ * o mapa devolve a chave, o componente resolve com `useTranslation`.
  *
  * As chaves vêm prefixadas com o namespace (`common:`) porque quem chama vive
  * em outro (`integrations`): sem o prefixo a chave resolveria contra o catálogo

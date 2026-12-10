@@ -14,7 +14,7 @@
  */
 
 import type React from "react"
-import { memo, useState, useRef, useCallback, useId, useEffect } from "react"
+import { memo, useState, useRef, useCallback, useId, useEffect, useMemo } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
@@ -49,6 +49,13 @@ interface JMESPathInputProps {
   disabled?: boolean
   /** Nome acessível quando não há `label` visível (linhas repetidas de um construtor). */
   "aria-label"?: string
+  /** id de um texto de apoio externo (aviso) a associar ao campo. */
+  describedBy?: string
+  /** Marca o campo como inválido sem mensagem própria (o aviso vem de fora). */
+  invalid?: boolean
+  "data-testid"?: string
+  /** Máximo de sugestões exibidas de uma vez (catálogos grandes). Padrão 80. */
+  maxSuggestions?: number
 }
 
 const JMESPathInputInner: React.FC<JMESPathInputProps> = ({
@@ -67,6 +74,10 @@ const JMESPathInputInner: React.FC<JMESPathInputProps> = ({
   onBlur,
   disabled,
   "aria-label": ariaLabel,
+  describedBy,
+  invalid = false,
+  "data-testid": testId,
+  maxSuggestions = 80,
 }) => {
   const { t } = useTranslation("mappings")
   const autoId = useId()
@@ -84,9 +95,19 @@ const JMESPathInputInner: React.FC<JMESPathInputProps> = ({
   const portalRef = useRef<HTMLUListElement>(null)
   const [portalStyle, setPortalStyle] = useState<React.CSSProperties>({})
 
-  const filtered = suggestions.filter(
-    (s) => s.toLowerCase().includes(value.toLowerCase()) && s !== value,
-  )
+  // Memo: com o catálogo OCSF (~400 caminhos) o filtro rodava a cada render da
+  // linha. O teto evita montar centenas de opções de uma vez.
+  const filtered = useMemo(() => {
+    const q = value.toLowerCase()
+    const out: string[] = []
+    for (const s of suggestions) {
+      if (s !== value && s.toLowerCase().includes(q)) {
+        out.push(s)
+        if (out.length >= maxSuggestions) break
+      }
+    }
+    return out
+  }, [suggestions, value, maxSuggestions])
 
   const showDropdown = open && filtered.length > 0
 
@@ -243,20 +264,21 @@ const JMESPathInputInner: React.FC<JMESPathInputProps> = ({
           aria-autocomplete="list"
           aria-controls={showDropdown ? listboxId : undefined}
           aria-activedescendant={activeOptionId}
-          aria-invalid={error ? "true" : "false"}
-          aria-describedby={errorId}
+          aria-invalid={error || invalid ? "true" : "false"}
+          aria-describedby={[errorId, describedBy].filter(Boolean).join(" ") || undefined}
           aria-label={ariaLabel}
+          data-testid={testId}
           className={cn(
             "w-full h-9 px-3 text-sm rounded-md border border-border bg-surface text-text placeholder:text-text-tertiary",
             "transition-colors focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20",
-            error && "border-danger-500",
+            (error || invalid) && "border-danger-500",
             inputClassName,
           )}
         />
       </div>
 
       {error ? (
-        <p id={errorId} role="alert" className="mt-1 text-xs text-danger-500">
+        <p id={errorId} className="mt-1 text-xs text-danger-600">
           {error}
         </p>
       ) : (

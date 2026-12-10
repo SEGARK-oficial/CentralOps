@@ -67,3 +67,33 @@ describe("useBulkSelection — escopo", () => {
     expect(result.current.isSelected(2)).toBe(true)
   })
 })
+
+describe("useBulkSelection — poda do que deixou de existir", () => {
+  it("com existingItems, id que sumiu da lista sai da seleção; 'fora do filtro' continua", () => {
+    const { result, rerender } = renderHook(
+      ({ existing }) => useBulkSelection<Item>({ visibleItems: all.slice(0, 2), scopeItems: all.slice(0, 2), existingItems: existing, getId }),
+      { initialProps: { existing: all as Item[] | null } },
+    )
+    act(() => result.current.setSelection(["a", "c"]))
+    // "c" existe mas está fora do filtro: continua.
+    expect([...result.current.selected]).toEqual(["a", "c"])
+    expect(result.current.outOfScopeCount).toBe(1)
+
+    // "c" foi excluída (aqui ou por outro operador): sai.
+    rerender({ existing: all.filter((i) => i.id !== "c") })
+    expect([...result.current.selected]).toEqual(["a"])
+    expect(result.current.outOfScopeCount).toBe(0)
+  })
+
+  it("existingItems null (carregando) não poda; setSelection com id inexistente é podado", () => {
+    const { result, rerender } = renderHook(
+      ({ existing }) => useBulkSelection<Item>({ visibleItems: [], existingItems: existing, getId, initialSelected: ["a", "z"] }),
+      { initialProps: { existing: null as Item[] | null } },
+    )
+    expect([...result.current.selected]).toEqual(["a", "z"])
+    rerender({ existing: all })
+    expect([...result.current.selected]).toEqual(["a"])
+    act(() => result.current.setSelection(["b", "fantasma"]))
+    expect([...result.current.selected]).toEqual(["b"])
+  })
+})

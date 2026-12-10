@@ -67,6 +67,12 @@ export interface BulkActionBarProps {
   contextLabel?: string
   /** Selecionados fora do filtro/página atual → "N fora do filtro". */
   outOfScopeCount?: number
+  /**
+   * Texto próprio (já traduzido e pluralizado) para `outOfScopeCount`, quando
+   * "fora do filtro" não descreve o caso — ex.: lista paginada no servidor em
+   * que a seleção é sempre do filtro atual, mas parte está em outras páginas.
+   */
+  outOfScopeLabel?: string
   /** Oferece "Selecionar todas as {total}" quando `total > count`. */
   selectAll?: {
     total: number
@@ -125,6 +131,7 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
   selectionLabel,
   contextLabel,
   outOfScopeCount = 0,
+  outOfScopeLabel,
   selectAll,
   actions,
   children,
@@ -163,7 +170,7 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
           {outOfScopeCount > 0 && (
             <span className="font-normal text-primary-700" data-testid={`${dataTestId}-out-of-scope`}>
               {" · "}
-              {t("bulkActionBar.outOfScope", { count: outOfScopeCount })}
+              {outOfScopeLabel ?? t("bulkActionBar.outOfScope", { count: outOfScopeCount })}
             </span>
           )}
         </span>

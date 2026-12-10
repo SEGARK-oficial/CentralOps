@@ -50,6 +50,8 @@
     "selectAllCapped": "Foram selecionados os {{count}} itens mais recentes (de {{total}}). Refine os filtros para operar sobre o restante.",
     "selectAllFromFilter_one": "{{count}} item selecionado pelos filtros atuais.",
     "selectAllFromFilter_other": "{{count}} itens selecionados pelos filtros atuais.",
+    "outOfPage_one": "{{count}} em outra página deste filtro",
+    "outOfPage_other": "{{count}} em outras páginas deste filtro",
     "reprocessSelected": "Reprocessar selecionados",
     "discardSelected": "Descartar selecionados",
     "discardSuccess_one": "{{count}} entrada descartada.",
@@ -72,6 +74,8 @@
       "title_one": "Descartar {{count}} entrada?",
       "title_other": "Descartar {{count}} entradas?",
       "irreversibleWarning": "Ação irreversível. As entradas saem da fila de quarentena para sempre.",
+      "includesOutOfPage_one": "Inclui {{count}} entrada que não está nesta página (mesmo filtro).",
+      "includesOutOfPage_other": "Inclui {{count}} entradas que não estão nesta página (mesmo filtro).",
       "typeToConfirmPrefix": "Digite",
       "typeToConfirmSuffix": "para confirmar:",
       "typedConfirmAriaLabel": "Confirmação textual de descarte em massa",
@@ -82,5 +86,9 @@
       "title_other": "Reprocessar {{count}} entradas?",
       "description": "Revalida em segundo plano. Quem passar vai aos destinos; quem falhar fica na quarentena."
     }
+  },
+  "filters": {
+    "integration": "Integração: {{name}}",
+    "clearIntegration": "Remover filtro da integração {{name}}"
   }
 }

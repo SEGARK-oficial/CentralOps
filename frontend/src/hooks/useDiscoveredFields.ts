@@ -14,7 +14,7 @@
  * — a UI cai para input texto livre sem travar.
  */
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { getDiscoveredFields, type DiscoveredField } from "@/services/api"
 
 interface UseDiscoveredFieldsReturn {
@@ -53,7 +53,8 @@ export function useDiscoveredFields(mappingId: string | undefined): UseDiscovere
     return () => controller.abort()
   }, [mappingId])
 
-  const fields = discovered.map((f) => f.path)
+  // Memo: um array novo por render invalidava o memo de todas as linhas do editor.
+  const fields = useMemo(() => discovered.map((f) => f.path), [discovered])
 
   return { fields, discovered, isLoading }
 }

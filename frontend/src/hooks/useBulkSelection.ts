@@ -12,6 +12,8 @@
  * - A seleção persiste IDs entre filtros e páginas (intencional): o que sai
  *   da vista continua selecionado e é contado em `outOfScopeCount`, para a
  *   `BulkActionBar` avisar "2 fora do filtro" em vez de agir às cegas.
+ * - Com `existingItems`, o que deixou de EXISTIR é podado da seleção — "fora
+ *   do filtro" continua selecionado; "excluído" não.
  *
  * O hook retorna `headerCheckboxState`:
  *   - 'checked'        — todos os visíveis selecionáveis estão selecionados
@@ -32,7 +34,7 @@
  *   bulk.setSelection(result.failed.map((f) => f.id))
  */
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Selectability } from "@/components/ui/DataTable/selection"
 
 export type HeaderCheckboxState = "unchecked" | "checked" | "indeterminate"
@@ -51,6 +53,14 @@ export interface UseBulkSelectionOptions<T, Id extends string | number = string>
    * Usado para `outOfScopeCount`. Padrão: `visibleItems`.
    */
   scopeItems?: T[]
+  /**
+   * Universo do que EXISTE (lista inteira carregada, client-side). Quando
+   * informado, ids selecionados que não estão nele (excluídos aqui ou por
+   * outro operador) são PODADOS da seleção a cada mudança — não são contados
+   * nem enviados num lote. `null`/ausente = não poda (ex.: ainda carregando,
+   * ou lista paginada no servidor, em que o universo não é conhecido).
+   */
+  existingItems?: T[] | null
   /** Seleção inicial (ex.: restaurada da URL). */
   initialSelected?: Iterable<Id>
 }
@@ -98,9 +108,24 @@ const isTrue = (s: Selectability) => s === true
 export function useBulkSelection<T, Id extends string | number = string>(
   opts: UseBulkSelectionOptions<T, Id>,
 ): UseBulkSelectionResult<T, Id> {
-  const { visibleItems, getId, isSelectable, scopeItems, initialSelected } = opts
+  const { visibleItems, getId, isSelectable, scopeItems, existingItems, initialSelected } = opts
 
   const [selected, setSelected] = useState<Set<Id>>(() => new Set(initialSelected ?? []))
+
+  // Poda: o que deixou de existir sai da seleção (mesma identidade se nada saiu).
+  useEffect(() => {
+    if (!existingItems) return
+    const exists = new Set(existingItems.map(getId))
+    setSelected((prev) => {
+      let removed = false
+      const next = new Set<Id>()
+      for (const id of prev) {
+        if (exists.has(id)) next.add(id)
+        else removed = true
+      }
+      return removed ? next : prev
+    })
+  }, [existingItems, getId, selected])
 
   // IDs of currently-visible-AND-selectable items.
   const visibleSelectableIds = useMemo(() => {

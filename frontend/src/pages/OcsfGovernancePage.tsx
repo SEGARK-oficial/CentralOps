@@ -1,10 +1,19 @@
-"use client"
-
+/**
+ * /admin/ocsf — Governança OCSF.
+ *
+ * Tarefa: o admin decide, por organização, o que o pipeline faz com evento
+ * OCSF inválido, olhando quantos inválidos cada organização gera, e sai
+ * sabendo o que mudou, para quem e por quem.
+ *
+ * Uma tabela por organização (evidência + decisão na mesma linha), mudança só
+ * por rascunho + revisão, "Voltar ao padrão global", lote e "Não medido neste
+ * modo" no lugar de um zero que não é medição.
+ */
 import type React from "react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { RefreshCcwIcon, ShieldCheckIcon } from "lucide-react"
-import { Badge } from "@/components/ui/Badge/Badge"
+import { BulkActionBar } from "@/components/ui/BulkActionBar/BulkActionBar"
 import { Button } from "@/components/ui/Button/Button"
 import { Card } from "@/components/ui/Card/Card"
 import { EmptyState } from "@/components/ui/EmptyState/EmptyState"
@@ -12,223 +21,204 @@ import { ErrorState } from "@/components/ui/ErrorState"
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner/LoadingSpinner"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { PageHeader } from "@/components/ui/PageHeader/PageHeader"
-import { Select } from "@/components/ui/Select/Select"
+import { OcsfOrgTable } from "@/components/ocsf/OcsfOrgTable"
+import { DEFAULT_WINDOW_HOURS, buildOrgRows, type OcsfOrgRow } from "@/components/ocsf/ocsfModel"
+import { useOcsfBulkActions } from "@/components/ocsf/useOcsfBulkActions"
+import { useOcsfPolicyActions } from "@/components/ocsf/useOcsfPolicyActions"
+import { useAsyncResource } from "@/hooks/useAsyncResource"
+import { useBulkSelection } from "@/hooks/useBulkSelection"
+import { usePermission } from "@/hooks/usePermission"
+import { formatDateTime } from "@/lib/intl"
 import * as api from "@/services/api"
-import type { OcsfCompliance, OcsfEnforcementMode, OcsfPolicy } from "@/types"
+import type { OcsfEnforcementMode } from "@/types"
 
-const MODES: OcsfEnforcementMode[] = ["tag_and_pass", "quarantine", "fail_closed"]
-
-const MODE_BADGE: Record<OcsfEnforcementMode, "default" | "warning" | "danger"> = {
-  tag_and_pass: "default",
-  quarantine: "warning",
-  fail_closed: "danger",
-}
+const timeOpts = { hour: "2-digit", minute: "2-digit", second: "2-digit" } as const
+const VALIDATION_OFF_ID = "ocsf-validation-off"
 
 export const OcsfGovernancePage: React.FC = () => {
   const { t } = useTranslation("ocsf")
+  const canOpenQuarantine = usePermission("quarantine.read")
 
-  const [policies, setPolicies] = useState<OcsfPolicy[]>([])
-  const [compliance, setCompliance] = useState<OcsfCompliance | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [savingOrgId, setSavingOrgId] = useState<number | null>(null)
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null)
-
-  const modeLabel = useCallback((m: OcsfEnforcementMode) => t(`modes.${m}`), [t])
-  const modeOptions = useMemo(
-    () => MODES.map((m) => ({ value: m, label: modeLabel(m) })),
-    [modeLabel],
+  const policies = useAsyncResource((signal) => api.listOcsfPolicies({ signal }), [])
+  const compliance = useAsyncResource(
+    (signal) => api.getOcsfCompliance({ groupBy: "organization", sort: "invalid_desc" }, { signal }),
+    [],
   )
 
-  const load = useCallback(async () => {
-    setIsLoading(true)
-    setError(null)
-    try {
-      const [pol, comp] = await Promise.all([api.listOcsfPolicies(), api.getOcsfCompliance()])
-      setPolicies(pol)
-      setCompliance(comp)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("loadError"))
-    } finally {
-      setIsLoading(false)
-    }
-  }, [t])
+  const refreshAll = useCallback(() => {
+    void policies.refetch()
+    void compliance.refetch()
+  }, [compliance, policies])
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  const comp = compliance.data
+  const validationEnabled = comp?.validation_enabled ?? true
+  const globalDefault: OcsfEnforcementMode = comp?.global_default ?? "tag_and_pass"
+  const windowHours = comp?.window_hours ?? DEFAULT_WINDOW_HOURS
 
-  const handleModeChange = useCallback(
-    async (orgId: number, mode: OcsfEnforcementMode) => {
-      setSavingOrgId(orgId)
-      setFeedback(null)
-      try {
-        const updated = await api.setOcsfPolicy(orgId, mode)
-        setPolicies((prev) =>
-          prev.map((p) => (p.organization_id === orgId ? updated : p)),
-        )
-        setFeedback({ type: "success", message: t("policies.saved") })
-      } catch {
-        setFeedback({ type: "error", message: t("policies.saveError") })
-      } finally {
-        setSavingOrgId(null)
-      }
-    },
-    [t],
+  const rows = useMemo(() => buildOrgRows(policies.data ?? [], comp), [comp, policies.data])
+  const rowsById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows])
+
+  // ── Rascunhos (o select nunca grava direto) ───────────────────────────────
+  const [drafts, setDrafts] = useState<Map<number, OcsfEnforcementMode>>(() => new Map())
+  const setDraft = useCallback((orgId: number, mode: OcsfEnforcementMode | null) => {
+    setDrafts((prev) => {
+      const next = new Map(prev)
+      if (mode == null) next.delete(orgId)
+      else next.set(orgId, mode)
+      return next
+    })
+  }, [])
+  const clearDraft = useCallback((orgId: number) => setDraft(orgId, null), [setDraft])
+
+  const single = useOcsfPolicyActions({ globalDefault, windowHours, onSaved: refreshAll, clearDraft })
+
+  // ── Linhas expandidas ─────────────────────────────────────────────────────
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
+  const toggleExpanded = useCallback((row: OcsfOrgRow) => {
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(row.id)) next.delete(row.id)
+      else next.add(row.id)
+      return next
+    })
+  }, [])
+
+  // ── Seleção e lote ────────────────────────────────────────────────────────
+  const getId = useCallback((r: OcsfOrgRow) => r.id, [])
+  const bulk = useBulkSelection<OcsfOrgRow, number>({ visibleItems: rows, getId })
+  const selectedRows = useMemo(
+    () => [...bulk.selected].map((id) => rowsById.get(id)).filter((r): r is OcsfOrgRow => r != null),
+    [bulk.selected, rowsById],
   )
+  const { setSelection } = bulk
+  const keepSelected = useCallback((ids: number[]) => setSelection(ids), [setSelection])
+  const bulkActions = useOcsfBulkActions({
+    selectedRows,
+    rowsById,
+    validationEnabled,
+    globalDefault,
+    windowHours,
+    canOpenQuarantine,
+    keepSelected,
+    onDone: refreshAll,
+  })
+  const selection = { ...bulk.tableSelection, getRowLabel: (r: OcsfOrgRow) => r.name }
+
+  const isInitialLoading = (policies.isInitialLoading || compliance.isInitialLoading) && !(policies.data && comp)
+  const isRefreshing = policies.isRefreshing || compliance.isRefreshing
+  const loadError = policies.error ?? compliance.error
+  const hasData = policies.data != null && comp != null
+  const dataTime = comp?.generated_at ? formatDateTime(comp.generated_at, timeOpts) : null
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("title")}
-        description={t("subtitle")}
         actions={
-          <Button variant="secondary" leftIcon={<RefreshCcwIcon size={16} />} onClick={() => void load()}>
-            {t("refresh")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            {dataTime && (
+              <p className="text-xs text-text-tertiary" data-testid="ocsf-data-time">
+                {t("summary.dataAt", { time: dataTime })}
+              </p>
+            )}
+            <Button
+              variant="secondary"
+              leftIcon={<RefreshCcwIcon size={16} />}
+              loading={isRefreshing}
+              onClick={refreshAll}
+              data-testid="ocsf-refresh"
+            >
+              {t("refresh")}
+            </Button>
+          </div>
         }
       />
 
-      {feedback && (
-        <Notice variant={feedback.type === "success" ? "success" : "danger"} live={feedback.type === "error" ? "assertive" : undefined}>
-          {feedback.message}
-        </Notice>
-      )}
-
-      {isLoading ? (
+      {isInitialLoading ? (
         <div className="flex justify-center py-12">
           <LoadingSpinner />
         </div>
-      ) : error ? (
-        // Pilar 4: antes o Notice de erro (sem retry) ficava empilhado ACIMA
-        // dos EmptyState de compliance/políticas — mensagem enganosa
-        // ("nenhuma política"), sem jeito de tentar de novo por ali.
-        <ErrorState title={t("loadError")} message={error} onRetry={() => void load()} />
+      ) : !hasData ? (
+        <ErrorState title={t("loadError")} message={loadError?.message ?? t("loadError")} onRetry={refreshAll} />
       ) : (
         <>
-          {/* Compliance summary + table */}
+          {!validationEnabled && (
+            <Notice variant="warning" title={t("validationDisabled.title")} id={VALIDATION_OFF_ID} data-testid="ocsf-validation-off">
+              {t("validationDisabled.body")}
+            </Notice>
+          )}
+
+          {loadError && (
+            // Atualização falhou com dados na tela: mantém a tabela e avisa.
+            <Notice variant="warning" data-testid="ocsf-refresh-error">
+              {t("loadError")} {loadError.message}
+            </Notice>
+          )}
+
+          {single.feedback}
+          {bulkActions.notice}
+
+          <p className="flex flex-wrap items-center gap-x-2 text-sm text-text-secondary" data-testid="ocsf-summary">
+            <span>{validationEnabled ? t("summary.validationOn") : t("summary.validationOff")}</span>
+            <span aria-hidden="true">·</span>
+            <span>{t("summary.version", { version: comp.ocsf_version })}</span>
+            <span aria-hidden="true">·</span>
+            <span data-testid="ocsf-global-default">{t("summary.globalDefault", { mode: t(`modes.${globalDefault}`) })}</span>
+            <span aria-hidden="true">·</span>
+            <span>{t("summary.organizations", { count: rows.length })}</span>
+          </p>
+
           <Card>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <section aria-labelledby="ocsf-table-heading" className="space-y-3">
               <div>
-                <h2 className="text-lg font-semibold text-text">{t("compliance.title")}</h2>
-                <p className="text-sm text-text-secondary">{t("compliance.description")}</p>
+                <h2 id="ocsf-table-heading" className="text-lg font-semibold text-text">
+                  {t("table.title")}
+                </h2>
+                <p className="text-sm text-text-secondary">{t("table.description")}</p>
               </div>
-              {compliance && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={compliance.validation_enabled ? "success" : "outline"} dot>
-                    {compliance.validation_enabled
-                      ? t("compliance.status.enabled")
-                      : t("compliance.status.disabled")}
-                  </Badge>
-                  <Badge variant="outline">
-                    {t("compliance.status.version", { version: compliance.ocsf_version })}
-                  </Badge>
-                  <Badge variant={MODE_BADGE[compliance.global_default]}>
-                    {t("compliance.status.globalDefault", { mode: modeLabel(compliance.global_default) })}
-                  </Badge>
+
+              {bulk.selected.size > 0 && (
+                <div className="sticky top-2 z-20">
+                  <BulkActionBar
+                    count={selectedRows.length}
+                    selectionLabel={t("bulk.selected", { count: selectedRows.length })}
+                    outOfScopeCount={bulk.outOfScopeCount}
+                    actions={bulkActions.actions}
+                    onClear={bulk.clearSelection}
+                  />
                 </div>
               )}
-            </div>
 
-            {compliance && !compliance.validation_enabled && (
-              <Notice variant="info" className="mb-4">
-                {t("compliance.status.disabledHint")}
-              </Notice>
-            )}
-
-            {!compliance || compliance.items.length === 0 ? (
-              <EmptyState icon={<ShieldCheckIcon size={28} />} title={t("compliance.empty")} />
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-text-secondary">
-                      <th className="py-2 pr-4 font-medium">{t("compliance.columns.integration")}</th>
-                      <th className="py-2 pr-4 font-medium">{t("compliance.columns.mode")}</th>
-                      <th className="py-2 pr-4 font-medium text-right">{t("compliance.columns.invalid")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {compliance.items.map((it) => (
-                      <tr key={it.integration_id} className="border-b border-border/60">
-                        <td className="py-2 pr-4 text-text">
-                          {it.integration_name ?? `#${it.integration_id}`}
-                        </td>
-                        <td className="py-2 pr-4">
-                          <Badge variant={MODE_BADGE[it.enforcement_mode]} size="sm">
-                            {modeLabel(it.enforcement_mode)}
-                          </Badge>
-                        </td>
-                        <td className="py-2 pr-4 text-right tabular-nums">
-                          {it.invalid_quarantined_24h > 0 ? (
-                            <Badge variant="danger" size="sm">
-                              {it.invalid_quarantined_24h}
-                            </Badge>
-                          ) : (
-                            <span className="text-text-secondary">0</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
-
-          {/* Per-org enforcement policy */}
-          <Card>
-            <div className="mb-4">
-              <h2 className="text-lg font-semibold text-text">{t("policies.title")}</h2>
-              <p className="text-sm text-text-secondary">{t("policies.description")}</p>
-            </div>
-
-            {policies.length === 0 ? (
-              <EmptyState icon={<ShieldCheckIcon size={28} />} title={t("policies.empty")} />
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-text-secondary">
-                      <th className="py-2 pr-4 font-medium">{t("policies.columns.organization")}</th>
-                      <th className="py-2 pr-4 font-medium">{t("policies.columns.mode")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {policies.map((p) => (
-                      <tr key={p.organization_id} className="border-b border-border/60">
-                        <td className="py-2 pr-4">
-                          <span className="text-text">
-                            {p.organization_name ?? `#${p.organization_id}`}
-                          </span>
-                          {p.is_default && (
-                            <Badge variant="outline" size="sm" className="ml-2">
-                              {t("policies.default")}
-                            </Badge>
-                          )}
-                        </td>
-                        <td className="py-2 pr-4">
-                          <Select
-                            options={modeOptions}
-                            value={p.enforcement_mode}
-                            disabled={savingOrgId === p.organization_id}
-                            size="sm"
-                            aria-label={t("policies.columns.mode")}
-                            data-testid={`ocsf-mode-${p.organization_id}`}
-                            onChange={(value) =>
-                              void handleModeChange(p.organization_id, value as OcsfEnforcementMode)
-                            }
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+              {rows.length === 0 ? (
+                <EmptyState icon={<ShieldCheckIcon size={28} />} title={t("table.empty")} />
+              ) : (
+                <OcsfOrgTable
+                  rows={rows}
+                  validationEnabled={validationEnabled}
+                  windowHours={windowHours}
+                  drafts={drafts}
+                  onDraftChange={(row, mode) => setDraft(row.id, mode)}
+                  onReview={(row) => {
+                    const to = drafts.get(row.id)
+                    if (to) single.requestChange(row, to)
+                  }}
+                  onReset={single.requestReset}
+                  selection={selection}
+                  expanded={expanded}
+                  onToggleExpanded={toggleExpanded}
+                  refreshing={isRefreshing}
+                  savingOrgId={single.savingOrgId}
+                  canOpenQuarantine={canOpenQuarantine}
+                  disabledReasonId={validationEnabled ? undefined : VALIDATION_OFF_ID}
+                />
+              )}
+            </section>
           </Card>
         </>
       )}
+
+      {single.dialog}
+      {bulkActions.dialog}
     </div>
   )
 }

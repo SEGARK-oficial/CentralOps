@@ -104,6 +104,53 @@ describe("useAsyncResource — carga inicial vs. atualização", () => {
     await waitFor(() => expect(result.current.data).toBe("x"))
   })
 
+  it("atualização do MESMO recurso que falha: dado continua das deps atuais (currentData mantém)", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(["linha"]).mockRejectedValueOnce(new Error("503"))
+    const { result } = renderHook(() => useAsyncResource(fetcher, ["f1"]))
+    await waitFor(() => expect(result.current.isDataForCurrentDeps).toBe(true))
+    await act(async () => {
+      await result.current.refetch()
+    })
+    expect(result.current.error?.message).toBe("503")
+    expect(result.current.isDataForCurrentDeps).toBe(true)
+    expect(result.current.currentData).toEqual(["linha"])
+    expect(result.current.lastUpdatedAt).not.toBeNull()
+  })
+
+  it("deps mudaram e a carga nova FALHOU: o dado anterior não é exibido como do filtro novo", async () => {
+    const pending = deferred<string[]>()
+    const fetcher = vi.fn((filter: string) => (filter === "abertas" ? Promise.resolve(["do-filtro-abertas"]) : pending.promise))
+    const { result, rerender } = renderHook(({ filter }) => useAsyncResource(() => fetcher(filter), [filter]), {
+      initialProps: { filter: "abertas" },
+    })
+    await waitFor(() => expect(result.current.currentData).toEqual(["do-filtro-abertas"]))
+
+    rerender({ filter: "encerradas" })
+    // Em voo: o anterior fica na tela (sem piscar), mas já não é "das deps atuais".
+    expect(result.current.isDataForCurrentDeps).toBe(false)
+    expect(result.current.isRefreshing).toBe(true)
+    expect(result.current.currentData).toEqual(["do-filtro-abertas"])
+
+    await act(async () => pending.reject(new Error("503")))
+    expect(result.current.error?.message).toBe("503")
+    expect(result.current.isDataForCurrentDeps).toBe(false)
+    expect(result.current.currentData).toBeNull()
+    // `data` cru continua lá para quem precisar (ex.: diagnóstico), mas a tela usa `currentData`.
+    expect(result.current.data).toEqual(["do-filtro-abertas"])
+  })
+
+  it("erro das deps antigas não vale para as novas (é limpo ao trocar)", async () => {
+    const next = deferred<string>()
+    const fetcher = vi.fn((id: number) => (id === 1 ? Promise.reject(new Error("falhou-1")) : next.promise))
+    const { result, rerender } = renderHook(({ id }) => useAsyncResource(() => fetcher(id), [id]), { initialProps: { id: 1 } })
+    await waitFor(() => expect(result.current.error?.message).toBe("falhou-1"))
+    rerender({ id: 2 })
+    expect(result.current.error).toBeNull()
+    await act(async () => next.resolve("ok-2"))
+    expect(result.current.currentData).toBe("ok-2")
+    expect(result.current.isDataForCurrentDeps).toBe(true)
+  })
+
   it("enabled=false não carrega", () => {
     const fetcher = vi.fn(async () => 1)
     const { result } = renderHook(() => useAsyncResource(fetcher, [], { enabled: false }))

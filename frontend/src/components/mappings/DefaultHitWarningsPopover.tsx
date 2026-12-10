@@ -12,10 +12,12 @@ import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 import type { DryRunDefaultHitWarning } from "@/types"
 import { Button } from "@/components/ui/Button/Button"
+import { TruncatedText } from "@/components/ui/TruncatedText/TruncatedText"
 
 interface DefaultHitWarningsPopoverProps {
   warnings: DryRunDefaultHitWarning[]
-  onMarkIntentional: (target: string) => void
+  /** Ausente em modo leitura: marcar é uma edição do rascunho. */
+  onMarkIntentional?: (target: string) => void
   onClose: () => void
   className?: string
 }
@@ -93,7 +95,7 @@ export const DefaultHitWarningsPopover: React.FC<DefaultHitWarningsPopoverProps>
 
       {/* Descrição */}
       <p className="text-xs text-text-secondary">
-        {t("defaultHitWarnings.description")}
+        {onMarkIntentional ? t("defaultHitWarnings.description") : t("defaultHitWarnings.descriptionView")}
       </p>
 
       {/* Lista de avisos */}
@@ -108,23 +110,25 @@ export const DefaultHitWarningsPopover: React.FC<DefaultHitWarningsPopoverProps>
               className="flex items-center justify-between gap-2 rounded-md border border-warning-100 bg-warning-50 px-3 py-2"
             >
               <div className="flex flex-col gap-0.5 min-w-0">
-                <span className="font-mono text-xs text-text font-medium truncate" title={w.target}>
-                  {w.target}
-                </span>
+                <TruncatedText text={w.target} mono className="text-xs font-medium text-text" />
+
                 <span className="text-xs text-text-tertiary">
                   {t("defaultHitWarnings.hitRatio", { hitCount: w.hit_count, sampleSize: w.sample_size })}
                 </span>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => onMarkIntentional(w.target)}
-                data-testid={`mark-intentional-${w.target}`}
-                className="shrink-0"
-              >
-                {t("defaultHitWarnings.markIntentional")}
-              </Button>
+              {onMarkIntentional && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => onMarkIntentional(w.target)}
+                  data-testid={`mark-intentional-${w.target}`}
+                  aria-label={t("defaultHitWarnings.markIntentionalAriaLabel", { target: w.target })}
+                  className="shrink-0"
+                >
+                  {t("defaultHitWarnings.markIntentional")}
+                </Button>
+              )}
             </li>
           ))}
         </ul>

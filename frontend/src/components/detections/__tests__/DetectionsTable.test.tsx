@@ -1,9 +1,9 @@
 /**
- * DetectionsTable — R2-5.3 (migração para DataTable com renderMobileCard).
- * Cobre: layout único por breakpoint, aria-describedby do cartão mobile
- * (item BAIXA), e a tabela desktop com o botão de regra.
+ * DetectionsTable — layout por breakpoint, alvo do detalhe, coluna de
+ * organização, status neutro com rótulo e datas com fuso (revisão de UI/UX,
+ * Detecções: achados 1, 2, 5, 9, 10).
  */
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen, fireEvent, within } from "@testing-library/react"
 import { DetectionsTable } from "@/components/detections/DetectionsTable"
 import type { DetectionRead } from "@/types"
 
@@ -11,6 +11,7 @@ function makeDetection(overrides: Partial<DetectionRead> = {}): DetectionRead {
   return {
     id: 1,
     organization_id: 10,
+    organization_name: "Acme Bank",
     source: "scheduled_query",
     rule_id: "rule-001",
     rule_name: "Brute Force Detectado",
@@ -44,19 +45,16 @@ function mockDesktopViewport(): () => void {
 }
 
 describe("DetectionsTable — layout mobile (padrão em jsdom)", () => {
-  it("renderiza cartão com nome acessível pelo título e descrição pelo resto (aria-describedby)", () => {
+  it("cartão: nome acessível pelo título; organização, fonte e status na descrição", () => {
     const onRowClick = vi.fn()
     render(<DetectionsTable detections={[makeDetection()]} onRowClick={onRowClick} />)
 
     const card = screen.getByRole("button", { name: "Brute Force Detectado" })
-    expect(card).toHaveAttribute("aria-describedby")
-    // A descrição referencia elementos de verdade (fonte, severidade, status,
-    // contagem) — não uma frase fixa embutida num aria-label só.
-    const describedIds = card.getAttribute("aria-describedby")!.split(" ")
-    expect(describedIds.length).toBeGreaterThanOrEqual(3)
-    for (const id of describedIds) {
-      expect(document.getElementById(id)).not.toBeNull()
-    }
+    const describedId = card.getAttribute("aria-describedby")!
+    const description = document.getElementById(describedId)!
+    expect(description).toHaveTextContent("Acme Bank")
+    expect(description).toHaveTextContent("Busca agendada")
+    expect(description).toHaveTextContent("Aberta")
 
     fireEvent.click(card)
     expect(onRowClick).toHaveBeenCalledTimes(1)
@@ -69,47 +67,100 @@ describe("DetectionsTable — layout mobile (padrão em jsdom)", () => {
 })
 
 describe("DetectionsTable — layout desktop", () => {
-  it("renderiza a tabela com o botão de regra, não o cartão", () => {
-    const restore = mockDesktopViewport()
-    try {
-      const onRowClick = vi.fn()
-      render(<DetectionsTable detections={[makeDetection()]} onRowClick={onRowClick} />)
+  let restore: () => void
+  beforeEach(() => {
+    restore = mockDesktopViewport()
+  })
+  afterEach(() => restore())
 
-      expect(screen.getByRole("table")).toBeInTheDocument()
-      const ruleButton = screen.getByRole("button", { name: /Ver detalhes da detecção Brute Force Detectado/i })
-      fireEvent.click(ruleButton)
-      expect(onRowClick).toHaveBeenCalledTimes(1)
-    } finally {
-      restore()
-    }
+  it("botão da regra tem nome único com a organização e abre o detalhe", () => {
+    const onRowClick = vi.fn()
+    render(<DetectionsTable detections={[makeDetection()]} onRowClick={onRowClick} />)
+
+    expect(screen.getByRole("table")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Ver detalhes de Brute Force Detectado — Acme Bank (#1)" }))
+    expect(onRowClick).toHaveBeenCalledTimes(1)
   })
 
-  it("mostra severidade, fonte, status e ocorrências nas colunas", () => {
-    const restore = mockDesktopViewport()
-    try {
-      render(
-        <DetectionsTable
-          detections={[makeDetection({ severity_id: 5, status: "closed", count: 7 })]}
-          onRowClick={vi.fn()}
-        />,
-      )
-      expect(screen.getByText("Crítica")).toBeInTheDocument()
-      expect(screen.getByText("Fechada")).toBeInTheDocument()
-      expect(screen.getByText("7")).toBeInTheDocument()
-    } finally {
-      restore()
-    }
+  it("mesma regra e organização em duas linhas: nomes acessíveis distintos (id)", () => {
+    render(<DetectionsTable detections={[makeDetection({ id: 1 }), makeDetection({ id: 2, dedup_key: "k2" })]} onRowClick={vi.fn()} />)
+    const names = screen.getAllByRole("button", { name: /^Ver detalhes de Brute Force Detectado — Acme Bank/ }).map((b) => b.getAttribute("aria-label"))
+    expect(names).toEqual(["Ver detalhes de Brute Force Detectado — Acme Bank (#1)", "Ver detalhes de Brute Force Detectado — Acme Bank (#2)"])
+  })
+
+  it("regra sem nome: alvo usa o id da regra ou 'Detecção #id', nunca '-'", () => {
+    render(
+      <DetectionsTable
+        detections={[makeDetection({ id: 7, rule_name: null, rule_id: null })]}
+        onRowClick={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole("button", { name: /Ver detalhes de Detecção #7/ })).toBeInTheDocument()
+    expect(screen.queryByText("-")).not.toBeInTheDocument()
+  })
+
+  it("coluna Organização mostra o nome (achado 2)", () => {
+    render(<DetectionsTable detections={[makeDetection()]} onRowClick={vi.fn()} />)
+    expect(screen.getByRole("columnheader", { name: "Organização" })).toBeInTheDocument()
+    const row = screen.getByTestId("detection-row-1")
+    expect(within(row).getByText("Acme Bank")).toBeInTheDocument()
+  })
+
+  it("fonte inflight tem rótulo (achado 9) e status 'Encerrada' com rótulo", () => {
+    render(
+      <DetectionsTable
+        detections={[makeDetection({ source: "inflight", severity_id: 5, status: "closed", count: 7 })]}
+        onRowClick={vi.fn()}
+      />,
+    )
+    expect(screen.getByText("Correlação em voo")).toBeInTheDocument()
+    expect(screen.queryByText("inflight")).not.toBeInTheDocument()
+    expect(screen.getByText("Crítica")).toBeInTheDocument()
+    expect(screen.getByText("Encerrada")).toBeInTheDocument()
+    expect(screen.getByText("7")).toBeInTheDocument()
+  })
+
+  it("status não usa a matiz de severidade (achado 10)", () => {
+    render(<DetectionsTable detections={[makeDetection({ status: "open", severity_id: 4 })]} onRowClick={vi.fn()} />)
+    const statusBadge = screen.getByText("Aberta").closest("[data-status]")!
+    expect(statusBadge.className).not.toMatch(/warning|danger|success/)
+  })
+
+  it("horário sem 'Z' é lido como UTC (achado 1)", () => {
+    render(
+      <DetectionsTable detections={[makeDetection({ last_seen: "2026-06-22T08:00:00" })]} onRowClick={vi.fn()} />,
+    )
+    const time = screen.getByTestId("detection-row-1").querySelector("time")!
+    expect(time.getAttribute("datetime")).toBe("2026-06-22T08:00:00.000Z")
+  })
+
+  it("seleção: checkbox por linha nomeado com regra e organização", () => {
+    const onChange = vi.fn()
+    render(
+      <DetectionsTable
+        detections={[makeDetection()]}
+        onRowClick={vi.fn()}
+        selection={{
+          selectedIds: new Set<number>(),
+          onChange,
+          getRowId: (d) => d.id,
+          getRowLabel: (d) => `${d.rule_name} — ${d.organization_name}`,
+        }}
+      />,
+    )
+    fireEvent.click(screen.getByRole("checkbox", { name: /Brute Force Detectado — Acme Bank/ }))
+    expect(onChange).toHaveBeenCalledWith(new Set([1]))
   })
 })
 
 describe("DetectionsTable — estados", () => {
-  it("mostra EmptyState quando não há detecções", () => {
-    render(<DetectionsTable detections={[]} onRowClick={vi.fn()} />)
-    expect(screen.getByText("Nenhuma detecção encontrada")).toBeInTheDocument()
-  })
-
-  it("mostra o skeleton de loading (role=status) em vez de esconder a lista", () => {
+  it("skeleton na carga inicial (role=status)", () => {
     render(<DetectionsTable detections={[]} loading onRowClick={vi.fn()} />)
     expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true")
+  })
+
+  it("atualização mantém as linhas (sem skeleton)", () => {
+    render(<DetectionsTable detections={[makeDetection()]} refreshing onRowClick={vi.fn()} />)
+    expect(screen.getByRole("button", { name: "Brute Force Detectado" })).toBeInTheDocument()
   })
 })

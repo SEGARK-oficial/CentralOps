@@ -31,7 +31,7 @@
  *   const [tab, setTab] = useSearchParamState("tab", enumParam(["rules", "versions"] as const, "rules"))
  */
 import { useCallback, useContext, useMemo, useRef } from "react"
-import { UNSAFE_NavigationContext, useLocation, useNavigate } from "react-router-dom"
+import { UNSAFE_DataRouterContext, UNSAFE_NavigationContext, useLocation, useNavigate } from "react-router-dom"
 
 export type HistoryMode = "replace" | "push"
 
@@ -145,7 +145,8 @@ const sameValues = (a: string[], b: string[]) => a.length === b.length && a.ever
 
 // Escritas no mesmo tick (antes do roteador re-renderizar) partem da última
 // query PENDENTE, não da `location` ainda velha — senão a 2ª apaga a 1ª.
-// Por navegador (roteador), invalidada quando a location muda de `key`.
+// Por navegador (roteador), invalidada quando a location muda de `key` — ou
+// descartada na hora se a navegação foi bloqueada (ver `setState`).
 const pendingSearch = new WeakMap<object, { key: string; search: string }>()
 
 export function useUrlState<S extends Schema>(
@@ -154,6 +155,8 @@ export function useUrlState<S extends Schema>(
   const location = useLocation()
   const navigate = useNavigate()
   const { navigator } = useContext(UNSAFE_NavigationContext)
+  // Só existe no data router (onde `useBlocker` funciona); `null` no MemoryRouter/BrowserRouter.
+  const dataRouter = useContext(UNSAFE_DataRouterContext)
   const schemaRef = useRef(schema)
   schemaRef.current = schema
   const locationRef = useRef(location)
@@ -210,13 +213,33 @@ export function useUrlState<S extends Schema>(
       if (!changed) return
       const qs = params.toString()
       const search = qs ? `?${qs}` : ""
-      pendingSearch.set(navigator, { key: loc.key, search })
+      const entry = { key: loc.key, search }
+      pendingSearch.set(navigator, entry)
       navigate(
         { pathname: loc.pathname, search, hash: loc.hash },
         { replace: (opts.history ?? history) === "replace", state: loc.state },
       )
+      // Navegação BLOQUEADA (`useBlocker`, ex.: trabalho não salvo): a
+      // location não muda de `key`, e o pendente contaminaria a próxima
+      // escrita (ela partiria de uma query que nunca vigorou). No data router
+      // o bloqueio é síncrono dentro de `navigate()`: se algum blocker ficou
+      // "blocked" com ESTE destino, descarta o pendente. Se o usuário
+      // prosseguir, o roteador refaz a mesma navegação (e a `key` muda).
+      const blockers = dataRouter?.router.state.blockers
+      if (blockers && pendingSearch.get(navigator) === entry) {
+        for (const blocker of blockers.values()) {
+          if (
+            blocker.state === "blocked" &&
+            blocker.location.pathname === loc.pathname &&
+            new URLSearchParams(blocker.location.search).toString() === qs
+          ) {
+            pendingSearch.delete(navigator)
+            break
+          }
+        }
+      }
     },
-    [navigate, navigator],
+    [navigate, navigator, dataRouter],
   )
 
   return [state, setState]

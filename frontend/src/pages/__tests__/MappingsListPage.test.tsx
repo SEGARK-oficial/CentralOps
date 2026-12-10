@@ -1,30 +1,45 @@
 /**
  * Testes de MappingsListPage
- * Cobre: render padrão, filtros (busca + vendor + event_type + combinados),
- *        clique em Editar navega, empty state, erro state, badge sem versão.
+ * Cobre: render, classe OCSF, "sem versão" com explicação, filtros na URL,
+ * `<Link>` Abrir (com a URL da lista no state), vazio por filtro com "buscar em
+ * todos", entrada do Drift, lote (exportar e simular selecionados), erro e
+ * carregamento.
  */
 
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
-import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import MappingsListPage from "@/pages/MappingsListPage"
 import * as api from "@/services/api"
 import type { MappingListItem } from "@/services/api"
 import i18n from "@/i18n"
 
-// Testes fazem assertions no texto literal em pt (idioma padrão do produto).
 beforeAll(() => {
   void i18n.changeLanguage("pt")
 })
+
+const platform = { selectedOrgId: 7 as number | null }
+const auth = { user: { organization_id: 7 as number | null } }
+
+vi.mock("@/contexts/PlatformContext", () => ({
+  usePlatform: () => platform,
+}))
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: () => auth,
+}))
 
 vi.mock("@/services/api", async () => {
   const actual = await vi.importActual<typeof import("@/services/api")>("@/services/api")
   return {
     ...actual,
     listMappings: vi.fn(),
+    getMapping: vi.fn(),
+    postMappingDryRun: vi.fn(),
   }
 })
 
 const mockedListMappings = vi.mocked(api.listMappings)
+const mockedGetMapping = vi.mocked(api.getMapping)
+const mockedDryRun = vi.mocked(api.postMappingDryRun)
 
 const MAPPINGS: MappingListItem[] = [
   {
@@ -34,6 +49,7 @@ const MAPPINGS: MappingListItem[] = [
     description: "Mapeamento de autenticação",
     current_version_id: "ver-001",
     rules_count: 5,
+    ocsf_class_uid: 3002,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-03-15T10:30:00Z",
   },
@@ -44,6 +60,7 @@ const MAPPINGS: MappingListItem[] = [
     description: null,
     current_version_id: "ver-002",
     rules_count: 3,
+    ocsf_class_uid: 4001,
     created_at: "2026-02-01T00:00:00Z",
     updated_at: "2026-04-01T08:00:00Z",
   },
@@ -59,12 +76,38 @@ const MAPPINGS: MappingListItem[] = [
   },
 ]
 
-function renderPage() {
+function LocationProbe() {
+  const loc = useLocation()
+  return (
+    <div data-testid="location" data-state={JSON.stringify(loc.state ?? null)}>
+      {loc.pathname}
+      {loc.search}
+    </div>
+  )
+}
+
+function renderPage(url = "/mappings") {
   return render(
-    <MemoryRouter initialEntries={["/mappings"]}>
+    <MemoryRouter initialEntries={[url]}>
       <Routes>
-        <Route path="/mappings" element={<MappingsListPage />} />
-        <Route path="/mappings/:id" element={<div data-testid="mapping-editor">Editor</div>} />
+        <Route
+          path="/mappings"
+          element={
+            <>
+              <MappingsListPage />
+              <LocationProbe />
+            </>
+          }
+        />
+        <Route
+          path="/mappings/:id"
+          element={
+            <>
+              <div data-testid="mapping-editor">Editor</div>
+              <LocationProbe />
+            </>
+          }
+        />
       </Routes>
     </MemoryRouter>,
   )
@@ -72,208 +115,224 @@ function renderPage() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  platform.selectedOrgId = 7
+  auth.user = { organization_id: 7 }
   mockedListMappings.mockResolvedValue(MAPPINGS)
 })
 
 describe("MappingsListPage — render padrão", () => {
-  // O H1 segue o rótulo do menu ("Mapeamentos"), não o nome interno do recurso.
-  it("exibe o título 'Mapeamentos'", async () => {
+  it("exibe título, eyebrow e testid", async () => {
     renderPage()
     await waitFor(() => expect(screen.getByRole("heading", { name: "Mapeamentos" })).toBeInTheDocument())
-  })
-
-  it("exibe o eyebrow 'Normalização'", async () => {
-    renderPage()
-    await waitFor(() => expect(screen.getByText("Normalização")).toBeInTheDocument())
-  })
-
-  it("exibe o data-testid da página", async () => {
-    renderPage()
+    expect(screen.getByText("Normalização")).toBeInTheDocument()
     expect(screen.getByTestId("mappings-list-page")).toBeInTheDocument()
   })
 
-  it("chama listMappings com include_rules_count=true", async () => {
+  it("chama listMappings com include_rules_count e só ativos por padrão", async () => {
     renderPage()
-    await waitFor(() => expect(mockedListMappings).toHaveBeenCalledWith(
-      expect.objectContaining({ include_rules_count: true }),
-    ))
+    await waitFor(() =>
+      expect(mockedListMappings).toHaveBeenCalledWith(expect.objectContaining({ include_rules_count: true, only_active: true })),
+    )
   })
 
-  it("renderiza linhas da tabela com vendor e event_type", async () => {
-    renderPage()
-    await waitFor(() => {
-      // Pode haver múltiplos elementos com esses textos (tabela + opções do select)
-      expect(screen.getAllByText("wazuh").length).toBeGreaterThan(0)
-      expect(screen.getAllByText("authentication").length).toBeGreaterThan(0)
-      expect(screen.getAllByText("crowdstrike").length).toBeGreaterThan(0)
-    })
-  })
-
-  it("renderiza descrição quando presente", async () => {
+  it("renderiza linhas, descrição, contagem e a classe OCSF", async () => {
     renderPage()
     await waitFor(() => expect(screen.getByText("Mapeamento de autenticação")).toBeInTheDocument())
+    expect(screen.getAllByText("crowdstrike").length).toBeGreaterThan(0)
+    expect(screen.getByText("5")).toBeInTheDocument()
+    expect(screen.getByText("3")).toBeInTheDocument()
+    expect(screen.getByText("3002 · Authentication")).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: /Classe OCSF/ })).toBeInTheDocument()
   })
 
-  it("renderiza '—' quando descrição é null", async () => {
+  it("não mostra a coluna de versão enquanto o backend não devolve o número", async () => {
     renderPage()
-    await waitFor(() => {
-      // map-002 tem description null
-      const dashes = screen.getAllByText("—")
-      expect(dashes.length).toBeGreaterThan(0)
-    })
+    await waitFor(() => expect(screen.getByText("Mapeamento de autenticação")).toBeInTheDocument())
+    expect(screen.queryByRole("columnheader", { name: /^Versão/ })).not.toBeInTheDocument()
   })
 
-  it("renderiza contagem de regras como texto mono para mappings com versão", async () => {
+  it("mostra a coluna de versão quando current_version_number vem", async () => {
+    mockedListMappings.mockResolvedValue([{ ...MAPPINGS[0], current_version_number: 4 }])
     renderPage()
-    await waitFor(() => {
-      expect(screen.getByText("5")).toBeInTheDocument()
-      expect(screen.getByText("3")).toBeInTheDocument()
-    })
+    await waitFor(() => expect(screen.getByText("v4")).toBeInTheDocument())
   })
 })
 
-describe("MappingsListPage — badge sem versão", () => {
-  it("exibe badge 'sem versão' quando current_version_id é null", async () => {
+describe("MappingsListPage — sem versão", () => {
+  it("badge 'sem versão' com explicação da quarentena", async () => {
     renderPage()
     await waitFor(() => expect(screen.getByText("sem versão")).toBeInTheDocument())
+    fireEvent.click(screen.getByRole("button", { name: /ajuda: sem versão/i }))
+    await waitFor(() => expect(screen.getByText(/vão para a quarentena/)).toBeInTheDocument())
   })
 })
 
-describe("MappingsListPage — filtros", () => {
-  it("filtro de busca por vendor filtra a lista", async () => {
+describe("MappingsListPage — filtros na URL", () => {
+  it("busca filtra e grava ?q na URL", async () => {
     renderPage()
-    await waitFor(() => expect(screen.getByText("crowdstrike")).toBeInTheDocument())
-
-    const searchInput = screen.getByTestId("mappings-search")
-    fireEvent.change(searchInput, { target: { value: "crowdstrike" } })
-
-    await waitFor(() => {
-      expect(screen.getByText("crowdstrike")).toBeInTheDocument()
-      expect(screen.queryByText("authentication")).not.toBeInTheDocument()
-    })
+    await waitFor(() => expect(screen.getAllByText("crowdstrike").length).toBeGreaterThan(0))
+    fireEvent.change(screen.getByTestId("mappings-search"), { target: { value: "Rede wazuh" } })
+    await waitFor(() => expect(screen.queryByText("Mapeamento de autenticação")).not.toBeInTheDocument())
+    expect(screen.getByText("Rede wazuh")).toBeInTheDocument()
+    expect(screen.getByTestId("location").textContent).toContain("q=Rede+wazuh")
   })
 
-  it("filtro de busca por descrição filtra a lista", async () => {
-    renderPage()
-    await waitFor(() => expect(screen.getByText("Rede wazuh")).toBeInTheDocument())
-
-    const searchInput = screen.getByTestId("mappings-search")
-    fireEvent.change(searchInput, { target: { value: "Rede wazuh" } })
-
-    await waitFor(() => {
-      expect(screen.getByText("Rede wazuh")).toBeInTheDocument()
-      expect(screen.queryByText("crowdstrike")).not.toBeInTheDocument()
-      expect(screen.queryByText("Mapeamento de autenticação")).not.toBeInTheDocument()
-    })
+  it("lê filtros da URL ao abrir", async () => {
+    renderPage("/mappings?vendor=crowdstrike")
+    await waitFor(() => expect(screen.getByTestId("edit-mapping-map-002")).toBeInTheDocument())
+    expect(screen.queryByTestId("edit-mapping-map-001")).not.toBeInTheDocument()
   })
 
-  it("filtro de busca por event_type filtra a lista", async () => {
-    renderPage()
-    await waitFor(() => expect(screen.getByText("authentication")).toBeInTheDocument())
-
-    const searchInput = screen.getByTestId("mappings-search")
-    fireEvent.change(searchInput, { target: { value: "authentication" } })
-
-    await waitFor(() => {
-      expect(screen.getByText("authentication")).toBeInTheDocument()
-      expect(screen.queryByText("crowdstrike")).not.toBeInTheDocument()
-    })
+  it("?all=true busca todos os vendors", async () => {
+    renderPage("/mappings?all=true")
+    await waitFor(() => expect(mockedListMappings).toHaveBeenCalledWith(expect.objectContaining({ only_active: false })))
   })
 
-  it("campo de busca tem aria-label acessível", async () => {
+  it("campo de busca tem nome acessível", async () => {
     renderPage()
-    await waitFor(() => expect(screen.getByLabelText("Buscar mapping")).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByLabelText("Buscar mapping").tagName).toBe("INPUT"))
   })
 })
 
-describe("MappingsListPage — navegação ao editar", () => {
-  it("botão Editar está presente com data-testid correto", async () => {
-    renderPage()
+describe("MappingsListPage — Abrir", () => {
+  it("Abrir é um link para /mappings/:id com a URL da lista no state", async () => {
+    renderPage("/mappings?q=wazuh")
     await waitFor(() => expect(screen.getByTestId("edit-mapping-map-001")).toBeInTheDocument())
-  })
-
-  it("clicar em Editar navega para /mappings/:id", async () => {
-    renderPage()
-    await waitFor(() => expect(screen.getByTestId("edit-mapping-map-001")).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId("edit-mapping-map-001"))
-
+    const link = screen.getByRole("link", { name: "Abrir mapping wazuh/authentication" })
+    expect(link).toHaveAttribute("href", "/mappings/map-001")
+    fireEvent.click(link)
     await waitFor(() => expect(screen.getByTestId("mapping-editor")).toBeInTheDocument())
-  })
-
-  it("botão Editar tem aria-label descritivo", async () => {
-    renderPage()
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Editar mapping wazuh/authentication" })).toBeInTheDocument(),
-    )
+    expect(screen.getByTestId("location").getAttribute("data-state")).toContain("/mappings?q=wazuh")
   })
 })
 
-describe("MappingsListPage — empty state", () => {
-  it("lista vazia (default = só integrações ativas) mostra empty state com 'Mostrar todos'", async () => {
+describe("MappingsListPage — vazios", () => {
+  it("lista vazia (só ativos) oferece 'Mostrar todos'", async () => {
     mockedListMappings.mockResolvedValue([])
     renderPage()
-    await waitFor(() =>
-      expect(screen.getByText("Nenhum mapping para integrações ativas")).toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.getByText("Nenhum mapping para integrações ativas")).toBeInTheDocument())
     expect(screen.getByTestId("mappings-empty-show-all")).toBeInTheDocument()
   })
 
-  it("exibe mensagem de filtro vazio quando há dados mas filtro não encontra resultado", async () => {
+  it("vazio por filtro oferece buscar em todos os mappings", async () => {
     renderPage()
-    // Aguarda o carregamento completar verificando a presença dos botões de editar
     await waitFor(() => expect(screen.getByTestId("edit-mapping-map-001")).toBeInTheDocument())
-
-    const searchInput = screen.getByTestId("mappings-search")
-    fireEvent.change(searchInput, { target: { value: "xxxxxxxxxxx" } })
-
-    await waitFor(() =>
-      expect(screen.getByText("Nenhum mapping encontrado com os filtros aplicados.")).toBeInTheDocument(),
-    )
+    fireEvent.change(screen.getByTestId("mappings-search"), { target: { value: "xxxxxxxxxxx" } })
+    await waitFor(() => expect(screen.getByText("Nenhum mapping encontrado com os filtros aplicados.")).toBeInTheDocument())
+    fireEvent.click(screen.getByTestId("mappings-empty-search-all"))
+    await waitFor(() => expect(mockedListMappings).toHaveBeenCalledWith(expect.objectContaining({ only_active: false })))
+    expect(screen.getByTestId("location").textContent).toContain("all=true")
   })
 })
 
-describe("MappingsListPage — estado de erro", () => {
-  it("exibe Notice de erro quando fetch falha", async () => {
+describe("MappingsListPage — vindo do Drift", () => {
+  it("mapping existente: pré-filtra e oferece abrir com a regra pré-preenchida", async () => {
+    renderPage("/mappings?action=create&vendor=wazuh&event_type=authentication&prefill_path=data.new_field")
+    await waitFor(() => expect(screen.getByTestId("drift-notice")).toBeInTheDocument())
+    expect(screen.getByTestId("edit-mapping-map-001")).toBeInTheDocument()
+    expect(screen.queryByTestId("edit-mapping-map-002")).not.toBeInTheDocument()
+    expect(screen.getByTestId("drift-open-mapping")).toHaveAttribute(
+      "href",
+      "/mappings/map-001?prefill_path=data.new_field",
+    )
+  })
+
+  it("mapping inexistente: explica e oferece mostrar todos", async () => {
+    renderPage("/mappings?action=create&vendor=acme&event_type=alert&prefill_path=x.y")
+    await waitFor(() => expect(screen.getByText(/Não há mapping para acme\/alert/)).toBeInTheDocument())
+    fireEvent.click(within(screen.getByTestId("drift-notice")).getByRole("button", { name: "Mostrar todos os disponíveis" }))
+    await waitFor(() => expect(mockedListMappings).toHaveBeenCalledWith(expect.objectContaining({ only_active: false })))
+  })
+})
+
+describe("MappingsListPage — lote", () => {
+  const detail = (id: string, withVersion = true) =>
+    ({
+      id,
+      vendor: "wazuh",
+      event_type: "authentication",
+      current_version_id: withVersion ? "v1" : null,
+      created_at: "",
+      updated_at: "",
+      versions: [
+        {
+          id: "v1",
+          definition_id: id,
+          version_number: 1,
+          rules: { preprocess: [], rules: [{ target: "a", source: "b" }] },
+          commit_message: "x",
+          created_at: "",
+        },
+      ],
+    }) as unknown as Awaited<ReturnType<typeof api.getMapping>>
+
+  it("simular selecionados mostra status por linha e falha parcial", async () => {
+    mockedGetMapping.mockImplementation(async (id: string) => {
+      if (id === "map-002") throw new Error("boom")
+      return detail(id)
+    })
+    mockedDryRun.mockResolvedValue({
+      sample_size: 10,
+      ok_count: 9,
+      fail_count: 1,
+      rule_failures: [],
+      output_examples: [],
+      default_hit_warnings: [],
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId("edit-mapping-map-001")).toBeInTheDocument())
+    fireEvent.click(screen.getByRole("checkbox", { name: /wazuh\/authentication/ }))
+    fireEvent.click(screen.getByRole("checkbox", { name: /crowdstrike\/network/ }))
+    fireEvent.click(screen.getByTestId("mappings-bulk-simulate"))
+    await waitFor(() => expect(screen.getByTestId("sim-status")).toHaveTextContent("9/10 ok · 1 falha"))
+    expect(screen.getByText("erro na simulação")).toBeInTheDocument()
+    expect(mockedDryRun).toHaveBeenCalledWith(expect.objectContaining({ organization_id: 7, limit: 100 }), expect.anything())
+    expect(screen.getByTestId("mappings-bulk-result")).toBeInTheDocument()
+  })
+
+  it("simular fica indisponível para admin global sem organização", async () => {
+    platform.selectedOrgId = null
+    auth.user = { organization_id: null }
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId("edit-mapping-map-001")).toBeInTheDocument())
+    fireEvent.click(screen.getByRole("checkbox", { name: /wazuh\/authentication/ }))
+    expect(screen.getByTestId("mappings-bulk-simulate")).toHaveAttribute("aria-disabled", "true")
+  })
+
+  it("exportar selecionados baixa um pacote e reporta os sem versão", async () => {
+    mockedGetMapping.mockImplementation(async (id: string) => detail(id, id !== "map-003"))
+    const createObjectURL = vi.fn(() => "blob:x")
+    const revokeObjectURL = vi.fn()
+    Object.assign(URL, { createObjectURL, revokeObjectURL })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId("edit-mapping-map-001")).toBeInTheDocument())
+    fireEvent.click(screen.getByRole("checkbox", { name: /wazuh\/authentication/ }))
+    fireEvent.click(screen.getByRole("checkbox", { name: /wazuh\/network/ }))
+    fireEvent.click(screen.getByTestId("mappings-bulk-export"))
+    await waitFor(() => expect(screen.getByTestId("mappings-bulk-result")).toBeInTheDocument())
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId("mappings-bulk-result")).toHaveTextContent("wazuh/network")
+    click.mockRestore()
+  })
+})
+
+describe("MappingsListPage — erro e carregamento", () => {
+  it("erro de carga mostra ErrorState com tentar de novo", async () => {
     mockedListMappings.mockRejectedValue(new Error("Falha de rede"))
     renderPage()
-    await waitFor(() =>
-      expect(screen.getByText("Erro ao carregar mappings")).toBeInTheDocument(),
-    )
-    expect(screen.getByText("Falha de rede")).toBeInTheDocument()
-  })
-
-  it("não exibe spinner depois do erro", async () => {
-    mockedListMappings.mockRejectedValue(new Error("Timeout"))
-    renderPage()
     await waitFor(() => expect(screen.getByText("Erro ao carregar mappings")).toBeInTheDocument())
+    expect(screen.getByText("Falha de rede")).toBeInTheDocument()
     expect(screen.queryByText("Carregando mappings...")).not.toBeInTheDocument()
+    mockedListMappings.mockResolvedValue(MAPPINGS)
+    fireEvent.click(screen.getByRole("button", { name: /tentar/i }))
+    await waitFor(() => expect(screen.getByTestId("edit-mapping-map-001")).toBeInTheDocument())
   })
-})
 
-describe("MappingsListPage — loading state", () => {
   it("exibe spinner enquanto carrega", () => {
-    // Nunca resolve durante o teste
     mockedListMappings.mockImplementation(() => new Promise(() => {}))
     renderPage()
     expect(screen.getByText("Carregando mappings...")).toBeInTheDocument()
-  })
-})
-
-describe("MappingsListPage — acessibilidade teclado", () => {
-  it("botão Editar é acessível via teclado (é um button, não div)", async () => {
-    renderPage()
-    await waitFor(() => expect(screen.getByTestId("edit-mapping-map-001")).toBeInTheDocument())
-    const btn = screen.getByTestId("edit-mapping-map-001")
-    expect(btn.tagName).toBe("BUTTON")
-  })
-
-  it("campo de busca é acessível pelo label", async () => {
-    renderPage()
-    await waitFor(() => {
-      const input = screen.getByLabelText("Buscar mapping")
-      expect(input).toBeInTheDocument()
-      expect(input.tagName).toBe("INPUT")
-    })
   })
 })

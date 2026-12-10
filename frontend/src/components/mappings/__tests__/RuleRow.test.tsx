@@ -78,19 +78,32 @@ describe("RuleRow — view mode", () => {
   })
 
 
-  it("sem details não exibe botão de expansão", () => {
-    render(<RuleRow rule={RULE_SIMPLE} mode="view" />)
-    expect(screen.queryByRole("button", { name: /expandir/i })).not.toBeInTheDocument()
+  it("o cabeçalho inteiro é um botão nomeado pela regra e pela posição", () => {
+    render(<RuleRow rule={RULE_SIMPLE} mode="view" position={3} />)
+    const btn = screen.getByRole("button", { name: "Abrir regra event.action (posição 3)" })
+    expect(btn).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(btn)
+    expect(screen.getByRole("button", { name: "Fechar regra event.action (posição 3)" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    )
   })
 
-  it("com details exibe botão de expansão", () => {
-    render(<RuleRow rule={RULE_FULL} mode="view" />)
-    expect(screen.getByRole("button", { name: /expandir|recolher/i })).toBeInTheDocument()
+  it("resumo em leitura descreve a condição when de forma legível", () => {
+    render(
+      <RuleRow
+        rule={{ target: "a", source: "b", when: { equals: { source: "data.kind", value: 2005 } } }}
+        mode="view"
+        expanded
+        onToggleExpand={vi.fn()}
+      />,
+    )
+    expect(screen.getByText("data.kind == 2005")).toBeInTheDocument()
   })
 
   it("modo uncontrolled: expande ao clicar no chevron", () => {
     render(<RuleRow rule={RULE_FULL} mode="view" />)
-    const btn = screen.getByRole("button", { name: /expandir/i })
+    const btn = screen.getByRole("button", { name: /abrir regra/i })
     fireEvent.click(btn)
     expect(screen.getByText(/value_map:/)).toBeInTheDocument()
   })
@@ -107,7 +120,7 @@ describe("RuleRow — view mode", () => {
     )
     expect(screen.queryByText(/value_map:/)).not.toBeInTheDocument()
 
-    const btn = screen.getByRole("button", { name: /expandir/i })
+    const btn = screen.getByRole("button", { name: /abrir regra/i })
     fireEvent.click(btn)
     expect(onToggle).toHaveBeenCalledTimes(1)
   })
@@ -171,7 +184,7 @@ describe("RuleRow — edit mode tooltips", () => {
     // Popover disclosure deve estar aberto (aria-expanded) e visível com o example
     expect(helpBtn).toHaveAttribute("aria-expanded", "true")
     expect(getDisclosurePanel(helpBtn)).toBeInTheDocument()
-    const codeEl = screen.getByText("normalized.severity_id")
+    const codeEl = screen.getByText("normalized.finding_info.title")
     expect(codeEl.tagName).toBe("CODE")
   })
 
@@ -232,9 +245,9 @@ describe("RuleRow — edit mode collapse", () => {
     )
     // Sem prop expanded, body fica oculto: tooltip do target não aparece.
     expect(screen.queryByRole("button", { name: /ajuda: target/i })).toBeNull()
-    // Header compacto sempre visível: target preview + botão Remover.
+    // Header compacto sempre visível: target preview + menu de ações nomeado.
     expect(screen.getByText("event.severity")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: /^remover$/i })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /ações da regra event\.severity/i })).toBeInTheDocument()
   })
 
   it("expande ao clicar no chevron (uncontrolled)", () => {
@@ -245,7 +258,7 @@ describe("RuleRow — edit mode collapse", () => {
         {...editProps()}
       />,
     )
-    fireEvent.click(screen.getByRole("button", { name: /expandir regra/i }))
+    fireEvent.click(screen.getByRole("button", { name: /abrir regra/i }))
     expect(screen.getByRole("button", { name: /ajuda: target/i })).toBeInTheDocument()
   })
 
@@ -265,7 +278,7 @@ describe("RuleRow — edit mode collapse", () => {
     expect(screen.queryByRole("button", { name: /ajuda: target/i })).toBeNull()
 
     // Click no chevron deve chamar onToggle, não atualizar estado interno
-    fireEvent.click(screen.getByRole("button", { name: /expandir regra/i }))
+    fireEvent.click(screen.getByRole("button", { name: /abrir regra/i }))
     expect(onToggle).toHaveBeenCalledTimes(1)
     // Continua oculto até o pai mudar a prop
     expect(screen.queryByRole("button", { name: /ajuda: target/i })).toBeNull()
@@ -315,6 +328,15 @@ describe("HelpTooltip — interação click + hover", () => {
 
 // ── Fase 1.3: dropdown type_cast dinâmico ────────────────────────────────────
 
+// Há dois selects de cast (pre_cast e type_cast) — pega o de type_cast pelo
+// rótulo associado, como um leitor de tela faz.
+function typeCastTrigger(): HTMLElement {
+  const label = screen.getAllByText("type_cast").find((el) => el.tagName === "LABEL")
+  expect(label).toBeDefined()
+  const id = label!.getAttribute("for")!
+  return document.getElementById(id) as HTMLElement
+}
+
 describe("RuleRow — type_cast dropdown dinâmico", () => {
   afterEach(() => {
     // Restaura mock padrão após cada teste que o modifica.
@@ -344,9 +366,7 @@ describe("RuleRow — type_cast dropdown dinâmico", () => {
 
     // Abre o dropdown clicando no trigger do Select de type_cast.
     // Identifica o trigger pelo aria-haspopup="listbox" (único no componente).
-    const typecastTrigger = screen.getAllByRole("button").find(
-      (btn) => btn.getAttribute("aria-haspopup") === "listbox",
-    )!
+    const typecastTrigger = typeCastTrigger()
     expect(typecastTrigger).toBeDefined()
     fireEvent.click(typecastTrigger)
 
@@ -372,9 +392,7 @@ describe("RuleRow — type_cast dropdown dinâmico", () => {
     )
 
     // O trigger do Select deve exibir o nome do cast atual como texto.
-    const selectTrigger = screen.getAllByRole("button").find(
-      (btn) => btn.getAttribute("aria-haspopup") === "listbox",
-    )!
+    const selectTrigger = typeCastTrigger()
     expect(selectTrigger).toHaveTextContent("epoch_to_iso")
 
     // Badge no header compacto (pode haver múltiplas ocorrências do texto — usa getAllByText).
@@ -400,9 +418,9 @@ describe("RuleRow — type_cast dropdown dinâmico", () => {
     expect(badge).toBeDefined()
     // R3-6.4: violeta (`bg-primary-100`) é o estágio "normalizado" do
     // pipeline — o chip de type_cast é metadado de configuração, não sinal
-    // de dado.
+    // de dado. Badge neutro (contorno), sem cor de estado.
     expect(badge.className).not.toMatch(/bg-primary-100/)
-    expect(badge.className).toMatch(/bg-surface-tertiary/)
+    expect(badge.className).toMatch(/border-border/)
   })
 
   it("estado loading: dropdown desabilitado, exibe texto 'Carregando...'", () => {
@@ -419,9 +437,7 @@ describe("RuleRow — type_cast dropdown dinâmico", () => {
     )
 
     // O Select trigger está desabilitado e o texto do placeholder é "Carregando..."
-    const selectTrigger = screen.getAllByRole("button").find(
-      (btn) => btn.getAttribute("aria-haspopup") === "listbox",
-    )!
+    const selectTrigger = typeCastTrigger()
     expect(selectTrigger).toBeDisabled()
     expect(selectTrigger).toHaveTextContent("Carregando...")
   })
@@ -439,9 +455,7 @@ describe("RuleRow — type_cast dropdown dinâmico", () => {
       />,
     )
 
-    const selectTrigger = screen.getAllByRole("button").find(
-      (btn) => btn.getAttribute("aria-haspopup") === "listbox",
-    )!
+    const selectTrigger = typeCastTrigger()
     expect(selectTrigger).toBeDisabled()
     expect(selectTrigger).toHaveTextContent("Erro ao carregar")
   })
@@ -459,9 +473,7 @@ describe("RuleRow — type_cast dropdown dinâmico", () => {
     )
 
     // Abre o dropdown — identifica o trigger pelo aria-haspopup="listbox"
-    const selectTrigger = screen.getAllByRole("button").find(
-      (btn) => btn.getAttribute("aria-haspopup") === "listbox",
-    )!
+    const selectTrigger = typeCastTrigger()
     fireEvent.click(selectTrigger)
 
     // Clica em "to_int"
@@ -487,9 +499,7 @@ describe("RuleRow — type_cast dropdown dinâmico", () => {
       />,
     )
 
-    const selectTrigger = screen.getAllByRole("button").find(
-      (btn) => btn.getAttribute("aria-haspopup") === "listbox",
-    )!
+    const selectTrigger = typeCastTrigger()
     fireEvent.click(selectTrigger)
 
     await waitFor(() => screen.getByRole("option", { name: "Nenhum" }))
@@ -590,7 +600,8 @@ describe("RuleRow — array_builder kind (edit mode)", () => {
         onToggleExpand={vi.fn()}
       />,
     )
-    expect(screen.getByRole("button", { name: /^remover$/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId("rule-actions"))
+    expect(screen.getByTestId("rule-actions-delete")).toHaveTextContent("Excluir regra")
   })
 
   it("array_builder com 0 items exibe '0 item' no chip", () => {
@@ -916,5 +927,141 @@ describe("RuleRow — campo when (scalar, edit mode)", () => {
       />,
     )
     expect(screen.queryByRole("button", { name: /ajuda: condição \(when\)/i })).not.toBeInTheDocument()
+  })
+})
+
+// ── Revisão de UI/UX: literais tipados, value_map inválido, ações ──────────────
+
+import { DraftFieldErrorsContext, createDraftFieldErrorsStore } from "@/components/mappings/draftFieldErrors"
+import { ruleIdOf } from "@/lib/mappingRuleIds"
+
+describe("RuleRow — default/const tipados", () => {
+  it("default numérico continua número ao editar (2005 não vira \"2005\")", () => {
+    const onChange = vi.fn()
+    render(
+      <RuleRow
+        rule={{ target: "class_uid", source: "x", default: 2005 }}
+        mode="edit"
+        {...editProps({ onChange })}
+        expanded
+        onToggleExpand={vi.fn()}
+      />,
+    )
+    const input = screen.getByTestId("rule-default-input")
+    expect(input).toHaveValue("2005")
+    fireEvent.change(input, { target: { value: "2006" } })
+    expect(onChange).toHaveBeenLastCalledWith(0, expect.objectContaining({ default: 2006 }))
+  })
+
+  it("número inválido no default não emite e mostra erro", () => {
+    const onChange = vi.fn()
+    render(
+      <RuleRow
+        rule={{ target: "class_uid", source: "x", default: 1 }}
+        mode="edit"
+        {...editProps({ onChange })}
+        expanded
+        onToggleExpand={vi.fn()}
+      />,
+    )
+    fireEvent.change(screen.getByTestId("rule-default-input"), { target: { value: "12abc" } })
+    expect(onChange).not.toHaveBeenCalled()
+    expect(screen.getByTestId("rule-default-input")).toHaveAttribute("aria-invalid", "true")
+  })
+})
+
+describe("RuleRow — value_map inválido bloqueia o salvar", () => {
+  it("JSON inválido fica no campo, não emite e registra erro no store do rascunho", () => {
+    const store = createDraftFieldErrorsStore()
+    const onChange = vi.fn()
+    const rule: MappingRule = { target: "sev", source: "s", value_map: { a: 1 } }
+    const rid = ruleIdOf(rule)
+    render(
+      <DraftFieldErrorsContext.Provider value={store}>
+        <RuleRow rule={rule} mode="edit" {...editProps({ onChange })} expanded onToggleExpand={vi.fn()} />
+      </DraftFieldErrorsContext.Provider>,
+    )
+    const field = screen.getByDisplayValue(/"a": 1/)
+    fireEvent.change(field, { target: { value: '{"a": ' } })
+    expect(onChange).not.toHaveBeenCalled()
+    expect(field).toHaveValue('{"a": ')
+    expect(store.get(`${rid}:value_map`)?.message).toBeTruthy()
+    // JSON válido limpa o erro e emite
+    fireEvent.change(field, { target: { value: '{"a": 2}' } })
+    expect(store.get(`${rid}:value_map`)).toBeUndefined()
+    expect(onChange).toHaveBeenLastCalledWith(0, expect.objectContaining({ value_map: { a: 2 } }))
+  })
+
+  it("linha recolhida com erro pendente mostra o marcador de inválido", () => {
+    const store = createDraftFieldErrorsStore()
+    const rule: MappingRule = { target: "sev", source: "s" }
+    const rid = ruleIdOf(rule)
+    store.set(`${rid}:value_map`, { text: "{", message: "x", label: "value_map de sev" })
+    render(
+      <DraftFieldErrorsContext.Provider value={store}>
+        <RuleRow rule={rule} mode="edit" {...editProps()} expanded={false} onToggleExpand={vi.fn()} />
+      </DraftFieldErrorsContext.Provider>,
+    )
+    expect(screen.getByTestId("rule-invalid-marker")).toBeInTheDocument()
+  })
+})
+
+describe("RuleRow — menu de ações e atalhos", () => {
+  it("menu emite a ação escolhida", () => {
+    const onAction = vi.fn()
+    render(<RuleRow rule={RULE_SIMPLE} mode="edit" {...editProps({ onAction })} />)
+    fireEvent.click(screen.getByTestId("rule-actions"))
+    fireEvent.click(screen.getByTestId("rule-actions-duplicate"))
+    expect(onAction).toHaveBeenCalledWith(0, "duplicate")
+  })
+
+  it("atalhos de teclado no cabeçalho: Alt+↓, Alt+Shift+↑, Alt+D, Delete", () => {
+    const onAction = vi.fn()
+    render(<RuleRow rule={RULE_SIMPLE} mode="edit" {...editProps({ onAction })} />)
+    const header = screen.getByTestId("rule-toggle")
+    fireEvent.keyDown(header, { key: "ArrowDown", altKey: true })
+    fireEvent.keyDown(header, { key: "ArrowUp", altKey: true, shiftKey: true })
+    fireEvent.keyDown(header, { key: "d", altKey: true })
+    fireEvent.keyDown(header, { key: "Delete" })
+    expect(onAction.mock.calls.map((c) => c[1])).toEqual(["moveDown", "moveTop", "duplicate", "delete"])
+  })
+
+  it("ação desabilitada (vizinho oculto pelo filtro) não dispara pelo atalho", () => {
+    const onAction = vi.fn()
+    render(
+      <RuleRow
+        rule={RULE_SIMPLE}
+        mode="edit"
+        {...editProps({ onAction, disabledActions: { moveUp: "Já é a primeira" } })}
+      />,
+    )
+    fireEvent.keyDown(screen.getByTestId("rule-toggle"), { key: "ArrowUp", altKey: true })
+    expect(onAction).not.toHaveBeenCalled()
+  })
+
+  it("nomes acessíveis únicos: seleção e ações levam target e posição", () => {
+    render(
+      <RuleRow
+        rule={RULE_SIMPLE}
+        mode="edit"
+        position={7}
+        {...editProps({ onSelectChange: vi.fn(), selected: false })}
+      />,
+    )
+    expect(screen.getByRole("checkbox", { name: /event\.action.*7/ })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Ações da regra event.action (posição 7)" })).toBeInTheDocument()
+  })
+})
+
+describe("RuleRow — fallback_source", () => {
+  it("uma linha por caminho vira array; vazio remove a chave", () => {
+    const onChange = vi.fn()
+    const { container } = render(
+      <RuleRow rule={{ target: "t", source: "a" }} mode="edit" {...editProps({ onChange })} expanded onToggleExpand={vi.fn()} />,
+    )
+    const field = container.querySelector('textarea[id$="-fallback"]') as HTMLTextAreaElement
+    expect(field).not.toBeNull()
+    fireEvent.change(field, { target: { value: "data.b\n\n data.c " } })
+    expect(onChange).toHaveBeenLastCalledWith(0, expect.objectContaining({ fallback_source: ["data.b", "data.c"] }))
   })
 })

@@ -1,87 +1,104 @@
 /**
  * MappingsListPage — /mappings
- * Visão consolidada de todos os mappings cadastrados.
- * Permite filtrar por vendor/event_type, ver contagem de regras e
- * navegar para o editor individual de cada mapping.
+ *
+ * - Busca, vendor, tipo de evento, página e "mostrar todos" na URL (Voltar e
+ *   link compartilhado preservam o contexto; o editor volta para esta URL).
+ * - Colunas: classe OCSF e versão atual (a de versão só quando o backend
+ *   devolver `current_version_number` — hoje não devolve).
+ * - "sem versão" explica a consequência: os eventos vão para a quarentena.
+ * - Vazio por filtro oferece buscar em TODOS os vendors (não só os ativos).
+ * - Entrada vinda do Drift (`?action=create&vendor&event_type&prefill_path`):
+ *   pré-filtra e, se o mapping existe, leva ao editor com a regra pronta; se
+ *   não existe, explica por quê.
+ * - Lote: exportar as selecionadas (um pacote JSON) e simular as selecionadas
+ *   (status por linha).
  */
 
 import type React from "react"
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useCallback, useMemo, useState } from "react"
+import { Link, useLocation } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { LayoutTemplateIcon, PencilIcon, SearchXIcon, FilterXIcon } from "lucide-react"
+import { LayoutTemplateIcon, SearchXIcon, FilterXIcon, ExternalLinkIcon } from "lucide-react"
 import { PageHeader } from "@/components/ui/PageHeader/PageHeader"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { Button } from "@/components/ui/Button/Button"
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner/LoadingSpinner"
 import { DataTable } from "@/components/ui/DataTable/DataTable"
 import { EmptyState } from "@/components/ui/EmptyState/EmptyState"
+import { ErrorState } from "@/components/ui/ErrorState"
 import { Input } from "@/components/ui/Input/Input"
 import { Select } from "@/components/ui/Select/Select"
 import { Badge } from "@/components/ui/Badge/Badge"
-import { listMappings } from "@/services/api"
+import { HelpTooltip } from "@/components/ui/HelpTooltip/HelpTooltip"
+import { BulkActionBar } from "@/components/ui/BulkActionBar/BulkActionBar"
+import { BulkResultNotice } from "@/components/ui/BulkActionBar/BulkResultNotice"
+import { useAsyncResource } from "@/hooks/useAsyncResource"
+import { useBulkSelection } from "@/hooks/useBulkSelection"
+import { booleanParam, numberParam, optionalStringParam, stringParam, useUrlState } from "@/hooks/useUrlState"
+import { usePlatform } from "@/contexts/PlatformContext"
+import { useAuth } from "@/contexts/AuthContext"
+import { getMapping, listMappings, postMappingDryRun } from "@/services/api"
 import type { MappingListItem } from "@/services/api"
 import type { PaginationConfig, TableColumn } from "@/types"
-import { formatDate, formatDateTime } from "@/lib/intl"
+import { formatDateTime } from "@/lib/intl"
+import { runBulk, type BulkResult } from "@/lib/bulk"
+import { buildMappingExport } from "@/lib/mapping-import"
+import { ocsfClassLabel } from "@/data/ocsfTargetCatalog"
 
 type AnyRow = Record<string, unknown>
 
 const PAGE_SIZE = 15
 
+type SimStatus =
+  | { state: "running" }
+  | { state: "done"; ok: number; failed: number; samples: number }
+  | { state: "noVersion" }
+  | { state: "error"; message: string }
+
 export const MappingsListPage: React.FC = () => {
   const { t } = useTranslation("mappings")
-  const navigate = useNavigate()
-  const [items, setItems] = useState<MappingListItem[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<Error | null>(null)
-  const [search, setSearch] = useState("")
-  const [vendorFilter, setVendorFilter] = useState<string>("")
-  const [eventTypeFilter, setEventTypeFilter] = useState<string>("")
-  const [currentPage, setCurrentPage] = useState(1)
-  // Por padrão mostra só mappings de vendors com integração ATIVA (no escopo do
-  // usuário) — os defaults são seedados para todos os vendors, mas só interessa o
-  // que o cliente conectou. O toggle revela todos os disponíveis (pré-configurar).
-  const [onlyActive, setOnlyActive] = useState(true)
-  // Incrementado por "Tentar novamente" para refazer o fetch após erro.
-  const [reloadToken, setReloadToken] = useState(0)
+  const location = useLocation()
+  const { selectedOrgId } = usePlatform()
+  const { user } = useAuth()
+  const needsOrgChoice = user?.organization_id == null && selectedOrgId == null
 
-  useEffect(() => {
-    const controller = new AbortController()
-    setIsLoading(true)
-    listMappings({ include_rules_count: true, only_active: onlyActive, signal: controller.signal })
-      .then((data) => {
-        setItems(data)
-        setError(null)
-      })
-      .catch((e: unknown) => {
-        if (e instanceof Error && e.name === "AbortError") return
-        setError(e instanceof Error ? e : new Error(String(e)))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setIsLoading(false)
-      })
-    return () => controller.abort()
-  }, [reloadToken, onlyActive])
+  const [filters, setFilters] = useUrlState({
+    q: stringParam(),
+    vendor: stringParam(),
+    event_type: stringParam(),
+    page: numberParam(1, { min: 1, integer: true }),
+    all: booleanParam(false),
+    action: optionalStringParam(),
+    prefill_path: optionalStringParam(),
+  })
+  const { q: search, vendor: vendorFilter, event_type: eventTypeFilter, page: currentPage, all: showAll } = filters
+  const onlyActive = !showAll
+  const fromDrift = filters.action === "create" && !!filters.prefill_path
 
-  const retry = useCallback(() => {
-    setError(null)
-    setReloadToken((t) => t + 1)
-  }, [])
+  const fetcher = useCallback(
+    (signal: AbortSignal) => listMappings({ include_rules_count: true, only_active: onlyActive, signal }),
+    [onlyActive],
+  )
+  const { data, error, isInitialLoading, isRefreshing, refetch } = useAsyncResource(fetcher, [onlyActive])
+  const items = useMemo(() => data ?? [], [data])
 
   const vendorOptions = useMemo(
     () => [
       { value: "", label: t("list.filters.allVendors") },
-      ...[...new Set(items.map((m) => m.vendor))].sort().map((v) => ({ value: v, label: v })),
+      ...[...new Set([...items.map((m) => m.vendor), ...(vendorFilter ? [vendorFilter] : [])])]
+        .sort()
+        .map((v) => ({ value: v, label: v })),
     ],
-    [items, t],
+    [items, vendorFilter, t],
   )
-
   const eventTypeOptions = useMemo(
     () => [
       { value: "", label: t("list.filters.allEventTypes") },
-      ...[...new Set(items.map((m) => m.event_type))].sort().map((et) => ({ value: et, label: et })),
+      ...[...new Set([...items.map((m) => m.event_type), ...(eventTypeFilter ? [eventTypeFilter] : [])])]
+        .sort()
+        .map((et) => ({ value: et, label: et })),
     ],
-    [items, t],
+    [items, eventTypeFilter, t],
   )
 
   const filtered = useMemo(() => {
@@ -90,49 +107,120 @@ export const MappingsListPage: React.FC = () => {
       if (vendorFilter && m.vendor !== vendorFilter) return false
       if (eventTypeFilter && m.event_type !== eventTypeFilter) return false
       if (q) {
-        const inDesc = (m.description ?? "").toLowerCase().includes(q)
-        const inVendor = m.vendor.toLowerCase().includes(q)
-        const inEt = m.event_type.toLowerCase().includes(q)
-        if (!inDesc && !inVendor && !inEt) return false
+        const hay = `${m.vendor} ${m.event_type} ${m.description ?? ""}`.toLowerCase()
+        if (!hay.includes(q)) return false
       }
       return true
     })
   }, [items, search, vendorFilter, eventTypeFilter])
 
   const hasActiveFilters = search.trim() !== "" || vendorFilter !== "" || eventTypeFilter !== ""
+  const showVersionColumn = items.some((m) => m.current_version_number != null)
+  const backState = { from: `${location.pathname}${location.search}` }
 
-  // Ao mudar busca/filtros, volta para a 1ª página: evita ficar preso numa
-  // página que deixou de existir após o recorte do resultado.
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [search, vendorFilter, eventTypeFilter])
+  const pagination: PaginationConfig = { current: currentPage, pageSize: PAGE_SIZE, total: filtered.length, showTotal: true }
+  const pageItems = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
 
-  const pagination: PaginationConfig = {
-    current: currentPage,
-    pageSize: PAGE_SIZE,
-    total: filtered.length,
-    showTotal: true,
+  const resetFilters = () => setFilters({ q: "", vendor: "", event_type: "", page: 1 })
+
+  // ── Drift → mapping ───────────────────────────────────────────────────────
+  const driftMatch =
+    fromDrift && data
+      ? items.find((m) => m.vendor === filters.vendor && m.event_type === filters.event_type) ?? null
+      : null
+  const dismissDrift = () => setFilters({ action: null, prefill_path: null })
+
+  // ── Seleção e lote ────────────────────────────────────────────────────────
+  const bulk = useBulkSelection<MappingListItem>({ visibleItems: pageItems, scopeItems: filtered, getId: (m) => m.id })
+  const [simStatus, setSimStatus] = useState<Map<string, SimStatus>>(new Map())
+  const [simulating, setSimulating] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [bulkResult, setBulkResult] = useState<{ kind: "export" | "simulate"; result: BulkResult<string> } | null>(null)
+  const byId = useMemo(() => new Map(items.map((m) => [m.id, m])), [items])
+  const labelOf = (id: string) => {
+    const m = byId.get(id)
+    return m ? `${m.vendor}/${m.event_type}` : id
   }
 
-  const resetFilters = () => {
-    setSearch("")
-    setVendorFilter("")
-    setEventTypeFilter("")
+  async function handleExportSelected() {
+    const ids = [...bulk.selected]
+    setExporting(true)
+    const exports: unknown[] = []
+    const result = await runBulk(ids, async (id, signal) => {
+      const mapping = await getMapping(id, { signal })
+      const current = mapping.versions.find((v) => v.id === mapping.current_version_id)
+      if (!current) throw new Error(t("list.bulk.noVersionToExport"))
+      exports.push(
+        buildMappingExport(current.rules.rules, { vendor: mapping.vendor, event_type: mapping.event_type }, current.rules.preprocess),
+      )
+    })
+    setExporting(false)
+    if (exports.length > 0) {
+      const bundle = { kind: "centralops.mapping-bundle", version: 1, exported_at: new Date().toISOString(), mappings: exports }
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = `mappings-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+    }
+    setBulkResult({ kind: "export", result })
+    bulk.setSelection(result.failed.map((f) => f.id))
   }
 
+  async function handleSimulateSelected(idsArg?: string[]) {
+    const ids = idsArg ?? [...bulk.selected]
+    setSimulating(true)
+    setSimStatus((prev) => {
+      const next = new Map(prev)
+      ids.forEach((id) => next.set(id, { state: "running" }))
+      return next
+    })
+    const result = await runBulk(ids, async (id, signal) => {
+      try {
+        const mapping = await getMapping(id, { signal })
+        const current = mapping.versions.find((v) => v.id === mapping.current_version_id)
+        if (!current) {
+          setSimStatus((prev) => new Map(prev).set(id, { state: "noVersion" }))
+          return
+        }
+        const r = await postMappingDryRun(
+          {
+            rules: current.rules.rules,
+            preprocess: current.rules.preprocess,
+            vendor: mapping.vendor,
+            event_type: mapping.event_type,
+            limit: 100,
+            organization_id: selectedOrgId ?? undefined,
+          },
+          { signal },
+        )
+        setSimStatus((prev) =>
+          new Map(prev).set(id, { state: "done", ok: r.ok_count, failed: r.fail_count, samples: r.sample_size }),
+        )
+      } catch (e) {
+        setSimStatus((prev) => new Map(prev).set(id, { state: "error", message: e instanceof Error ? e.message : String(e) }))
+        throw e
+      }
+    })
+    setSimulating(false)
+    setBulkResult({ kind: "simulate", result })
+  }
+
+  // ── Colunas ───────────────────────────────────────────────────────────────
   const columns: TableColumn<AnyRow>[] = [
+    { key: "vendor", title: t("list.columns.vendor"), dataIndex: "vendor", width: 130, sortable: true },
+    { key: "event_type", title: t("list.columns.eventType"), dataIndex: "event_type", width: 180 },
     {
-      key: "vendor",
-      title: t("list.columns.vendor"),
-      dataIndex: "vendor",
-      width: 130,
-      sortable: true,
-    },
-    {
-      key: "event_type",
-      title: t("list.columns.eventType"),
-      dataIndex: "event_type",
-      width: 180,
+      key: "ocsf_class_uid",
+      title: t("list.columns.ocsfClass"),
+      dataIndex: "ocsf_class_uid",
+      width: 190,
+      render: (_v, row) => {
+        const m = row as unknown as MappingListItem
+        return <span className="text-sm text-text-secondary">{m.ocsf_class_uid != null ? ocsfClassLabel(m.ocsf_class_uid) : "—"}</span>
+      },
     },
     {
       key: "description",
@@ -140,34 +228,44 @@ export const MappingsListPage: React.FC = () => {
       dataIndex: "description",
       render: (_v, row) => {
         const m = row as unknown as MappingListItem
-        return (
-          <span
-            className="block max-w-[28rem] truncate text-text-secondary text-sm"
-            title={m.description ?? undefined}
-          >
-            {m.description ?? "—"}
-          </span>
-        )
+        return <span className="block max-w-[24rem] text-sm text-text-secondary break-words">{m.description ?? "—"}</span>
       },
     },
+    ...(showVersionColumn
+      ? [
+          {
+            key: "current_version_number",
+            title: t("list.columns.version"),
+            dataIndex: "current_version_number",
+            width: 90,
+            numeric: true,
+            render: (_v: unknown, row: AnyRow) => {
+              const m = row as unknown as MappingListItem
+              return <span className="font-mono text-sm">{m.current_version_number != null ? `v${m.current_version_number}` : "—"}</span>
+            },
+          } as TableColumn<AnyRow>,
+        ]
+      : []),
     {
       key: "rules_count",
       title: t("list.columns.rules"),
       dataIndex: "rules_count",
-      width: 100,
-      align: "center",
+      width: 130,
+      numeric: true,
       sortable: true,
       render: (_v, row) => {
         const m = row as unknown as MappingListItem
-        const count = m.rules_count ?? 0
         if (m.current_version_id == null) {
           return (
-            <Badge variant="warning" size="sm" title={t("list.columns.noVersionTitle")}>
-              {t("list.columns.noVersion")}
-            </Badge>
+            <span className="inline-flex items-center gap-1">
+              <Badge variant="warning" size="sm">
+                {t("list.columns.noVersion")}
+              </Badge>
+              <HelpTooltip label={t("list.columns.noVersion")} description={t("list.columns.noVersionExplanation")} />
+            </span>
           )
         }
-        return <span className="font-mono text-sm">{count}</span>
+        return <span className="font-mono text-sm">{m.rules_count ?? 0}</span>
       },
     },
     {
@@ -176,33 +274,50 @@ export const MappingsListPage: React.FC = () => {
       dataIndex: "updated_at",
       width: 160,
       sortable: true,
-      render: (_v, row) => {
-        const m = row as unknown as MappingListItem
-        return (
-          <span className="text-text-tertiary text-xs">
-            {formatDate(m.updated_at)}{" "}
-            {formatDateTime(m.updated_at, { hour: "2-digit", minute: "2-digit" })}
-          </span>
-        )
-      },
+      render: (_v, row) => (
+        <span className="text-xs text-text-tertiary">{formatDateTime((row as unknown as MappingListItem).updated_at)}</span>
+      ),
     },
+    ...(simStatus.size > 0
+      ? [
+          {
+            key: "simulation",
+            title: t("list.columns.simulation"),
+            dataIndex: "id",
+            width: 170,
+            render: (_v: unknown, row: AnyRow) => {
+              const s = simStatus.get((row as unknown as MappingListItem).id)
+              if (!s) return <span className="text-xs text-text-tertiary">—</span>
+              if (s.state === "running") return <LoadingSpinner size="sm" text={t("list.sim.running")} />
+              if (s.state === "noVersion") return <span className="text-xs text-warning-700">{t("list.sim.noVersion")}</span>
+              if (s.state === "error") return <span className="text-xs text-danger-700">{t("list.sim.error")}</span>
+              if (s.samples === 0) return <span className="text-xs text-text-secondary">{t("list.sim.noSamples")}</span>
+              return (
+                <span className={s.failed > 0 ? "text-xs font-medium text-danger-700" : "text-xs text-success-700"} data-testid="sim-status">
+                  {t("list.sim.result", { count: s.samples, ok: s.ok, failed: s.failed })}
+                </span>
+              )
+            },
+          } as TableColumn<AnyRow>,
+        ]
+      : []),
     {
       key: "actions",
       title: t("common:fields.actions"),
       dataIndex: "id",
-      width: 130,
+      width: 110,
       render: (_v, row) => {
         const m = row as unknown as MappingListItem
         return (
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => navigate(`/mappings/${m.id}`)}
-            leftIcon={<PencilIcon size={12} />}
-            data-testid={`edit-mapping-${m.id}`}
-            aria-label={t("list.editAriaLabel", { vendor: m.vendor, eventType: m.event_type })}
-          >
-            {t("common:actions.edit")}
+          <Button variant="ghost" size="xs" asChild>
+            <Link
+              to={`/mappings/${m.id}`}
+              state={backState}
+              data-testid={`edit-mapping-${m.id}`}
+              aria-label={t("list.openAriaLabel", { vendor: m.vendor, eventType: m.event_type })}
+            >
+              {t("list.open")}
+            </Link>
           </Button>
         )
       },
@@ -211,18 +326,42 @@ export const MappingsListPage: React.FC = () => {
 
   return (
     <div data-testid="mappings-list-page" className="flex flex-col gap-6 px-1">
-      <PageHeader
-        eyebrow={t("list.eyebrow")}
-        title={t("list.title")}
-        description={t("list.description")}
-        icon={<LayoutTemplateIcon size={20} />}
-      />
+      <PageHeader eyebrow={t("list.eyebrow")} title={t("list.title")} description={t("list.description")} icon={<LayoutTemplateIcon size={20} />} />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex-1 min-w-[200px]">
+      {fromDrift && data && (
+        <Notice variant="info" title={t("list.drift.title", { path: filters.prefill_path })} onDismiss={dismissDrift} data-testid="drift-notice">
+          {driftMatch ? (
+            <span className="flex flex-wrap items-center gap-2">
+              {t("list.drift.found", { vendor: driftMatch.vendor, eventType: driftMatch.event_type })}
+              <Button variant="outline" size="xs" asChild>
+                <Link
+                  to={`/mappings/${driftMatch.id}?prefill_path=${encodeURIComponent(filters.prefill_path ?? "")}`}
+                  state={backState}
+                  data-testid="drift-open-mapping"
+                >
+                  {t("list.drift.open")}
+                </Link>
+              </Button>
+            </span>
+          ) : (
+            <span className="flex flex-wrap items-center gap-2">
+              {t("list.drift.notFound", { vendor: filters.vendor, eventType: filters.event_type })}
+              {onlyActive && (
+                <Button variant="outline" size="xs" type="button" onClick={() => setFilters({ all: true, page: 1 })}>
+                  {t("list.emptyNoActive.showAll")}
+                </Button>
+              )}
+            </span>
+          )}
+        </Notice>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2" role="search">
+        <div className="min-w-[200px] flex-1">
           <Input
+            type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => setFilters({ q: e.target.value, page: 1 })}
             placeholder={t("list.searchPlaceholder")}
             data-testid="mappings-search"
             aria-label={t("list.searchAriaLabel")}
@@ -230,14 +369,14 @@ export const MappingsListPage: React.FC = () => {
         </div>
         <Select
           value={vendorFilter}
-          onValueChange={(v) => setVendorFilter(String(v))}
+          onValueChange={(v) => setFilters({ vendor: String(v), page: 1 })}
           options={vendorOptions}
           data-testid="mappings-filter-vendor"
           aria-label={t("list.filters.vendorAriaLabel")}
         />
         <Select
           value={eventTypeFilter}
-          onValueChange={(v) => setEventTypeFilter(String(v))}
+          onValueChange={(v) => setFilters({ event_type: String(v), page: 1 })}
           options={eventTypeOptions}
           data-testid="mappings-filter-event-type"
           aria-label={t("list.filters.eventTypeAriaLabel")}
@@ -249,15 +388,14 @@ export const MappingsListPage: React.FC = () => {
           disabled={!hasActiveFilters}
           leftIcon={<FilterXIcon size={14} />}
           data-testid="mappings-reset-filters"
-          aria-label={t("list.resetFiltersAriaLabel")}
         >
           {t("list.resetFilters")}
         </Button>
         <label className="flex items-center gap-2 whitespace-nowrap text-sm text-text-secondary">
           <input
             type="checkbox"
-            checked={!onlyActive}
-            onChange={(e) => setOnlyActive(!e.target.checked)}
+            checked={showAll}
+            onChange={(e) => setFilters({ all: e.target.checked, page: 1 })}
             data-testid="mappings-show-all"
             className="h-4 w-4 rounded border-border"
           />
@@ -265,17 +403,12 @@ export const MappingsListPage: React.FC = () => {
         </label>
       </div>
 
-      {error && (
+      {error && data && (
         <Notice
           variant="danger"
-          title={t("list.loadError")}
+          title={t("list.reloadError")}
           action={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={retry}
-              data-testid="mappings-retry"
-            >
+            <Button variant="outline" size="sm" onClick={() => void refetch()} data-testid="mappings-retry">
               {t("common:actions.retry")}
             </Button>
           }
@@ -284,65 +417,111 @@ export const MappingsListPage: React.FC = () => {
         </Notice>
       )}
 
-      {isLoading && !error && (
+      {bulkResult && (
+        <BulkResultNotice
+          result={bulkResult.result}
+          getItemLabel={labelOf}
+          title={bulkResult.kind === "export" ? t("list.bulk.exportDone", { count: bulkResult.result.succeeded.length }) : t("list.bulk.simulateDone", { count: bulkResult.result.succeeded.length })}
+          onRetryFailed={
+            bulkResult.result.failed.length > 0
+              ? () => (bulkResult.kind === "export" ? void handleExportSelected() : void handleSimulateSelected(bulkResult.result.failed.map((f) => f.id)))
+              : undefined
+          }
+          onDismiss={() => setBulkResult(null)}
+          data-testid="mappings-bulk-result"
+        />
+      )}
+
+      <BulkActionBar
+        count={bulk.selected.size}
+        onClear={bulk.clearSelection}
+        selectionLabel={t("list.bulk.selected", { count: bulk.selected.size })}
+        outOfScopeCount={bulk.outOfScopeCount}
+        selectAll={
+          filtered.length > bulk.selected.size
+            ? { total: filtered.length, onSelectAll: () => bulk.selectIds(filtered.map((m) => m.id)), label: t("list.bulk.selectAll", { count: filtered.length }) }
+            : undefined
+        }
+        actions={[
+          {
+            key: "export",
+            label: t("list.bulk.export"),
+            onClick: () => void handleExportSelected(),
+            loading: exporting,
+            "data-testid": "mappings-bulk-export",
+          },
+          {
+            key: "simulate",
+            label: t("list.bulk.simulate"),
+            onClick: () => void handleSimulateSelected(),
+            loading: simulating,
+            disabled: needsOrgChoice,
+            disabledReason: t("list.bulk.simulateNeedsOrg"),
+            "data-testid": "mappings-bulk-simulate",
+          },
+        ]}
+      />
+
+      {isInitialLoading ? (
         <div className="flex justify-center py-8">
           <LoadingSpinner size="lg" text={t("list.loading")} />
         </div>
-      )}
-
-      {!isLoading && !error &&
-        (filtered.length === 0 && hasActiveFilters ? (
-          <EmptyState
-            icon={<SearchXIcon size={48} aria-hidden="true" />}
-            title={t("list.emptyFiltered.title")}
-            description={t("list.emptyFiltered.description")}
-            action={
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={resetFilters}
-                leftIcon={<FilterXIcon size={14} />}
-                data-testid="mappings-empty-clear-filters"
-              >
+      ) : error && !data ? (
+        <ErrorState title={t("list.loadError")} message={error.message} onRetry={() => void refetch()} headingLevel={2} />
+      ) : filtered.length === 0 && hasActiveFilters ? (
+        <EmptyState
+          icon={<SearchXIcon size={48} aria-hidden="true" />}
+          title={t("list.emptyFiltered.title")}
+          description={onlyActive ? t("list.emptyFiltered.descriptionActiveOnly") : t("list.emptyFiltered.description")}
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              {onlyActive && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setFilters({ all: true, page: 1 })}
+                  leftIcon={<ExternalLinkIcon size={14} aria-hidden="true" />}
+                  data-testid="mappings-empty-search-all"
+                >
+                  {t("list.emptyFiltered.searchAll")}
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={resetFilters} leftIcon={<FilterXIcon size={14} />} data-testid="mappings-empty-clear-filters">
                 {t("list.emptyFiltered.clearFilters")}
               </Button>
-            }
-          />
-        ) : items.length === 0 && onlyActive ? (
-          <EmptyState
-            icon={<LayoutTemplateIcon size={48} aria-hidden="true" />}
-            title={t("list.emptyNoActive.title")}
-            description={t("list.emptyNoActive.description")}
-            action={
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setOnlyActive(false)}
-                data-testid="mappings-empty-show-all"
-              >
-                {t("list.emptyNoActive.showAll")}
-              </Button>
-            }
-          />
-        ) : (
-          // LAY-22: `min-w` só na TABELA (via `tableClassName`), não mais num
-          // wrapper que também envolvia a paginação — em telas estreitas
-          // (~168px) isso empurrava "1 de 3" e as setas de página para fora
-          // da viewport junto com as colunas, quando só as colunas precisam
-          // do scroll horizontal.
-          <DataTable
-            data={filtered as unknown as AnyRow[]}
-            columns={columns}
-            tableClassName="min-w-[760px]"
-            pagination={pagination}
-            onPaginationChange={(p) => setCurrentPage(p.current)}
-            emptyMessage={
-              items.length === 0
-                ? t("list.emptyNoData")
-                : t("list.emptyFiltered.title")
-            }
-          />
-        ))}
+            </div>
+          }
+        />
+      ) : items.length === 0 && onlyActive ? (
+        <EmptyState
+          icon={<LayoutTemplateIcon size={48} aria-hidden="true" />}
+          title={t("list.emptyNoActive.title")}
+          description={t("list.emptyNoActive.description")}
+          action={
+            <Button variant="outline" size="sm" onClick={() => setFilters({ all: true })} data-testid="mappings-empty-show-all">
+              {t("list.emptyNoActive.showAll")}
+            </Button>
+          }
+        />
+      ) : (
+        <DataTable
+          data={filtered as unknown as AnyRow[]}
+          columns={columns}
+          tableClassName="min-w-[900px]"
+          pagination={pagination}
+          onPaginationChange={(p) => setFilters({ page: p.current })}
+          refreshing={isRefreshing}
+          selection={{
+            ...(bulk.tableSelection as unknown as {
+              selectedIds: ReadonlySet<string>
+              onChange: (next: Set<string>) => void
+              getRowId: (row: AnyRow) => string
+            }),
+            getRowLabel: (row: AnyRow) => `${row.vendor as string}/${row.event_type as string}`,
+          }}
+          emptyMessage={items.length === 0 ? t("list.emptyNoData") : t("list.emptyFiltered.title")}
+        />
+      )}
     </div>
   )
 }

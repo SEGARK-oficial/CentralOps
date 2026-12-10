@@ -17,12 +17,19 @@ interface DryRunOptions {
   organizationId?: number | null
   /** Lista de ops de pré-processamento (default: vazia). */
   preprocess?: PreprocessOp[]
+  /** `false` suspende a simulação (ex.: admin global sem org escolhida). */
+  enabled?: boolean
 }
 
 interface UseMappingDryRunReturn {
   result: DryRunResult | null
   isPending: boolean
   error: Error | null
+  /**
+   * O `result` exibido é de uma simulação ANTERIOR: a última falhou. Sem este
+   * sinal o envelope antigo continuava na tela como se fosse do rascunho atual.
+   */
+  isStale: boolean
 }
 
 export function useMappingDryRun(
@@ -39,14 +46,17 @@ export function useMappingDryRun(
   const [result, setResult] = useState<DryRunResult | null>(null)
   const [isPending, setIsPending] = useState(false)
   const [error, setError] = useState<Error | null>(null)
+  const [isStale, setIsStale] = useState(false)
+  const enabled = options?.enabled ?? true
 
   useEffect(() => {
     // Cancela request anterior se ainda em voo
     abortRef.current?.abort()
 
-    if (!rules.length) {
+    if (!rules.length || !enabled) {
       setResult(null)
       setIsPending(false)
+      setIsStale(false)
       return
     }
 
@@ -71,11 +81,13 @@ export function useMappingDryRun(
       .then((r) => {
         setResult(r)
         setError(null)
+        setIsStale(false)
       })
       .catch((e: unknown) => {
         // AbortError = request cancelada intencionalmente; ignorar silenciosamente
         if (e instanceof Error && e.name === "AbortError") return
         setError(e instanceof Error ? e : new Error(String(e)))
+        setIsStale(true)
       })
       .finally(() => {
         // Só limpa isPending se este controller não foi abortado
@@ -83,7 +95,7 @@ export function useMappingDryRun(
       })
 
     return () => controller.abort()
-  }, [rules, rawEvents, options?.vendor, options?.eventType, options?.limit, options?.organizationId, options?.preprocess])
+  }, [rules, rawEvents, options?.vendor, options?.eventType, options?.limit, options?.organizationId, options?.preprocess, enabled])
 
-  return { result, isPending, error }
+  return { result, isPending, error, isStale }
 }

@@ -1,6 +1,6 @@
 import type React from "react"
 import { act, renderHook } from "@testing-library/react"
-import { MemoryRouter, useLocation, type Location } from "react-router-dom"
+import { MemoryRouter, useBlocker, useLocation, type Location } from "react-router-dom"
 import {
   booleanParam,
   enumListParam,
@@ -108,6 +108,26 @@ describe("useUrlState — escrita", () => {
     const key = seen.location?.key
     act(() => result.current[1]({ q: "a" }))
     expect(seen.location?.key).toBe(key)
+  })
+
+  it("navegação BLOQUEADA (useBlocker) não contamina a próxima escrita", () => {
+    const probe: { set?: ReturnType<typeof useUrlState<typeof schema>>[1]; blocker?: ReturnType<typeof useBlocker> } = {}
+    function Probe() {
+      const [, setter] = useUrlState(schema)
+      probe.set = setter
+      // Ex.: trabalho não salvo segura a troca de filtro.
+      probe.blocker = useBlocker(({ nextLocation }) => nextLocation.search.includes("q=rascunho"))
+      return null
+    }
+    const { router } = renderWithDataRouter(<Probe />, { path: "/list" })
+    act(() => probe.set!({ q: "rascunho" }))
+    expect(probe.blocker?.state).toBe("blocked")
+    expect(router.state.location.search).toBe("")
+    // Usuário cancela ("continuar editando"): a URL nunca mudou.
+    act(() => probe.blocker!.reset!())
+    act(() => probe.set!({ page: 2 }))
+    // Antes: partia do pendente "?q=rascunho" → "?q=rascunho&page=2" (e era bloqueada de novo).
+    expect(router.state.location.search).toBe("?page=2")
   })
 })
 

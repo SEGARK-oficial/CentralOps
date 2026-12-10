@@ -70,8 +70,14 @@ describe("DefaultHitWarningsPopover — render", () => {
 
   it("renderiza botão 'Marcar como intencional' para cada item", () => {
     renderPopover()
-    const btns = screen.getAllByRole("button", { name: /marcar como intencional/i })
-    expect(btns).toHaveLength(2)
+    // Nome acessível único por regra ("Marcar event.action como default intencional").
+    expect(screen.getByRole("button", { name: /marcar event\.action como .*intencional/i })).toBeInTheDocument()
+    expect(screen.getAllByRole("button", { name: /marcar .* intencional/i })).toHaveLength(2)
+  })
+
+  it("sem onMarkIntentional (modo leitura) não oferece a ação", () => {
+    render(<DefaultHitWarningsPopover warnings={[WARNING_A]} onClose={vi.fn()} />)
+    expect(screen.queryByTestId("mark-intentional-event.action")).not.toBeInTheDocument()
   })
 
   it("estado defensivo: sem warnings exibe mensagem 'Nenhum aviso.'", () => {

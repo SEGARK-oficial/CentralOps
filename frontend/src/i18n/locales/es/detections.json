@@ -1,93 +1,235 @@
 {
+  "source": {
+    "scheduled_query": "Búsqueda programada",
+    "live_query": "Búsqueda en vivo",
+    "correlation": "Correlación",
+    "inflight": "Correlación en vuelo",
+    "unknown": "Otra fuente ({{value}})"
+  },
+  "status": {
+    "open": "Abierta",
+    "ack": "Reconocida",
+    "closed": "Cerrada"
+  },
+  "duration": {
+    "hours": "{{count}} h",
+    "minutes": "{{count}} min",
+    "seconds": "{{count}} s"
+  },
+  "feedback": {
+    "undo": "Deshacer",
+    "undone": "Acción deshecha. La detección volvió a su estado anterior.",
+    "single": {
+      "ack": "Detección reconocida.",
+      "closed": "Detección cerrada.",
+      "open": "Detección reabierta."
+    }
+  },
+  "confirmClose": {
+    "singleTitle": "¿Cerrar la detección?",
+    "singleTarget": "Se cerrará “{{name}}” de {{organization}}.",
+    "singleCritical": "Severidad crítica.",
+    "effect": "Una detección cerrada deja de agrupar nuevas coincidencias: la próxima ocurrencia de la misma regla abre una detección nueva. Si la integración de eventos de ciclo de vida está activa, el cierre también emite un evento de transición a los destinos.",
+    "confirmSingle": "Cerrar detección",
+    "bulkTitle_one": "¿Cerrar {{count}} detección?",
+    "bulkTitle_other": "¿Cerrar {{count}} detecciones?",
+    "bulkSummary_one": "Se cerrará {{count}} detección.",
+    "bulkSummary_other": "Se cerrarán {{count}} detecciones.",
+    "bulkCritical_one": "{{count}} tiene severidad Crítica o Fatal.",
+    "bulkCritical_other": "{{count}} tienen severidad Crítica o Fatal.",
+    "bulkOrganizations_one": "Organización: {{list}}.",
+    "bulkOrganizations_other": "Organizaciones ({{count}}): {{list}}.",
+    "bulkOrganizationsMore": "Organizaciones: {{list}} y {{count}} más.",
+    "bulkIgnored_one": "{{count}} seleccionada ya está cerrada y queda como está.",
+    "bulkIgnored_other": "{{count}} seleccionadas ya están cerradas y quedan como están.",
+    "confirmBulk_one": "Cerrar {{count}} detección",
+    "confirmBulk_other": "Cerrar {{count}} detecciones"
+  },
+  "bulk": {
+    "selected_one": "{{count}} detección seleccionada",
+    "selected_other": "{{count}} detecciones seleccionadas",
+    "selectPage": "Seleccionar todas las detecciones de esta página",
+    "noPermission": "La clasificación requiere el permiso para ejecutar búsquedas.",
+    "actions": {
+      "ack": "Reconocer",
+      "close": "Cerrar",
+      "reopen": "Reabrir",
+      "export": "Exportar CSV"
+    },
+    "reasons": {
+      "noneOpen": "Ninguna seleccionada está abierta.",
+      "allClosed": "Todas las seleccionadas ya están cerradas.",
+      "allOpen": "Todas las seleccionadas ya están abiertas."
+    },
+    "result": {
+      "ack_one": "{{count}} detección reconocida",
+      "ack_other": "{{count}} detecciones reconocidas",
+      "close_one": "{{count}} detección cerrada",
+      "close_other": "{{count}} detecciones cerradas",
+      "reopen_one": "{{count}} detección reabierta",
+      "reopen_other": "{{count}} detecciones reabiertas",
+      "undone_one": "{{count}} detección volvió a su estado anterior",
+      "undone_other": "{{count}} detecciones volvieron a su estado anterior",
+      "failed_one": "{{count}} falló",
+      "failed_other": "{{count}} fallaron",
+      "unchanged_one": "{{count}} ya tenía ese estado.",
+      "unchanged_other": "{{count}} ya tenían ese estado.",
+      "undoUnavailable": "Sin “Deshacer”: como algunas ya tenían ese estado o fallaron, no se puede saber cuáles cambiaron — deshacer podría revertir la acción de otra persona.",
+      "ignored": {
+        "ack_one": "{{count}} no estaba abierta y quedó como estaba.",
+        "ack_other": "{{count}} no estaban abiertas y quedaron como estaban.",
+        "close_one": "{{count}} ya estaba cerrada.",
+        "close_other": "{{count}} ya estaban cerradas.",
+        "reopen_one": "{{count}} ya estaba abierta.",
+        "reopen_other": "{{count}} ya estaban abiertas."
+      }
+    }
+  },
+  "csv": {
+    "id": "ID",
+    "organization": "Organización",
+    "rule": "Regla",
+    "ruleId": "ID de la regla",
+    "severity": "Severidad",
+    "status": "Estado",
+    "source": "Fuente",
+    "occurrences": "Ocurrencias",
+    "firstSeen": "Vista por primera vez (UTC)",
+    "lastSeen": "Vista por última vez (UTC)",
+    "createdAt": "Creada el (UTC)",
+    "dedupKey": "Clave de deduplicación"
+  },
   "detailsDrawer": {
-    "ariaLabel": "Detalles de la detección",
     "closeAriaLabel": "Cerrar detalles",
     "fallbackTitle": "Detección",
-    "triageErrorTitle": "Fallo en el triaje",
-    "severity": {
-      "informational": "Informativa",
-      "low": "Baja",
-      "medium": "Media",
-      "high": "Alta",
-      "critical": "Crítica",
-      "fatal": "Fatal",
-      "unknown": "Sev {{id}}"
-    },
-    "status": {
-      "open": "Abierta",
-      "ack": "Reconocida",
-      "closed": "Cerrada"
-    },
-    "source": {
-      "scheduledQuery": "Consulta programada",
-      "liveQuery": "Consulta en vivo",
-      "correlation": "Correlación"
-    },
+    "loading": "Cargando detección…",
+    "loadErrorTitle": "No se pudo abrir la detección",
+    "noDate": "Sin registro",
+    "triageErrorTitle": "Falló la clasificación",
     "sections": {
-      "triage": "Triaje",
+      "triage": "Clasificación",
       "identification": "Identificación",
-      "temporal": "Temporal",
+      "timeline": "Línea de tiempo",
       "context": "Contexto"
     },
     "actions": {
       "ack": "Reconocer",
-      "close": "Cerrar",
+      "close": "Cerrar detección",
       "reopen": "Reabrir"
+    },
+    "statusNote": {
+      "open": "Abierta: pendiente de clasificación.",
+      "ack": "Reconocida: en análisis. Ciérrela al terminar.",
+      "closed": "Cerrada: la próxima ocurrencia de la misma regla abre una detección nueva."
     },
     "fields": {
       "id": "ID",
       "organization": "Organización",
-      "dedupKey": "Dedup key",
-      "count": "Recuento",
+      "dedupKey": "Clave de deduplicación",
+      "count": "Ocurrencias",
       "suppressionWindow": "Ventana de supresión",
-      "firstSeen": "Visto por primera vez",
-      "lastSeen": "Visto por última vez",
-      "createdAt": "Creado el",
+      "firstSeen": "Vista por primera vez",
+      "lastSeen": "Vista por última vez",
+      "createdAt": "Creada el",
       "dialect": "Dialecto",
-      "integrationId": "Integration ID",
-      "queryId": "Query ID",
-      "searchResultId": "Search result ID",
-      "ocsfRef": "OCSF ref"
+      "integration": "Integración",
+      "integrationFallback": "Integración #{{id}}",
+      "savedQuery": "Búsqueda guardada",
+      "searchResult": "Resultado de la búsqueda",
+      "idValue": "#{{id}}",
+      "ocsfRef": "Referencia OCSF"
     }
   },
   "list": {
-    "pageEyebrow": "Seguridad",
+    "pageEyebrow": "Detecta",
     "pageTitle": "Detecciones",
-    "pageDescription": "Triaje de detecciones de primera clase generadas por queries programadas, queries en vivo y reglas de correlación.",
-    "filterByStatusAriaLabel": "Filtrar por estado",
-    "kpis": {
-      "total": "Total",
+    "pageDescription": "Cola de clasificación de las detecciones generadas por búsquedas programadas, búsquedas en vivo y reglas de correlación.",
+    "refresh": "Actualizar",
+    "autoRefresh": "Actualizar automáticamente cada {{seconds}} s",
+    "updatedAt": "Actualizado a las {{time}} · horarios en {{zone}}",
+    "timesIn": "Horarios en {{zone}}",
+    "resultsHeading": "Detecciones: {{status}}",
+    "tabs": {
+      "ariaLabel": "Estado de la detección",
       "open": "Abiertas",
       "ack": "Reconocidas",
-      "closed": "Cerradas"
+      "closed": "Cerradas",
+      "all": "Todas",
+      "countLoading": "total cargando",
+      "countUnavailable": "total no disponible"
     },
-    "status": {
-      "open": "Abiertas",
-      "ack": "Reconocidas",
-      "closed": "Cerradas"
+    "scope": {
+      "organization": "Mostrando solo la organización {{name}} (barra de filtros).",
+      "allOrganizations": "Mostrando todas las organizaciones de su alcance.",
+      "platformIgnored": "La plataforma y la integración de la barra de filtros no se aplican a las detecciones."
+    },
+    "filters": {
+      "search": "Buscar regla",
+      "searchPlaceholder": "Nombre o ID de la regla",
+      "severity": "Severidad",
+      "allSeverities": "Todas",
+      "source": "Fuente",
+      "allSources": "Todas",
+      "sort": "Ordenar por",
+      "summary": {
+        "organization": "organización {{value}}",
+        "severity": "severidad {{value}}",
+        "source": "fuente {{value}}",
+        "rule": "la regla contiene “{{value}}”"
+      }
+    },
+    "sort": {
+      "-last_seen": "Vista por última vez (más reciente)",
+      "last_seen": "Vista por última vez (más antigua)",
+      "-severity": "Severidad (mayor primero)",
+      "severity": "Severidad (menor primero)",
+      "-created_at": "Creada el (más reciente)",
+      "created_at": "Creada el (más antigua)"
+    },
+    "empty": {
+      "filteredTitle": "Ninguna detección coincide con los filtros",
+      "filteredDescription": "Filtros activos: {{filters}}.",
+      "clearFilters": "Limpiar filtros",
+      "firstUseTitle": "Todavía no hay detecciones",
+      "firstUseDescription": "Las detecciones aparecen cuando una búsqueda programada con detección activa o una regla de correlación encuentra eventos.",
+      "firstUseAction": "Ver programaciones",
+      "openDescription": "Ninguna detección está pendiente de clasificación.",
+      "showAll": "Ver todas",
+      "status": {
+        "open": "Ninguna detección abierta",
+        "ack": "Ninguna detección reconocida",
+        "closed": "Ninguna detección cerrada",
+        "all": "Ninguna detección"
+      }
     },
     "feedback": {
-      "triageError": "Error al actualizar el estado de la detección",
-      "loadError": "Error al cargar las detecciones"
+      "triageError": "No se pudo cambiar el estado de la detección.",
+      "loadError": "Error al cargar las detecciones",
+      "countsError": "No se pudieron cargar los totales por estado.",
+      "refreshError": "No se pudo actualizar la lista.",
+      "showingFrom": "Mostrando los datos de las {{time}}.",
+      "retry": "Reintentar",
+      "organizationNotFoundTitle": "Organización fuera de su alcance",
+      "organizationNotFound": "La organización elegida en la barra de filtros no existe o usted no tiene acceso a ella.",
+      "showAllOrganizations": "Mostrar todas las organizaciones"
     },
-    "truncatedHint": "Mostrando las {{limit}} más recientes — puede haber más. Ajusta el filtro de estado para reducir la lista.",
     "table": {
       "ariaLabel": "Lista de detecciones",
       "columns": {
         "severity": "Severidad",
-        "source": "Fuente",
         "rule": "Regla",
+        "organization": "Organización",
+        "source": "Fuente",
         "status": "Estado",
         "occurrences": "Ocurrencias",
-        "lastSeen": "Última vez vista"
+        "lastSeen": "Vista por última vez"
       },
-      "rowAriaLabel": "Ver detalles de la detección {{name}}",
+      "rowAriaLabel": "Ver detalles de {{name}} — {{organization}} (#{{id}})",
+      "fallbackName": "Detección #{{id}}",
+      "organizationFallback": "Organización #{{id}}",
       "occurrenceCount_one": "{{count}} ocurrencia",
       "occurrenceCount_other": "{{count}} ocurrencias",
-      "lastSeenLabel": "Última: {{date}}",
-      "loading": "Cargando detecciones...",
-      "emptyTitle": "No se encontraron detecciones",
-      "emptyDescription": "Ajusta el filtro de estado o espera nuevas detecciones de las queries programadas y reglas de correlación."
+      "lastSeenPrefix": "Vista por última vez:"
     },
     "severity": {
       "informational": "Informativa",
@@ -96,17 +238,7 @@
       "high": "Alta",
       "critical": "Crítica",
       "fatal": "Fatal",
-      "unknown": "Sev {{id}}"
-    },
-    "source": {
-      "scheduled_query": "Query programada",
-      "live_query": "Query en vivo",
-      "correlation": "Correlación"
-    },
-    "statusSingular": {
-      "open": "Abierta",
-      "ack": "Reconocida",
-      "closed": "Cerrada"
+      "unknown": "Severidad {{id}}"
     }
   }
 }

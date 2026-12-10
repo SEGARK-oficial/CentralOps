@@ -1,342 +1,516 @@
 /**
- * Testes de componente — PipelineHealthPage.
+ * Testes — PipelineHealthPage (composição-alvo da revisão de UI/UX, seção 8).
  *
- * Cobre:
- *   - render padrão: grid de integrações com health
- *   - filtros all/healthy/problem
- *   - seção Saúde por destino: toggle oculto/visível
- *   - seção Saúde por destino: exibe card por destino
- *   - seção Saúde por destino: loading/empty/erro
- *   - acessibilidade: aria-pressed, aria-expanded, aria-controls
+ * Cobre os achados Altos (reproduzindo o defeito original):
+ *   - falha de leitura vira "Sem leitura" com retry, nunca "Aguardando" com zeros;
+ *   - o MOTIVO (stream parado, backlog, último erro) chega à tela;
+ *   - veredito + ordem por severidade + destinos (breaker aberto) em "Exigem atenção";
+ *   - caminho ao detalhe: drawer por etapas e registros filtrados;
+ * e também: "Dados de" a partir de `cached_at`, auto-refresh/Atualizar
+ * recarregando integrações E destinos, destinos em lote (sem N+1), filtros na
+ * URL, ações em lote (pausar, reexecutar, testar) com confirmação, falha
+ * parcial e permissão — e a pergunta de aceite da lição.
  */
-
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
-// Globais do vitest importadas explicitamente: o tsconfig do app não inclui
-// `vitest/globals` em `types`, então sem isto o `tsc --noEmit` reprova o
-// arquivo inteiro com "Cannot find name 'expect'".
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest"
-import { MemoryRouter } from "react-router-dom"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import PipelineHealthPage from "@/pages/PipelineHealthPage"
 import * as api from "@/services/api"
+import { useAuth } from "@/contexts/AuthContext"
 import i18n from "@/i18n"
+import { formatDateTime } from "@/lib/intl"
+import { renderWithDataRouter } from "@/test/renderWithDataRouter"
 import type {
-  Destination,
-  DestinationHealth,
+  CollectionState,
+  DestinationHealthItem,
   Integration,
   IntegrationPipelineHealth,
 } from "@/types"
 
 vi.mock("@/services/api")
-const mockedApi = vi.mocked(api)
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: vi.fn(),
+  AuthProvider: ({ children }: { children: React.ReactNode }) => children,
+}))
 
-// Sem importar o bootstrap do i18n, o i18next nunca é inicializado neste
-// processo e TODA asserção de texto bate contra a chave crua
-// ("pipelineHealthPage.card.dataLag"). O `changeLanguage` fixa pt: o detector
-// resolveria o navigator do jsdom ("en-US") e as asserções abaixo são escritas
-// contra o catálogo PT, que é o que um usuário pt-BR vê.
+const mockedApi = vi.mocked(api)
+const mockedUseAuth = vi.mocked(useAuth)
+
 beforeAll(async () => {
   await i18n.changeLanguage("pt")
 })
 
-// ── fixtures ───────────────────────────────────────────────────────────────────
+// ── fixtures ─────────────────────────────────────────────────────────────────
 
-const integrationA: Integration = {
-  id: 1,
-  organization_id: 10,
-  organization_name: "Org Alpha",
-  name: "Wazuh Alpha",
-  platform: "wazuh",
-  is_active: true,
-  is_authenticated: true,
-  auth_status: "healthy",
-  capabilities: [],
+function integration(id: number, name: string, extra: Partial<Integration> = {}): Integration {
+  return {
+    id,
+    organization_id: 10,
+    organization_name: "Org Alpha",
+    name,
+    platform: "wazuh",
+    is_active: true,
+    is_authenticated: true,
+    auth_status: "healthy",
+    capabilities: [],
+    ...extra,
+  }
 }
 
-const integrationB: Integration = {
-  id: 2,
-  organization_id: 10,
-  organization_name: "Org Alpha",
-  name: "Sophos Beta",
-  platform: "sophos",
-  is_active: true,
-  is_authenticated: true,
-  auth_status: "healthy",
-  capabilities: [],
+function health(id: number, extra: Partial<IntegrationPipelineHealth> = {}): IntegrationPipelineHealth {
+  return {
+    integration_id: id,
+    status: "healthy",
+    events_per_minute: 12,
+    lag_seconds: 18,
+    watermark_lag_seconds: 40,
+    backlog_detected: false,
+    last_error: null,
+    last_success_at: "2026-12-09T12:00:00Z",
+    mapped_field_ratio: 0.9,
+    drift_count_24h: 0,
+    quarantine_count_24h: 0,
+    cached_at: "2026-12-09T12:00:00Z",
+    stale_stream: null,
+    stale_stream_lag_seconds: null,
+    ...extra,
+  }
 }
 
-// Cursor não temporal / sem watermark gravado ⇒ atraso dos dados NÃO É MEDÍVEL.
-const healthA: IntegrationPipelineHealth = {
-  integration_id: 1,
-  status: "healthy",
-  events_per_minute: 10,
-  lag_seconds: 5,
-  watermark_lag_seconds: null,
-  backlog_detected: false,
-  last_error: null,
-  last_success_at: "2026-06-17T00:00:00Z",
-  mapped_field_ratio: 0.95,
-  drift_count_24h: 0,
-  quarantine_count_24h: 0,
-  cached_at: "2026-06-17T00:00:00Z",
-}
+const CACHED_AT = "2026-12-09T13:14:15Z"
 
-// A forma exata do incidente de produção: a coleta terminou há 5 min, mas o dado
-// que ela está processando é de 15h atrás — e o último ciclo bateu o teto.
-const healthB: IntegrationPipelineHealth = {
-  integration_id: 2,
-  status: "degraded",
-  events_per_minute: 2,
-  lag_seconds: 300,
-  watermark_lag_seconds: 54000,
-  backlog_detected: true,
-  last_error: "timeout",
-  last_success_at: "2026-06-17T00:00:00Z",
-  mapped_field_ratio: 0.6,
-  drift_count_24h: 5,
-  quarantine_count_24h: 2,
-  cached_at: "2026-06-17T00:00:00Z",
-}
+const healthyInt = integration(1, "Wazuh Alpha")
+// O incidente de ago/2026: "Indisponível" ao lado de "Última coleta há 18s".
+const staleInt = integration(2, "Sophos Beta", { platform: "sophos", organization_id: 20, organization_name: "Org Beta" })
+const newInt = integration(3, "Defender Novo")
+const pausedInt = integration(4, "Okta Pausada", { collection_paused: true, collection_paused_at: "2026-12-09T10:00:00Z" })
 
-const dest1: Destination = {
-  id: "dest-01",
-  name: "Splunk Prod",
+const healthyH = health(1)
+const staleH = health(2, {
+  status: "unhealthy",
+  lag_seconds: 18,
+  stale_stream: "alerts",
+  stale_stream_lag_seconds: 6 * 3600,
+  watermark_lag_seconds: 6 * 3600,
+  last_error: "HTTP 401 Unauthorized\nstack…",
+  quarantine_count_24h: 7,
+  drift_count_24h: 3,
+})
+const newH = health(3, { status: "unknown", lag_seconds: null, watermark_lag_seconds: null, last_success_at: null, events_per_minute: null })
+const pausedH = health(4, { status: "paused", paused_at: "2026-12-09T10:00:00Z" })
+
+const breakerOpen: DestinationHealthItem = {
+  destination_id: "d-1",
+  name: "Splunk HEC",
   kind: "splunk_hec",
+  status: "unhealthy",
   enabled: true,
-  config: {},
-  delivery: {},
-  config_version: "1",
-  organization_id: 10,
-  created_at: "2026-01-01T00:00:00Z",
-  updated_at: "2026-01-01T00:00:00Z",
-  has_secret: true,
+  breaker_state: "open",
+  dlq_total: 4,
+  dlq_24h: 4,
+  eps: 0.5,
+  bytes_per_min: null,
 }
-
-const destHealth1: DestinationHealth = {
-  destination_id: "dest-01",
+const okDest: DestinationHealthItem = {
+  destination_id: "d-2",
+  name: "Syslog Wazuh",
+  kind: "syslog",
   status: "healthy",
   enabled: true,
   breaker_state: "closed",
   dlq_total: 0,
   dlq_24h: 0,
-  last_dlq_at: null,
-  eps: 8,
-  bytes_per_min: 4096,
+  eps: 2,
+  bytes_per_min: 1000,
 }
 
-function renderPage() {
-  return render(
-    <MemoryRouter>
-      <PipelineHealthPage />
-    </MemoryRouter>,
-  )
+const streams: CollectionState[] = [
+  {
+    integration_id: 2,
+    stream: "events",
+    last_success_at: "2026-12-09T12:59:00Z",
+    consecutive_failures: 0,
+    events_collected_total: 10,
+  },
+  {
+    integration_id: 2,
+    stream: "alerts",
+    last_success_at: "2026-12-09T07:00:00Z",
+    last_error: "HTTP 401 Unauthorized",
+    consecutive_failures: 5,
+    events_collected_total: 3,
+  },
+]
+
+const ALL_PERMS = ["integration.read", "integration.write", "integration.pause", "destination.read", "quarantine.read"]
+
+function setAuth(permissions: string[] = ALL_PERMS, role = "admin") {
+  mockedUseAuth.mockReturnValue({
+    user: { id: "u1", username: "op", role, permissions },
+    hasPermission: (p: string) => permissions.includes(p),
+  } as never)
 }
 
-describe("PipelineHealthPage", () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mockedApi.listIntegrations.mockResolvedValue([integrationA, integrationB])
-    mockedApi.listPipelineHealth.mockResolvedValue([healthA, healthB])
-    mockedApi.listDestinations.mockResolvedValue([dest1])
-    mockedApi.getDestinationHealth.mockResolvedValue(destHealth1)
+function setData({
+  integrations = [healthyInt, staleInt, newInt, pausedInt],
+  items = [healthyH, staleH, newH, pausedH],
+  destinations = [breakerOpen, okDest],
+}: {
+  integrations?: Integration[]
+  items?: IntegrationPipelineHealth[]
+  destinations?: DestinationHealthItem[]
+} = {}) {
+  mockedApi.listIntegrations.mockResolvedValue(integrations)
+  mockedApi.listPipelineHealthBatch.mockResolvedValue({ items, total: items.length, cached_at: CACHED_AT })
+  mockedApi.listDestinationsHealth.mockResolvedValue({ total: destinations.length, items: destinations })
+  mockedApi.listDestinations.mockResolvedValue([])
+  mockedApi.listCollectionState.mockResolvedValue(streams)
+  mockedApi.listPlatformsStreams.mockResolvedValue({ platforms: { wazuh: ["alerts", "events"], sophos: ["alerts", "events", "audit"] } })
+}
+
+function renderPage(initial = "/pipeline-health") {
+  return renderWithDataRouter(<PipelineHealthPage />, { path: "/pipeline-health", initialEntries: [initial] })
+}
+
+async function ready() {
+  await screen.findByTestId("pipeline-verdict")
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  setAuth()
+  setData()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+// ── Resumo, motivo e ordem ───────────────────────────────────────────────────
+
+describe("PipelineHealthPage — resumo e exigem atenção", () => {
+  it("frase-veredito conta só o que exige atenção (Aguardando e Pausada ficam fora)", async () => {
+    renderPage()
+    await ready()
+    expect(screen.getByTestId("pipeline-verdict")).toHaveTextContent("1 de 4 integrações exige atenção")
+    expect(screen.getByTestId("pipeline-verdict")).toHaveTextContent("1 destino com problema")
+    expect(screen.getByTestId("pipeline-counter-awaiting")).toHaveTextContent("Aguardando 1ª coleta1")
+    expect(screen.getByTestId("pipeline-counter-paused")).toHaveTextContent("Pausada1")
   })
 
-  it("exibe integrações com health cards", async () => {
+  it("mostra o MOTIVO do status: stream parado (antes `stale_stream` era descartado)", async () => {
     renderPage()
-    expect(await screen.findByText("Wazuh Alpha")).toBeInTheDocument()
-    expect(screen.getByText("Sophos Beta")).toBeInTheDocument()
+    await ready()
+    const reason = screen.getByTestId("pipeline-reason-int:2")
+    expect(reason).toHaveTextContent("Stream alerts parado há 6 h")
   })
 
-  // LAY-27: nome/organização truncam no card — sem title, o texto cortado
-  // vira ilegível.
-  it("nome truncado do card tem title com o texto completo", async () => {
+  it("inclui o destino com breaker aberto em 'Exigem atenção', depois da integração indisponível de pior atraso", async () => {
     renderPage()
-    const heading = await screen.findByText("Wazuh Alpha")
-    expect(heading).toHaveAttribute("title", "Wazuh Alpha")
+    await ready()
+    const table = screen.getByTestId("pipeline-attention-table")
+    const rows = within(table).getAllByTestId(/pipeline-attention-row-/)
+    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
+      "pipeline-attention-row-int:2",
+      "pipeline-attention-row-dest:d-1",
+    ])
+    expect(within(rows[1]).getByText(/Circuit breaker aberto/)).toBeInTheDocument()
   })
 
-  it("filtro 'Saudáveis' exibe apenas integração healthy", async () => {
+  it("'Dados de' vem do `cached_at` do servidor, não do relógio do navegador", async () => {
     renderPage()
-    await screen.findByText("Wazuh Alpha")
-    fireEvent.click(screen.getByRole("button", { name: /Saudáveis/i }))
-    await waitFor(() => {
-      expect(screen.queryByText("Sophos Beta")).not.toBeInTheDocument()
-    })
-    expect(screen.getByText("Wazuh Alpha")).toBeInTheDocument()
+    await ready()
+    const expected = formatDateTime(CACHED_AT, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    expect(screen.getByTestId("pipeline-data-time")).toHaveTextContent(`Dados de ${expected}`)
+    expect(screen.getByTestId("pipeline-data-time")).toHaveTextContent("atualiza a cada 60 s")
   })
 
-  it("filtro 'Com problema' exibe apenas integração degraded", async () => {
+  it("links de contagem vão para Quarentena e Drift FILTRADOS (vendor = plataforma, não o id)", async () => {
     renderPage()
-    await screen.findByText("Sophos Beta")
-    fireEvent.click(screen.getByRole("button", { name: /Com problema/i }))
-    await waitFor(() => {
-      expect(screen.queryByText("Wazuh Alpha")).not.toBeInTheDocument()
-    })
-    expect(screen.getByText("Sophos Beta")).toBeInTheDocument()
-  })
-
-  // ── Atraso real vs. "quando rodou" ─────────────────────────────────────────
-
-  it("separa 'Última coleta' de 'Atraso dos dados' com rótulos distintos", async () => {
-    renderPage()
-    await screen.findByText("Sophos Beta")
-    // Coleta terminou há 5 min…
-    expect(screen.getByTestId("health-last-collection-2")).toHaveTextContent("há 5min")
-    // …e mesmo assim o dado é de 15h atrás. É esta linha que faltava.
-    expect(screen.getByTestId("health-data-lag-2")).toHaveTextContent("há 15h")
-    expect(screen.getByText("Atraso dos dados")).toBeInTheDocument()
-  })
-
-  it("omite o atraso dos dados quando não é medível (null), sem cair para 0", async () => {
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    expect(screen.getByTestId("health-last-collection-1")).toHaveTextContent("há 5s")
-    expect(screen.queryByTestId("health-data-lag-1")).not.toBeInTheDocument()
-    // "0s"/"há 0s" afirmaria "em dia" — jamais pode aparecer no lugar do null.
-    expect(screen.getByTestId("health-last-collection-1").textContent).not.toMatch(/0s/)
-  })
-
-  it("exibe badge de backlog só na integração cujo ciclo bateu o teto", async () => {
-    renderPage()
-    await screen.findByText("Sophos Beta")
-    expect(screen.getByTestId("health-backlog-2")).toHaveTextContent("Backlog")
-    expect(screen.queryByTestId("health-backlog-1")).not.toBeInTheDocument()
-  })
-
-  // ── Seção Saúde por destino ────────────────────────────────────────────────
-
-  it("seção de destinos começa oculta", async () => {
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    expect(screen.queryByTestId("destination-health-grid")).not.toBeInTheDocument()
-    expect(screen.queryByTestId("destinations-grid-empty")).not.toBeInTheDocument()
-  })
-
-  it("botão 'Ver destinos' exibe a seção", async () => {
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    fireEvent.click(screen.getByRole("button", { name: /Ver destinos/i }))
-    expect(await screen.findByTestId("destination-health-grid")).toBeInTheDocument()
-    expect(screen.getByText("Splunk Prod")).toBeInTheDocument()
-  })
-
-  it("botão alterna aria-expanded ao toggle", async () => {
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    const btn = screen.getByRole("button", { name: /Ver destinos/i })
-    expect(btn).toHaveAttribute("aria-expanded", "false")
-    fireEvent.click(btn)
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Ocultar destinos/i })).toHaveAttribute(
-        "aria-expanded",
-        "true",
-      )
-    })
-  })
-
-  it("seção tem aria-controls apontando para o grid", async () => {
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    const btn = screen.getByRole("button", { name: /Ver destinos/i })
-    expect(btn).toHaveAttribute("aria-controls", "dest-health-grid")
-  })
-
-  it("destino mostra EPS na seção de destinos", async () => {
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    fireEvent.click(screen.getByRole("button", { name: /Ver destinos/i }))
-    await screen.findByText("Splunk Prod")
-    const epsCell = screen.getByTestId("dest-eps-dest-01")
-    // fmtRate() usa 1 casa decimal abaixo de 10 — a asserção antiga ("8") nunca
-    // correspondeu ao que a tela renderiza, e passava despercebida porque o
-    // arquivo inteiro falhava por falta do bootstrap do i18n.
-    expect(epsCell.textContent).toBe("8.0")
-  })
-
-  it("exibe estado vazio quando sem destinos", async () => {
-    mockedApi.listDestinations.mockResolvedValue([])
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    fireEvent.click(screen.getByRole("button", { name: /Ver destinos/i }))
-    expect(await screen.findByTestId("destinations-grid-empty")).toBeInTheDocument()
-    expect(screen.getByText(/Nenhum destino configurado/)).toBeInTheDocument()
-  })
-
-  it("exibe Notice de erro quando listDestinations falha", async () => {
-    mockedApi.listDestinations.mockRejectedValue(new Error("403"))
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    fireEvent.click(screen.getByRole("button", { name: /Ver destinos/i }))
-    expect(await screen.findByText("Falha ao carregar destinos")).toBeInTheDocument()
-  })
-
-  it("botão 'Ocultar destinos' esconde o grid novamente", async () => {
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    fireEvent.click(screen.getByRole("button", { name: /Ver destinos/i }))
-    await screen.findByTestId("destination-health-grid")
-    fireEvent.click(screen.getByRole("button", { name: /Ocultar destinos/i }))
-    await waitFor(() => {
-      expect(screen.queryByTestId("destination-health-grid")).not.toBeInTheDocument()
-    })
-  })
-
-  // ── Acessibilidade ──────────────────────────────────────────────────────────
-
-  it("heading 'Saúde por destino' está presente", async () => {
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    expect(screen.getByRole("heading", { name: "Saúde por destino" })).toBeInTheDocument()
-  })
-
-  it("filtros têm aria-pressed correto", async () => {
-    renderPage()
-    await screen.findByText("Wazuh Alpha")
-    const allBtn = screen.getByRole("button", { name: /Todos/i })
-    expect(allBtn).toHaveAttribute("aria-pressed", "true")
-    const healthyBtn = screen.getByRole("button", { name: /Saudáveis/i })
-    expect(healthyBtn).toHaveAttribute("aria-pressed", "false")
+    await ready()
+    expect(screen.getByTestId("pipeline-quarantine-link-2")).toHaveAttribute(
+      "href",
+      "/quarantine?integration_id=2&status=all",
+    )
+    expect(screen.getByTestId("pipeline-drift-link-2")).toHaveAttribute("href", "/drift?vendor=sophos&status=new")
+    expect(screen.getByTestId("pipeline-quarantine-link-2")).toHaveAccessibleName(
+      "Abrir 7 eventos em quarentena de Sophos Beta",
+    )
   })
 })
 
-describe("PipelineHealthPage — R2-6.4 (erro com retry, sem apagar dado visível)", () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mockedApi.listDestinations.mockResolvedValue([dest1])
-    mockedApi.getDestinationHealth.mockResolvedValue(destHealth1)
+// ── Estados honestos ─────────────────────────────────────────────────────────
+
+describe("PipelineHealthPage — estados honestos", () => {
+  it("falha da leitura de saúde vira 'Sem leitura' com retry — nunca 'Aguardando coleta' com zeros", async () => {
+    mockedApi.listPipelineHealthBatch.mockRejectedValueOnce(new Error("503 indisponível"))
+    renderPage()
+    await ready()
+
+    expect(screen.getByTestId("pipeline-health-error")).toHaveTextContent("Não foi possível ler a saúde do pipeline")
+    const table = screen.getByTestId("pipeline-integrations-table")
+    // Pausada continua pausada (vem da integração); as demais: Sem leitura.
+    expect(within(table).getAllByText("Sem leitura")).toHaveLength(3)
+    expect(within(table).queryByText("Aguardando 1ª coleta")).not.toBeInTheDocument()
+    // Nenhuma métrica sintética: sem "0" nas colunas de quarentena/drift.
+    expect(within(screen.getByTestId("pipeline-row-1")).queryByText("0")).not.toBeInTheDocument()
+
+    fireEvent.click(within(screen.getByTestId("pipeline-health-error")).getByRole("button", { name: "Tentar novamente" }))
+    await waitFor(() => expect(screen.queryByTestId("pipeline-health-error")).not.toBeInTheDocument())
+    expect(mockedApi.listPipelineHealthBatch).toHaveBeenCalledTimes(2)
   })
 
-  it("erro no load INICIAL mostra ErrorState com retry, preservando o header", async () => {
-    mockedApi.listIntegrations.mockRejectedValueOnce(new Error("Falha de rede"))
-
+  it("integração ausente da leitura em lote é 'Sem leitura', não 'Aguardando 1ª coleta'", async () => {
+    setData({ items: [healthyH, staleH, pausedH] })
     renderPage()
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("Falha de rede")
-    expect(screen.getByRole("heading", { name: "Saúde do pipeline" })).toBeInTheDocument()
-    const retryBtn = screen.getByRole("button", { name: /tentar novamente/i })
-    expect(retryBtn).toBeInTheDocument()
-
-    mockedApi.listIntegrations.mockResolvedValueOnce([integrationA, integrationB])
-    mockedApi.listPipelineHealth.mockResolvedValueOnce([healthA, healthB])
-    fireEvent.click(retryBtn)
-
-    expect(await screen.findByText("Wazuh Alpha")).toBeInTheDocument()
+    await ready()
+    expect(within(screen.getByTestId("pipeline-row-3")).getByText("Sem leitura")).toBeInTheDocument()
   })
 
-  it("erro num REFRESH mantém a grade visível e mostra aviso com retry (não apaga dado)", async () => {
-    mockedApi.listIntegrations.mockResolvedValueOnce([integrationA, integrationB])
-    mockedApi.listPipelineHealth.mockResolvedValueOnce([healthA, healthB])
-
+  it("atualização que falha preserva o último dado e diz de quando ele é", async () => {
     renderPage()
-    expect(await screen.findByText("Wazuh Alpha")).toBeInTheDocument()
+    await ready()
+    mockedApi.listPipelineHealthBatch.mockRejectedValueOnce(new Error("timeout"))
+    fireEvent.click(screen.getByTestId("pipeline-refresh"))
+    const notice = await screen.findByTestId("pipeline-health-error")
+    expect(notice).toHaveTextContent("Não foi possível atualizar. Mostrando dados de")
+    expect(screen.getByTestId("pipeline-reason-int:2")).toHaveTextContent("Stream alerts parado")
+  })
 
-    mockedApi.listIntegrations.mockRejectedValueOnce(new Error("timeout no refresh"))
-    fireEvent.click(screen.getByRole("button", { name: /^atualizar$/i }))
+  it("primeiro uso sem integrações explica como começar", async () => {
+    setData({ integrations: [], items: [] })
+    renderPage()
+    expect(await screen.findByRole("heading", { level: 2, name: "Nenhuma integração para monitorar" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Ir para Integrações" })).toHaveAttribute("href", "/integrations")
+  })
 
-    await waitFor(() => {
-      expect(screen.getByText("timeout no refresh")).toBeInTheDocument()
+  it("sem permissão de destinos não chama a API (que redirecionaria) e diz por quê", async () => {
+    setAuth(["integration.read"], "operator")
+    renderPage()
+    await ready()
+    expect(mockedApi.listDestinationsHealth).not.toHaveBeenCalled()
+    expect(screen.getByTestId("pipeline-destinations-no-access")).toBeInTheDocument()
+  })
+})
+
+// ── Destinos, recarga e URL ──────────────────────────────────────────────────
+
+describe("PipelineHealthPage — destinos, recarga e filtros", () => {
+  it("destinos sempre visíveis, numa chamada em lote (acaba o N+1)", async () => {
+    renderPage()
+    await ready()
+    expect(screen.getByTestId("pipeline-destinations-table")).toBeInTheDocument()
+    expect(mockedApi.listDestinationsHealth).toHaveBeenCalledTimes(1)
+    expect(mockedApi.getDestinationHealth).not.toHaveBeenCalled()
+    // Unidade única: EPS do destino vira eventos/min (0,5 × 60 = 30).
+    expect(within(screen.getByTestId("pipeline-destination-row-d-1")).getByText("30")).toBeInTheDocument()
+  })
+
+  it("'Atualizar' recarrega integrações, saúde E destinos sem desmontar as tabelas", async () => {
+    renderPage()
+    await ready()
+    const table = screen.getByTestId("pipeline-integrations-table")
+    fireEvent.click(screen.getByTestId("pipeline-refresh"))
+    await waitFor(() => expect(mockedApi.listDestinationsHealth).toHaveBeenCalledTimes(2))
+    expect(mockedApi.listIntegrations).toHaveBeenCalledTimes(2)
+    expect(mockedApi.listPipelineHealthBatch).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId("pipeline-integrations-table")).toBe(table)
+  })
+
+  it("auto-refresh a cada 60 s", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderPage()
+    await ready()
+    expect(mockedApi.listPipelineHealthBatch).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
     })
-    // A grade que já estava na tela NÃO some.
-    expect(screen.getByText("Wazuh Alpha")).toBeInTheDocument()
-    expect(screen.getByText("Sophos Beta")).toBeInTheDocument()
+    expect(mockedApi.listPipelineHealthBatch).toHaveBeenCalledTimes(2)
+    expect(mockedApi.listDestinationsHealth).toHaveBeenCalledTimes(2)
+  })
+
+  it("contador é filtro (aria-pressed) e o filtro vai para a URL", async () => {
+    const { router } = renderPage()
+    await ready()
+    const counter = screen.getByTestId("pipeline-counter-paused")
+    expect(counter).toHaveAttribute("aria-pressed", "false")
+    fireEvent.click(counter)
+    expect(counter).toHaveAttribute("aria-pressed", "true")
+    expect(router.state.location.search).toBe("?status=paused")
+    const table = screen.getByTestId("pipeline-integrations-table")
+    expect(within(table).getByText("Okta Pausada")).toBeInTheDocument()
+    expect(within(table).queryByText("Wazuh Alpha")).not.toBeInTheDocument()
+    expect(screen.getByTestId("pipeline-active-filters")).toHaveTextContent("Pausada")
+  })
+
+  it("filtro de organização vem da URL e escopa o veredito", async () => {
+    renderPage("/pipeline-health?org=10")
+    await ready()
+    expect(screen.getByTestId("pipeline-verdict")).toHaveTextContent("Nenhuma integração exige atenção")
+    expect(screen.queryByTestId("pipeline-row-2")).not.toBeInTheDocument()
+  })
+})
+
+// ── Pergunta de aceite da lição ──────────────────────────────────────────────
+
+describe("PipelineHealthPage — pergunta de aceite", () => {
+  it("aponta o primeiro atraso e abre os registros correspondentes", async () => {
+    const { router } = renderPage()
+    await ready()
+
+    // 1. O problema sobe para o topo de "Exigem atenção", com o motivo.
+    const firstRow = within(screen.getByTestId("pipeline-attention-table")).getAllByTestId(/pipeline-attention-row-/)[0]
+    expect(firstRow).toHaveTextContent("Sophos Beta")
+
+    // 2. Um clique abre o detalhe por etapas.
+    fireEvent.click(within(firstRow).getByRole("button", { name: "Sophos Beta, abrir etapas" }))
+    const drawer = await screen.findByTestId("pipeline-health-drawer")
+    expect(router.state.location.search).toBe("?open=2")
+
+    // 3. A etapa com o primeiro atraso está marcada, e o stream parado vem primeiro.
+    const collection = within(drawer).getByTestId("pipeline-stage-collection")
+    expect(collection).toHaveAttribute("data-first-delay", "true")
+    expect(within(collection).getByText("Primeiro atraso")).toBeInTheDocument()
+    const streamRows = await within(collection).findAllByTestId(/pipeline-stream-/)
+    expect(streamRows[0]).toHaveAttribute("data-testid", "pipeline-stream-alerts")
+    expect(within(streamRows[0]).getByText("parado")).toBeInTheDocument()
+
+    // 4. Cada etapa abre os SEUS registros, filtrados.
+    expect(within(drawer).getByTestId("pipeline-stage-link-quarantine")).toHaveAttribute(
+      "href",
+      "/quarantine?integration_id=2&status=all",
+    )
+    fireEvent.click(within(drawer).getByRole("link", { name: /Abrir registros da coleta/ }))
+    await waitFor(() => expect(router.state.location.pathname).toBe("/integrations/2"))
+    expect(router.state.location.search).toBe("?tab=pipeline-health")
+  })
+
+  it("drawer abre pela URL e fecha devolvendo o estado", async () => {
+    const { router } = renderPage("/pipeline-health?open=2")
+    await screen.findByTestId("pipeline-health-drawer")
+    fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
+    await waitFor(() => expect(screen.queryByTestId("pipeline-health-drawer")).not.toBeInTheDocument())
+    expect(router.state.location.search).toBe("")
+  })
+})
+
+// ── Ações em lote ────────────────────────────────────────────────────────────
+
+describe("PipelineHealthPage — ações em lote", () => {
+  async function select(...names: string[]) {
+    const table = screen.getByTestId("pipeline-integrations-table")
+    for (const name of names) fireEvent.click(within(table).getByRole("checkbox", { name: `Selecionar ${name}` }))
+  }
+
+  it("Pausar: confirma com os nomes e o efeito; falha parcial lista o motivo e mantém só a falha selecionada", async () => {
+    mockedApi.bulkPauseIntegrations.mockResolvedValue({
+      processed: 2,
+      updated: 1,
+      unchanged: 0,
+      errors: [{ id: 3, code: "not_collectable", message: "Esta integração não tem ciclo de coleta próprio para pausar." }],
+      items: [],
+    })
+    renderPage()
+    await ready()
+    await select("Wazuh Alpha", "Defender Novo")
+    fireEvent.click(screen.getByTestId("pipeline-bulk-pause"))
+
+    const dialog = await screen.findByTestId("pipeline-bulk-confirm")
+    expect(screen.getByText("Pausar a coleta de 2 integrações?")).toBeInTheDocument()
+    expect(within(dialog).getByTestId("pipeline-bulk-confirm-names")).toHaveTextContent("Wazuh AlphaDefender Novo")
+    expect(within(dialog).getByText(/Credencial, cursor e agendamento ficam intactos/)).toBeInTheDocument()
+    expect(within(dialog).getByTestId("pipeline-bulk-confirm-confirm")).toHaveTextContent("Pausar coleta")
+    fireEvent.click(within(dialog).getByTestId("pipeline-bulk-confirm-confirm"))
+
+    await waitFor(() => expect(mockedApi.bulkPauseIntegrations).toHaveBeenCalledWith([1, 3]))
+    const outcome = await screen.findByTestId("pipeline-bulk-outcome")
+    expect(outcome).toHaveTextContent("Coleta pausada em 1 integração.")
+    expect(outcome).toHaveTextContent("1 falhou.")
+    fireEvent.click(within(outcome).getByRole("button", { name: /Mostrar falhas/ }))
+    expect(within(outcome).getByText("Esta integração não tem ciclo de coleta próprio para pausar.")).toBeInTheDocument()
+    expect(screen.getByTestId("bulk-action-bar-count")).toHaveTextContent("1 integração selecionada")
+  })
+
+  it("Pausar/Retomar ficam indisponíveis, com motivo, sem a permissão integration.pause", async () => {
+    setAuth(["integration.read", "destination.read"], "operator")
+    renderPage()
+    await ready()
+    await select("Wazuh Alpha")
+    const pause = screen.getByTestId("pipeline-bulk-pause")
+    expect(pause).toHaveAttribute("aria-disabled", "true")
+    expect(pause).toHaveAccessibleDescription("Requer a permissão de pausar integrações.")
+    fireEvent.click(pause)
+    expect(screen.queryByTestId("pipeline-bulk-confirm")).not.toBeInTheDocument()
+    expect(mockedApi.bulkPauseIntegrations).not.toHaveBeenCalled()
+  })
+
+  it("Reexecutar coleta: confirma com a contagem de streams; 'enfileirada' não é 'concluída' e recusas são listadas", async () => {
+    mockedApi.bulkRunCollection.mockResolvedValue({
+      processed: 2,
+      enqueued_integrations: 1,
+      enqueued_streams: 1,
+      items: [
+        {
+          integration_id: 2,
+          enqueued: [{ stream: "events", task_id: "t1", queue: "q" }],
+          refused: [{ stream: "alerts", code: "enqueue_failed", message: "broker fora" }],
+        },
+      ],
+      errors: [{ id: 4, code: "paused", message: "A coleta desta integração está pausada." }],
+    })
+    renderPage()
+    await ready()
+    await select("Sophos Beta", "Okta Pausada")
+    fireEvent.click(screen.getByTestId("pipeline-bulk-run"))
+    const dialog = await screen.findByTestId("pipeline-bulk-confirm")
+    // Sophos tem 3 streams; a pausada não entra na conta.
+    expect(await within(dialog).findByTestId("pipeline-bulk-run-streams")).toHaveTextContent("3 coletas serão enfileiradas.")
+    expect(within(dialog).getByText(/1 integração pausada será recusada/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByTestId("pipeline-bulk-confirm-confirm"))
+
+    const outcome = await screen.findByTestId("pipeline-bulk-outcome")
+    expect(mockedApi.bulkRunCollection).toHaveBeenCalledWith([2, 4])
+    expect(outcome).toHaveTextContent("1 coleta enfileirada em 1 integração(ões).")
+    expect(outcome).toHaveTextContent("1 integração recusada.")
+    expect(outcome).toHaveTextContent("Enfileirada não é concluída")
+    expect(outcome).toHaveTextContent("Sophos Beta · alerts: broker fora")
+  })
+
+  it("Testar conexão: até 10 roda direto (fan-out), e um status ruim vira falha com motivo", async () => {
+    mockedApi.testIntegrationConnection.mockImplementation(async (id: number) =>
+      id === 2 ? { status: "error", details: { error: "token expirado" } } : { status: "healthy", details: {} },
+    )
+    renderPage()
+    await ready()
+    await select("Wazuh Alpha", "Sophos Beta")
+    fireEvent.click(screen.getByTestId("pipeline-bulk-test"))
+    expect(screen.queryByTestId("pipeline-bulk-confirm")).not.toBeInTheDocument()
+    const outcome = await screen.findByTestId("pipeline-bulk-outcome")
+    expect(mockedApi.testIntegrationConnection).toHaveBeenCalledTimes(2)
+    expect(mockedApi.testIntegrationConnection).toHaveBeenCalledWith(1, expect.objectContaining({ redirectOnForbidden: false }))
+    expect(outcome).toHaveTextContent("1 conexão respondeu.")
+    fireEvent.click(within(outcome).getByRole("button", { name: /Mostrar falhas/ }))
+    expect(within(outcome).getByText('O teste respondeu "error": token expirado')).toBeInTheDocument()
+  })
+
+  it("Testar conexão acima de 10 pede confirmação leve", async () => {
+    const many = Array.from({ length: 11 }, (_, i) => integration(100 + i, `Int ${i}`))
+    setData({ integrations: many, items: many.map((i) => health(i.id)), destinations: [] })
+    mockedApi.testIntegrationConnection.mockResolvedValue({ status: "healthy", details: {} })
+    renderPage()
+    await ready()
+    fireEvent.click(within(screen.getByTestId("pipeline-integrations-table")).getByRole("checkbox", { name: /Selecionar todas/ }))
+    fireEvent.click(screen.getByTestId("pipeline-bulk-test"))
+    const dialog = await screen.findByTestId("pipeline-bulk-confirm")
+    expect(screen.getByText("Testar a conexão de 11 integrações?")).toBeInTheDocument()
+    expect(within(dialog).getByText(/e mais 3/)).toBeInTheDocument()
+    expect(mockedApi.testIntegrationConnection).not.toHaveBeenCalled()
+  })
+
+  it("destino em 'Exigem atenção' não é selecionável e explica por quê", async () => {
+    renderPage()
+    await ready()
+    const destRow = screen.getByTestId("pipeline-attention-row-dest:d-1")
+    const checkbox = within(destRow).getByRole("checkbox")
+    expect(checkbox).toHaveAccessibleDescription("As ações em lote valem só para integrações.")
   })
 })

@@ -22,18 +22,55 @@
       "eventType": "Tipo de evento",
       "rules": "Regras",
       "noVersion": "sem versão",
-      "noVersionTitle": "Sem versão atual"
+      "noVersionTitle": "Sem versão atual",
+      "ocsfClass": "Classe OCSF",
+      "version": "Versão",
+      "simulation": "Simulação",
+      "noVersionExplanation": "Sem versão publicada: os eventos deste vendor e tipo vão para a quarentena até alguém salvar uma versão."
     },
     "editAriaLabel": "Editar mapping {{vendor}}/{{eventType}}",
     "emptyFiltered": {
       "title": "Nenhum mapping encontrado com os filtros aplicados.",
       "description": "Ajuste a busca ou os filtros de vendor e tipo de evento, ou limpe-os para ver todos os mappings.",
-      "clearFilters": "Limpar filtros"
+      "clearFilters": "Limpar filtros",
+      "descriptionActiveOnly": "A lista mostra só vendors com integração ativa. Busque em todos os mappings disponíveis ou limpe os filtros.",
+      "searchAll": "Buscar em todos os mappings"
     },
     "emptyNoActive": {
       "title": "Nenhum mapping para integrações ativas",
       "description": "Conecte uma integração e os mappings padrão aparecem aqui.",
       "showAll": "Mostrar todos os disponíveis"
+    },
+    "open": "Abrir",
+    "openAriaLabel": "Abrir mapping {{vendor}}/{{eventType}}",
+    "reloadError": "Não foi possível atualizar a lista",
+    "drift": {
+      "title": "Campo novo do drift: {{path}}",
+      "found": "O mapping {{vendor}}/{{eventType}} existe.",
+      "open": "Abrir com a regra pré-preenchida",
+      "notFound": "Não há mapping para {{vendor}}/{{eventType}}. Mappings de vendor vêm de fábrica; peça a inclusão ou use um stream custom_json."
+    },
+    "bulk": {
+      "selected_one": "{{count}} mapping selecionado",
+      "selected_other": "{{count}} mappings selecionados",
+      "selectAll_one": "Selecionar o mapping filtrado",
+      "selectAll_other": "Selecionar os {{count}} mappings filtrados",
+      "export": "Exportar selecionados",
+      "simulate": "Simular selecionados",
+      "simulateNeedsOrg": "Escolha uma organização no filtro do topo: as amostras são por organização.",
+      "noVersionToExport": "Sem versão publicada para exportar.",
+      "exportDone_one": "{{count}} mapping exportado",
+      "exportDone_other": "{{count}} mappings exportados",
+      "simulateDone_one": "{{count}} mapping simulado",
+      "simulateDone_other": "{{count}} mappings simulados"
+    },
+    "sim": {
+      "running": "Simulando…",
+      "noVersion": "sem versão",
+      "error": "erro na simulação",
+      "noSamples": "sem amostras",
+      "result_one": "{{ok}}/{{count}} ok · {{failed}} falha",
+      "result_other": "{{ok}}/{{count}} ok · {{failed}} falhas"
     }
   },
   "editor": {
@@ -52,7 +89,8 @@
       "before": "Adicionando regra para o campo",
       "after": "detectado no drift. Preencha o campo",
       "targetField": "target",
-      "suffix": "para completar a regra."
+      "suffix": "para completar a regra.",
+      "text": "Regra nova para o campo {{path}}, vindo do drift: preencha o target (campo OCSF) e salve."
     },
     "tabsAriaLabel": "Seções do editor de mapping",
     "tabs": {
@@ -64,7 +102,20 @@
       "title": "Descartar alterações?",
       "description": "Todas as alterações não salvas serão perdidas. Esta ação não pode ser desfeita.",
       "cancelLabel": "Continuar editando"
-    }
+    },
+    "backToList": "Voltar para mappings",
+    "opensInNewTab": "(abre em nova aba)",
+    "reloadError": "Não foi possível recarregar o mapping",
+    "noVersion": {
+      "title": "Este mapping ainda não tem versão publicada",
+      "description": "Os eventos deste vendor e tipo vão para a quarentena até haver uma versão. Edite as regras e salve para publicar a primeira."
+    },
+    "savedVersion": "v{{version}} publicada. Ela já normaliza eventos de todas as organizações.",
+    "savedVersionUnknown": "Nova versão publicada.",
+    "ruleFailedGeneric_one": "Falhou em {{count}} amostra.",
+    "ruleFailedGeneric_other": "Falhou em {{count}} amostras.",
+    "rulePosition": "Regra {{position}}",
+    "emptyTarget": "target vazio. Informe o campo OCSF de destino."
   },
   "editorLayout": {
     "expandPayloadPanel": "Expandir painel de amostra",
@@ -84,7 +135,9 @@
       "retry": "Tentar de novo",
       "sampleIndex": "Amostra {{index}}",
       "pickOrgTitle": "Escolha uma organização",
-      "pickOrgDescription": "As amostras são guardadas por organização. Use o filtro no topo para escolher qual delas inspecionar."
+      "pickOrgDescription": "As amostras são guardadas por organização. Use o filtro no topo para escolher qual delas inspecionar.",
+      "useSample": "Usar amostra {{index}}",
+      "sampleInUse": "Em uso"
     },
     "manual": {
       "inputLabel": "Cole o JSON do evento aqui",
@@ -119,7 +172,10 @@
     "searchAriaLabel": "Buscar regra por target ou source",
     "filters": {
       "required": "Obrigatórias",
-      "group": "Agrupar"
+      "group": "Agrupar",
+      "groupByObject": "Agrupar por objeto OCSF",
+      "withIssues_one": "Com problema ({{count}})",
+      "withIssues_other": "Com problema ({{count}})"
     },
     "expandAll": "⊞ Expandir tudo",
     "expandAllAriaLabel": "Expandir todas as regras",
@@ -144,6 +200,40 @@
       "arrayBuilderHint": "Constrói array de observables OCSF",
       "loadTemplate": "Carregar template OCSF…",
       "loadTemplateHint": "Pré-preenche as regras obrigatórias da classe"
+    },
+    "rootGroup": "(atributos da classe)",
+    "undo": "Desfazer",
+    "undone": "Alteração desfeita.",
+    "deleted_one": "Regra {{target}} excluída do rascunho.",
+    "deleted_other": "{{count}} regras excluídas do rascunho.",
+    "duplicated_one": "Regra duplicada no rascunho.",
+    "duplicated_other": "{{count}} regras duplicadas no rascunho.",
+    "templateLoaded": "Template carregado no rascunho.",
+    "pathApplied": "{{path}} aplicado como source de {{target}}.",
+    "pathNewRule": "Nova regra criada com source {{path}}. Preencha o target.",
+    "bulk": {
+      "selected_one": "{{count}} regra selecionada",
+      "selected_other": "{{count}} regras selecionadas",
+      "selectAll_one": "Selecionar a regra",
+      "selectAll_other": "Selecionar as {{count}} regras",
+      "selectFiltered_one": "Selecionar a regra filtrada",
+      "selectFiltered_other": "Selecionar as {{count}} regras filtradas",
+      "edit": "Editar em lote…",
+      "moveTop": "Mover para o topo",
+      "moveBottom": "Mover para o fim",
+      "duplicate": "Duplicar",
+      "delete": "Excluir",
+      "onlyArrayBuilders": "Só há array_builders na seleção; condição, obrigatória e type_cast não se aplicam a eles.",
+      "deleteConfirmTitle_one": "Excluir {{count}} regra do rascunho?",
+      "deleteConfirmTitle_other": "Excluir {{count}} regras do rascunho?",
+      "deleteConfirmDescription_one": "A regra sai do rascunho. Você pode desfazer logo em seguida; nada muda no mapping até salvar uma nova versão.",
+      "deleteConfirmDescription_other": "As {{count}} regras saem do rascunho. Você pode desfazer logo em seguida; nada muda no mapping até salvar uma nova versão.",
+      "edited_one": "{{count}} regra alterada no rascunho.",
+      "edited_other": "{{count}} regras alteradas no rascunho.",
+      "movedTop_one": "{{count}} regra movida para o topo.",
+      "movedTop_other": "{{count}} regras movidas para o topo.",
+      "movedBottom_one": "{{count}} regra movida para o fim.",
+      "movedBottom_other": "{{count}} regras movidas para o fim."
     }
   },
   "ruleRow": {
@@ -164,11 +254,6 @@
     "typeCastNone": "Nenhum",
     "moveUp": "Mover regra para cima",
     "moveDown": "Mover regra para baixo",
-    "removeConfirm": {
-      "title": "Remover regra?",
-      "before": "A regra",
-      "after": "será removida deste mapping. Esta ação não pode ser desfeita."
-    },
     "sections": {
       "identification": "Identificação",
       "valueOrigin": "Origem do valor",
@@ -179,7 +264,10 @@
     "fields": {
       "source": "source (JMESPath)",
       "defaultOptional": "default (opcional)",
-      "valueMapOptional": "value_map (JSON opcional)"
+      "valueMapOptional": "value_map (JSON opcional)",
+      "target": "target (campo OCSF)",
+      "const": "Valor constante",
+      "fallbackSource": "fallback_source (opcional)"
     },
     "placeholders": {
       "target": "ex: event.action",
@@ -215,6 +303,12 @@
       },
       "required": {
         "description": "Se marcado e o valor sair null, o evento vai para a quarentena em vez do SIEM."
+      },
+      "fallbackSource": {
+        "description": "Caminhos alternativos, tentados em ordem quando o source não resolve."
+      },
+      "preCast": {
+        "description": "Roda ANTES do value_map (ex.: lowercase para casar as chaves do mapa)."
       }
     },
     "castSignatureTitle": "{{description}}. Assinatura: {{signature}}",
@@ -225,6 +319,30 @@
     "whenCondition": {
       "label": "Condição (when)",
       "description": "Se der false, a regra é pulada. Diferente de default: o campo some da saída."
+    },
+    "expandRuleNamed": "Abrir regra {{target}} (posição {{position}})",
+    "collapseRuleNamed": "Fechar regra {{target}} (posição {{position}})",
+    "actionsLabel": "Ações da regra {{target}} (posição {{position}})",
+    "selectRule": "Selecionar regra {{target}} (posição {{position}})",
+    "noSource": "(sem source)",
+    "whenChip": "condicional",
+    "whenLabel": "when:",
+    "fallbackLabel": "fallback_source:",
+    "preCastLabel": "pre_cast:",
+    "itemsLabel": "items:",
+    "invalidField": "campo inválido",
+    "failedInSimulation": "falhou na simulação",
+    "alwaysDefault": "sempre no default",
+    "errorLabel": "{{field}} de {{target}}",
+    "valueMapNotObject": "value_map precisa ser um objeto JSON {\"original\": \"mapeado\"}.",
+    "targetHint": "Comece a digitar: as sugestões vêm dos campos OCSF usados pelos mappings de fábrica.",
+    "fallbackHint": "Um JMESPath por linha, tentados em ordem quando o source vier vazio.",
+    "effect": {
+      "label": "Na amostra:",
+      "absent": "campo ausente no envelope (a regra não escreveu nada)",
+      "noSimulation": "Escolha uma amostra para ver o valor que esta regra produz.",
+      "sharedTarget_one": "Outra regra escreve no mesmo campo; vale a última que resolver.",
+      "sharedTarget_other": "Outras {{count}} regras escrevem no mesmo campo; vale a última que resolver."
     }
   },
   "arrayBuilder": {
@@ -257,10 +375,10 @@
     "existsSourceAriaLabel": "JMESPath para exists",
     "equalsSourceAriaLabel": "JMESPath para equals.source",
     "equalsValueAriaLabel": "Valor literal para equals.value",
-    "equalsValuePlaceholder": "ex: high (ou 4 para inteiro)",
+    "equalsValuePlaceholder": "ex.: high",
     "inSourceAriaLabel": "JMESPath para in.source",
     "inValuesAriaLabel": "Valores para in.values (um por linha)",
-    "inValuesHint": "Um valor por linha. Números são detectados automaticamente.",
+    "inValuesHint": "Um valor por linha. 4, true e null viram número, booleano e nulo; use aspas (\"4\") para texto.",
     "operators": {
       "exists": {
         "label": "exists: campo existe no payload",
@@ -278,7 +396,11 @@
         "label": "not: nega a sub-condição",
         "description": "Nega a sub-condição. Útil para expressar \"campo não existe\" ou \"valor não é X\"."
       }
-    }
+    },
+    "remove": "Remover",
+    "removeSubCondition": "Remover sub-condição",
+    "equalsValueField": "valor de equals",
+    "errorLabel": "condição de {{rule}}"
   },
   "preprocessEditor": {
     "heading": "Pré-processamento",
@@ -326,7 +448,9 @@
     "description": "Null em 100% das amostras. Cheque o JMESPath ou marque como intencional.",
     "noWarnings": "Nenhum aviso.",
     "hitRatio": "{{hitCount}}/{{sampleSize}} amostras caíram no default",
-    "markIntentional": "Marcar como intencional"
+    "markIntentional": "Marcar como intencional",
+    "descriptionView": "Null em todas as amostras simuladas. Cheque o JMESPath; para marcar como intencional, edite as regras.",
+    "markIntentionalAriaLabel": "Marcar {{target}} como default intencional"
   },
   "envelopePreview": {
     "heading": "Envelope normalizado",
@@ -340,7 +464,17 @@
     "empty": {
       "title": "Forneça uma amostra para ver a normalização.",
       "description": "Escolha uma amostra no painel Payload ou cole um evento no modo Manual."
-    }
+    },
+    "sourceSelected": "Envelope da amostra selecionada (1 evento).",
+    "sourceReservoir": "Envelope da amostra mais recente do reservoir (1 evento). A estatística sobre várias amostras aparece ao salvar.",
+    "staleResult": "O envelope abaixo é da simulação anterior e não reflete o rascunho atual.",
+    "staleLabel": "Desatualizado: simulação anterior",
+    "focusedField": "Campo em foco:",
+    "focusedAbsent": "ausente no envelope",
+    "openRule": "Abrir regra",
+    "openRuleAriaLabel": "Abrir a regra {{target}}",
+    "moreFailures_one": "E mais {{count}} regra com falha (filtre por \"Com problema\").",
+    "moreFailures_other": "E mais {{count}} regras com falha (filtre por \"Com problema\")."
   },
   "templatePicker": {
     "title": "Carregar template OCSF",
@@ -365,10 +499,11 @@
     "unknownError": "Erro desconhecido ao salvar.",
     "highFailRate": {
       "title": "Alto índice de falhas na simulação",
-      "description": "Mais de 50% das amostras falham com essas regras. Considere revisar antes de salvar."
+      "description_one": "{{failed}} de {{count}} amostra recente falha com estas regras. Revise antes de salvar.",
+      "description_other": "{{failed}} de {{count}} amostras recentes falham com estas regras. Revise antes de salvar."
     },
     "saveErrorTitle": "Erro ao salvar",
-    "diffSummary": "Resumo das alterações (v{{version}} → nova)",
+    "diffSummary": "Resumo das alterações ({{from}} → nova)",
     "viewFullDiff": "Ver diff completo",
     "noChanges": "Nenhuma alteração em relação à versão atual.",
     "diffAdded_one": "{{count}} adicionada",
@@ -381,7 +516,36 @@
     "commitMessageLabel": "Mensagem do commit",
     "commitMessagePlaceholder": "Descreva o que foi alterado nesta versão...",
     "confirmSave": "Salvar nova versão",
-    "diffVersionLabel": "v{{version}} → nova"
+    "diffVersionLabel": "{{from}} → nova",
+    "noVersion": "sem versão",
+    "diffPreprocess": "pré-processamento alterado",
+    "scope": {
+      "title": "Alcance",
+      "description": "Passa a normalizar eventos de todas as organizações imediatamente."
+    },
+    "conflict": {
+      "title": "Outra pessoa publicou uma versão enquanto você editava",
+      "description": "Nada foi salvo e o seu rascunho continua aqui. Recarregue a versão atual para ver o que mudou em relação ao seu rascunho antes de salvar de novo.",
+      "reload": "Recarregar a versão atual e ver as diferenças",
+      "reloaded": "Versão atual recarregada ({{version}}). O resumo e o diff agora comparam o seu rascunho com ela.",
+      "reloadFailed": "Não foi possível recarregar a versão atual. O rascunho continua aqui; tente de novo.",
+      "reloadUnchanged": "A recarga não trouxe uma versão nova: o servidor ainda informa a mesma versão. Tente de novo em instantes.",
+      "retryReload": "Tentar recarregar de novo"
+    },
+    "openInvalidRule": "Abrir regra {{position}}",
+    "blocked": {
+      "title_one": "Corrija {{count}} campo antes de salvar",
+      "title_other": "Corrija {{count}} campos antes de salvar"
+    },
+    "stat": {
+      "heading": "Simulação nas amostras recentes",
+      "loading": "Simulando…",
+      "error": "Não foi possível simular: {{message}}",
+      "noSamples": "Ainda não há amostras recentes; o salvar não terá eventos para validar.",
+      "pickOrg": "Escolha uma organização no filtro do topo para simular nas amostras dela.",
+      "summary_one": "{{count}} amostra recente: {{ok}} normalizada, {{failed}} com falha.",
+      "summary_other": "{{count}} amostras recentes: {{ok}} normalizadas, {{failed}} com falha."
+    }
   },
   "versionsTable": {
     "authorUnknown": "Sistema",
@@ -401,16 +565,22 @@
       "createdAt": "Criado em"
     },
     "rollback": {
-      "messageTooShort": "A mensagem deve ter pelo menos 10 caracteres.",
-      "success": "Rollback para v{{version}} concluído.",
-      "error": "Rollback falhou.",
-      "errorTitle": "Erro no rollback",
-      "confirmTitle": "Tornar v{{version}} a versão atual?",
-      "confirmDescription": "Esta ação promoverá a v{{version}} como versão corrente do mapping. As versões existentes não serão deletadas.",
+      "messageTooShort": "A mensagem deve ter pelo menos {{min}} caracteres.",
+      "success": "v{{version}} restaurada como versão atual.",
+      "error": "Não foi possível restaurar.",
+      "errorTitle": "Erro ao restaurar",
+      "confirmTitle": "Restaurar a v{{version}}?",
+      "confirmDescription": "A v{{version}} volta a ser a versão atual e passa a normalizar eventos de todas as organizações imediatamente. Nenhuma versão é apagada.",
+      "discardsDraft": "Você tem alterações não salvas no editor. Restaurar descarta esse rascunho; cancelar mantém o rascunho como está.",
       "commitMessageLabel": "Mensagem do commit",
-      "commitMessagePlaceholder": "Motivo do rollback (mín. 10 caracteres)...",
-      "confirmLabel": "Confirmar rollback"
-    }
+      "commitMessagePlaceholder": "Motivo da restauração (mín. {{min}} caracteres)…",
+      "confirmLabel": "Restaurar v{{version}}"
+    },
+    "restore": "Restaurar",
+    "restoreAriaLabel": "Restaurar a v{{version}}",
+    "compareWithCurrent": "Comparar com a atual",
+    "compareWithCurrentAriaLabel": "Comparar a v{{version}} com a versão atual",
+    "compareNeedsTwo": "Selecione duas versões para comparar."
   },
   "diffModal": {
     "title": "Diff de versões",
@@ -425,7 +595,11 @@
     "removed": "Removidas",
     "modified": "Modificadas",
     "before": "Antes",
-    "after": "Depois"
+    "after": "Depois",
+    "preprocess": "Pré-processamento",
+    "field": "Campo",
+    "changedFieldsCaption": "Campos alterados em {{target}}",
+    "alsoReordered": "A ordem das regras também mudou."
   },
   "auditTable": {
     "columns": {
@@ -447,13 +621,104 @@
     "emptyMessage": "Nenhum registro de auditoria encontrado",
     "actions": {
       "create_version": "Versão criada",
-      "rollback": "Rollback",
+      "rollback": "Restauração",
       "ignore_field": "Campo ignorado",
       "mark_mapped": "Campo mapeado",
       "delete_field": "Campo removido"
-    }
+    },
+    "reloadErrorTitle": "Não foi possível atualizar a auditoria",
+    "showingOf_one": "{{shown}} de {{count}} registro",
+    "showingOf_other": "{{shown}} de {{count}} registros"
   },
   "jmespathInput": {
     "suggestionsAriaLabel": "Sugestões de campos JMESPath"
+  },
+  "literalInput": {
+    "types": {
+      "unset": "(sem valor)",
+      "string": "Texto",
+      "number": "Número",
+      "boolean": "Booleano",
+      "null": "Nulo (null)",
+      "json": "JSON (lista/objeto)"
+    },
+    "typeAriaLabel": "Tipo do valor de {{field}}",
+    "booleanAriaLabel": "Valor booleano de {{field}}",
+    "unsetHint": "Sem valor: o campo fica fora da regra.",
+    "errors": {
+      "number": "Número inválido. Use dígitos, ponto decimal opcional (ex.: 2005 ou 4.5).",
+      "json": "JSON inválido.",
+      "jsonNotContainer": "Use uma lista [ ] ou um objeto { }. Para texto, número ou booleano escolha o tipo correspondente.",
+      "numberNotFinite": "Número fora do intervalo representável. Use um valor menor.",
+      "numberUnsafeInteger": "Inteiro grande demais para ser gravado com exatidão (limite ±9007199254740991). Se precisar do valor exato, use o tipo Texto."
+    }
+  },
+  "ruleActions": {
+    "moveUp": "Mover para cima",
+    "moveDown": "Mover para baixo",
+    "moveTop": "Mover para o topo",
+    "moveBottom": "Mover para o fim",
+    "duplicate": "Duplicar regra",
+    "delete": "Excluir regra",
+    "shortcuts": {
+      "moveUp": "Alt+ArrowUp",
+      "moveDown": "Alt+ArrowDown",
+      "moveTop": "Alt+Shift+ArrowUp",
+      "moveBottom": "Alt+Shift+ArrowDown",
+      "duplicate": "Alt+D",
+      "delete": "Delete"
+    },
+    "shortcutHints": {
+      "moveUp": "Alt+↑",
+      "moveDown": "Alt+↓",
+      "moveTop": "Alt+Shift+↑",
+      "moveBottom": "Alt+Shift+↓",
+      "duplicate": "Alt+D",
+      "delete": "Del"
+    },
+    "unavailable": "Indisponível aqui.",
+    "noVisibleAbove": "Não há regra visível acima (o filtro esconde as outras).",
+    "noVisibleBelow": "Não há regra visível abaixo (o filtro esconde as outras).",
+    "alreadyFirst": "Já é a primeira regra.",
+    "alreadyLast": "Já é a última regra."
+  },
+  "bulkEdit": {
+    "title_one": "Editar {{count}} regra",
+    "title_other": "Editar {{count}} regras",
+    "keep": "Manter como está",
+    "yes": "Sim",
+    "no": "Não",
+    "whenHeading": "Condição (when)",
+    "whenSet": "Aplicar a mesma condição",
+    "whenRemove": "Remover a condição",
+    "whenOverwrite_one": "{{count}} regra selecionada já tem condição; ela será substituída.",
+    "whenOverwrite_other": "{{count}} regras selecionadas já têm condição; ela será substituída.",
+    "intentionalDefault": "Valor padrão intencional",
+    "arrayBuilderSkipped_one": "{{count}} array_builder na seleção será ignorado (não tem esses campos).",
+    "arrayBuilderSkipped_other": "{{count}} array_builders na seleção serão ignorados (não têm esses campos).",
+    "draftOnly": "Muda só o rascunho. Dá para desfazer, e nada é publicado até salvar uma nova versão.",
+    "apply_one": "Aplicar em {{count}} regra",
+    "apply_other": "Aplicar em {{count}} regras"
+  },
+  "samplePaths": {
+    "heading_one": "Caminhos da amostra ({{count}})",
+    "heading_other": "Caminhos da amostra ({{count}})",
+    "hintEdit": "\"Usar\" grava o caminho no source da regra aberta, ou cria uma regra nova.",
+    "hintView": "Campos do evento bruto escolhido, como JMESPath.",
+    "searchPlaceholder": "Filtrar caminho ou valor…",
+    "searchAriaLabel": "Filtrar caminhos da amostra",
+    "empty": "Nenhum caminho corresponde ao filtro.",
+    "use": "Usar",
+    "useAriaLabel": "Usar o caminho {{path}}",
+    "truncated_one": "Mostrando {{shown}} de {{count}} caminho. Filtre para achar o resto.",
+    "truncated_other": "Mostrando {{shown}} de {{count}} caminhos. Filtre para achar o resto.",
+    "types": {
+      "string": "texto",
+      "number": "número",
+      "boolean": "booleano",
+      "null": "nulo",
+      "array": "lista",
+      "object": "objeto"
+    }
   }
 }

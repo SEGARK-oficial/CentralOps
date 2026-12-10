@@ -114,15 +114,33 @@ describe("WhenPredicateBuilder — operador equals", () => {
     })
   })
 
-  it("alterar value para número emite como number", () => {
+  it("valor numérico continua número ao editar (tipo explícito)", () => {
     const onChange = vi.fn()
-    renderBuilder(pred, onChange)
+    renderBuilder({ equals: { source: "data.severity", value: 5 } }, onChange)
+    expect(screen.getByTestId("when-equals-literal-type")).toHaveTextContent("Número")
     fireEvent.change(screen.getByTestId("when-equals-value"), {
       target: { value: "42" },
     })
     expect(onChange).toHaveBeenCalledWith({
       equals: { source: "data.severity", value: 42 },
     })
+  })
+
+  it("texto \"42\" continua texto (não vira número por adivinhação)", () => {
+    const onChange = vi.fn()
+    renderBuilder(pred, onChange)
+    fireEvent.change(screen.getByTestId("when-equals-value"), {
+      target: { value: "42" },
+    })
+    expect(onChange).toHaveBeenCalledWith({
+      equals: { source: "data.severity", value: "42" },
+    })
+  })
+
+  it("aceita booleano como valor", async () => {
+    const onChange = vi.fn()
+    renderBuilder({ equals: { source: "data.isolated", value: true } }, onChange)
+    expect(screen.getByTestId("when-equals-literal-type")).toHaveTextContent("Booleano")
   })
 
   it("exibe aviso de source vazio", () => {

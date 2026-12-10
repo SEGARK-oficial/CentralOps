@@ -1,7 +1,7 @@
 "use client"
 
 import type React from "react"
-import { useId, useMemo, useRef, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { selectionLabelFor, type DataTableSelection, type RowId } from "./selection"
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsLeftIcon, ChevronsRightIcon, ChevronUpIcon } from "lucide-react"
 import { useVirtualizer } from "@tanstack/react-virtual"
@@ -225,9 +225,16 @@ export const DataTable = <T extends object, Id extends RowId = RowId>({
   const totalColumnCount = columns.length + (expandableRow ? 1 : 0) + (selection ? 1 : 0)
 
   // ── Seleção ──────────────────────────────────────────────────────────────
-  // Âncora do Shift+clique (seleção de intervalo) — índice na página visível.
-  const lastToggledIndexRef = useRef<number | null>(null)
+  // Âncora do Shift+clique (seleção de intervalo) — o ID da última linha
+  // alternada (não o índice: com outra página ou dados recarregados, o mesmo
+  // índice é OUTRA linha). Zerada ao trocar de página/tamanho; se a linha
+  // âncora não está mais na página visível, o Shift+clique vale só pela linha.
+  const lastToggledIdRef = useRef<Id | null>(null)
   const shiftKeyRef = useRef(false)
+  const pageSizeForAnchor = pagination?.pageSize
+  useEffect(() => {
+    lastToggledIdRef.current = null
+  }, [currentPage, pageSizeForAnchor])
   const visibleSelectableIds = useMemo<Id[]>(() => {
     if (!selection) return []
     const ids: Id[] = []
@@ -260,8 +267,9 @@ export const DataTable = <T extends object, Id extends RowId = RowId>({
     const id = selection.getRowId(record)
     const willSelect = !selection.selectedIds.has(id)
     const next = new Set(selection.selectedIds)
-    const anchor = lastToggledIndexRef.current
-    if (shiftKeyRef.current && anchor != null && anchor !== index) {
+    const anchorId = lastToggledIdRef.current
+    const anchor = anchorId == null ? -1 : paginatedData.findIndex((row) => selection.getRowId(row) === anchorId)
+    if (shiftKeyRef.current && anchor >= 0 && anchor !== index) {
       // Shift+clique: aplica o MESMO estado a todo o intervalo âncora→linha.
       const [from, to] = anchor < index ? [anchor, index] : [index, anchor]
       for (let i = from; i <= to; i += 1) {
@@ -274,7 +282,7 @@ export const DataTable = <T extends object, Id extends RowId = RowId>({
     } else if (willSelect) next.add(id)
     else next.delete(id)
     shiftKeyRef.current = false
-    lastToggledIndexRef.current = index
+    lastToggledIdRef.current = id
     selection.onChange(next)
   }
 

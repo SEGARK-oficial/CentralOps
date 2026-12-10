@@ -90,35 +90,267 @@
   },
   "pipelineHealthPage": {
     "title": "Pipeline health",
-    "loadError": "Failed to load",
-    "loadHealthError": "Failed to load health data.",
-    "loading": "Loading...",
-    "updatedAt": "Updated at {{time}}",
-    "filters": {
-      "groupLabel": "Filter by status",
-      "all": "All ({{count}})",
-      "healthy": "Healthy ({{count}})",
-      "problem": "With issues ({{count}})"
+    "loading": "Loading pipeline health…",
+    "dataAsOf": "Data from {{time}}",
+    "autoRefresh": "refreshes every 60 s",
+    "organization": {
+      "label": "Organization",
+      "all": "All organizations"
     },
-    "empty": {
-      "title": "No integration found",
-      "description": "Adjust the filter to see other integrations."
+    "search": {
+      "label": "Search integration",
+      "placeholder": "Integration or organization name"
     },
-    "card": {
-      "eventsPerMinute": "Events/min",
+    "verdict": {
+      "attention_one": "{{count}} of {{total}} integrations needs attention",
+      "attention_other": "{{count}} of {{total}} integrations need attention",
+      "allGood_one": "{{count}} integration up to date",
+      "allGood_other": "{{count}} integrations up to date",
+      "noneAttention": "No integration needs attention",
+      "destinations_one": "{{count}} destination with a problem",
+      "destinations_other": "{{count}} destinations with a problem"
+    },
+    "counters": {
+      "groupLabel": "Filter by state",
+      "unhealthy": "Unavailable",
+      "degraded": "Degraded",
+      "no_reading": "No reading",
+      "paused": "Paused",
+      "awaiting": "Awaiting 1st collection",
+      "destinations": "Destinations with a problem"
+    },
+    "state": {
+      "unhealthy": "Unavailable",
+      "degraded": "Degraded",
+      "no_reading": "No reading",
+      "paused": "Paused",
+      "awaiting": "Awaiting 1st collection",
+      "healthy": "Up to date"
+    },
+    "destinationState": {
+      "unhealthy": "Unavailable",
+      "degraded": "Degraded",
+      "no_reading": "No reading",
+      "disabled": "Disabled",
+      "healthy": "Up to date"
+    },
+    "reason": {
+      "staleStream": "Stream {{stream}} stalled for {{duration}}",
+      "staleStreamNoLag": "Stream {{stream}} stalled",
+      "noRecentCollection": "No collection completed in {{duration}}",
+      "backlog": "Backlog: data from {{duration}} ago",
+      "backlogNoLag": "Backlog: the last cycle hit the page cap",
+      "lastError": "Error: {{message}}",
+      "repeatedFailures": "Collection failing repeatedly",
+      "degradedGeneric": "Collection degraded",
+      "noReading": "The health reading did not include this integration",
+      "noReadingWithError": "Could not read health: {{message}}",
+      "paused": "Collection paused since {{date}}",
+      "pausedNoDate": "Collection paused",
+      "awaiting": "No collection completed yet",
+      "destBreakerOpen": "Circuit breaker open: deliveries suspended",
+      "destDlq_one": "{{count}} event in the failure queue in 24 h",
+      "destDlq_other": "{{count}} events in the failure queue in 24 h",
+      "destNoReading": "No circuit breaker reading",
+      "destUnhealthy": "Destination unavailable",
+      "destDegraded": "Delivery degraded"
+    },
+    "duration": {
+      "seconds": "{{value}} s",
+      "minutes": "{{value}} min",
+      "hours": "{{value}} h",
+      "days": "{{value}} d"
+    },
+    "columns": {
+      "status": "Status",
+      "item": "Integration or destination",
+      "integration": "Integration",
+      "destination": "Destination",
+      "reason": "Reason",
       "lastCollection": "Last collection",
-      "lastCollectionTitle": "When the collector last ran.",
       "dataLag": "Data lag",
-      "dataLagTitle": "Age of the newest collected event. Exposes a collector that runs now, processes yesterday.",
-      "backlog": "Backlog",
-      "backlogTitle": "The last cycle stopped at the page cap: work was left for the next one.",
-      "drift24h": "Drift (24h)",
-      "quarantine24h": "Quarantine (24h)"
+      "quarantine24h": "Quarantine 24 h",
+      "drift24h": "Drift 24 h",
+      "throughput": "Throughput (events/min)",
+      "dlq24h": "Failure queue 24 h",
+      "breaker": "Circuit breaker"
+    },
+    "columnHelp": {
+      "lastCollection": "When the collector last finished a cycle. It does not say how recent the data is.",
+      "dataLag": "How old the newest collected event is. Reveals a collector that runs on time but processes old data."
+    },
+    "breaker": {
+      "closed": "Closed",
+      "open": "Open",
+      "halfOpen": "Half open",
+      "unknown": "No reading"
+    },
+    "values": {
+      "ago": "{{duration}} ago",
+      "never": "never",
+      "notMeasurable": "not measurable",
+      "notMeasured": "not measured",
+      "noReading": "no reading",
+      "notApplicable": "not applicable",
+      "global": "Global"
+    },
+    "links": {
+      "openStages": "{{name}}, open stages",
+      "quarantine_one": "Open {{count}} quarantined event from {{name}}",
+      "quarantine_other": "Open {{count}} quarantined events from {{name}}",
+      "drift_one": "Open {{count}} drifted field from {{name}}",
+      "drift_other": "Open {{count}} drifted fields from {{name}}"
+    },
+    "sections": {
+      "attention": "Needs attention",
+      "attentionEmpty": "Nothing needs attention right now.",
+      "all": "All integrations",
+      "destinations": "Destinations"
+    },
+    "allTable": {
+      "helpLabel": "How to read the columns",
+      "help": "Last collection: when the collector finished a cycle. Data lag: how old the newest collected event is; \"not measurable\" when the vendor does not report it. Throughput in events per minute, averaged over the last 5 minutes.",
+      "filteredBy": "Active filters: {{filters}}.",
+      "searchFilter": "search \"{{q}}\"",
+      "clearFilters": "Clear filters",
+      "emptyFiltered": "No integration matches these filters. Clear the filters to see all."
+    },
+    "firstUse": {
+      "title": "No integration to monitor",
+      "description": "Add an integration to follow its collection, normalization and delivery here.",
+      "action": "Go to Integrations"
     },
     "destinations": {
-      "title": "Health by destination",
-      "show": "Show destinations",
-      "hide": "Hide destinations"
+      "loading": "Loading destinations…",
+      "noPermission": "You do not have access to destination health.",
+      "empty": "No destination configured.",
+      "noProblems": "No destination with a problem.",
+      "loadError": "Could not read destination health."
+    },
+    "errors": {
+      "integrationsLoad": "Could not load the integrations.",
+      "integrationsStale": "Could not refresh the integration list. Showing the last loaded list.",
+      "healthLoad": "Could not read pipeline health. Integrations are shown as \"No reading\".",
+      "healthStale": "Could not refresh. Showing data from {{time}}."
+    },
+    "bulk": {
+      "selected_one": "{{count}} integration selected",
+      "selected_other": "{{count}} integrations selected",
+      "testConnection": "Test connection",
+      "runCollection": "Run collection again",
+      "pause": "Pause collection",
+      "resume": "Resume collection",
+      "needsWrite": "Requires permission to edit integrations.",
+      "needsPause": "Requires permission to pause integrations.",
+      "allPaused": "All selected integrations are already paused.",
+      "nonePaused": "None of the selected integrations is paused.",
+      "destinationNotSelectable": "Bulk actions apply to integrations only.",
+      "itemsLabel": "Integrations:",
+      "moreItems_one": "and {{count}} more",
+      "moreItems_other": "and {{count}} more",
+      "confirmTest": {
+        "title_one": "Test the connection of {{count}} integration?",
+        "title_other": "Test the connection of {{count}} integrations?",
+        "description_one": "The test queries the vendor with the saved credential and updates the authentication state.",
+        "description_other": "Each test queries the vendor with the saved credential and updates the authentication state. That is {{count}} queries, 4 at a time."
+      },
+      "confirmRun": {
+        "title_one": "Run collection again for {{count}} integration?",
+        "title_other": "Run collection again for {{count}} integrations?",
+        "description": "Queues one collection per stream of each integration now. Each collection uses vendor API quota.",
+        "streams_one": "{{count}} collection will be queued.",
+        "streams_other": "{{count}} collections will be queued.",
+        "pausedExcluded_one": "{{count}} paused integration will be refused: resume it first.",
+        "pausedExcluded_other": "{{count}} paused integrations will be refused: resume them first."
+      },
+      "confirmPause": {
+        "title_one": "Pause collection for {{count}} integration?",
+        "title_other": "Pause collection for {{count}} integrations?",
+        "description": "Collection stops from the next cycle. Credential, cursor and schedule stay intact, and what was already collected is still processed and delivered. While paused, the integration shows as \"Paused\" and its lag does not count as a problem."
+      },
+      "confirmResume": {
+        "title_one": "Resume collection for {{count}} integration?",
+        "title_other": "Resume collection for {{count}} integrations?",
+        "description": "The next cycle continues from the cursor where it stopped. After a long pause, collection may take a few cycles to catch up."
+      },
+      "results": {
+        "testDone_one": "{{count}} connection responded.",
+        "testDone_other": "{{count}} connections responded.",
+        "testFailed": "The test returned \"{{status}}\".",
+        "testFailedDetail": "The test returned \"{{status}}\": {{detail}}",
+        "runQueued_one": "{{count}} collection queued across {{integrations}} integration(s).",
+        "runQueued_other": "{{count}} collections queued across {{integrations}} integration(s).",
+        "runNothingQueued": "No collection queued.",
+        "runNotDone": "Queued is not finished: the outcome of each collection shows up on this screen in the next few minutes.",
+        "refused_one": "{{count}} integration refused.",
+        "refused_other": "{{count}} integrations refused.",
+        "streamRefusals": "Refused streams",
+        "streamRefusalItem": "{{integration}} · {{stream}}: {{message}}",
+        "pauseDone_one": "Collection paused for {{count}} integration.",
+        "pauseDone_other": "Collection paused for {{count}} integrations.",
+        "pauseUnchanged_one": "{{count}} was already paused.",
+        "pauseUnchanged_other": "{{count}} were already paused.",
+        "resumeDone_one": "Collection resumed for {{count}} integration.",
+        "resumeDone_other": "Collection resumed for {{count}} integrations.",
+        "resumeUnchanged_one": "{{count}} was already collecting.",
+        "resumeUnchanged_other": "{{count}} were already collecting.",
+        "failed_one": "{{count}} failed.",
+        "failed_other": "{{count}} failed."
+      }
+    },
+    "drawer": {
+      "close": "Close details",
+      "firstDelay": "First delay",
+      "noReadingTitle": "No reading",
+      "noReading": "The health reading did not include this integration. Stage counts are unavailable; the per-stream collection state below is read separately.",
+      "openFullHealth": "Open health of {{name}}",
+      "stages": {
+        "collection": "Collection",
+        "normalization": "Normalization",
+        "quarantine": "Quarantine",
+        "delivery": "Delivery"
+      },
+      "openRecords": {
+        "collection": "Open collection records",
+        "normalization": "Open drifted fields",
+        "quarantine": "Open quarantined events",
+        "delivery": "Open the integration's destinations"
+      },
+      "collection": {
+        "loading": "Loading streams…",
+        "loadError": "Could not read the collection state.",
+        "empty": "No stream has recorded a collection yet.",
+        "caption": "Per-stream collection state of {{name}}",
+        "stale": "stalled",
+        "capped": "page cap reached",
+        "columns": {
+          "stream": "Stream",
+          "lastSuccess": "Last success",
+          "dataLag": "Data lag",
+          "failures": "Consecutive failures"
+        }
+      },
+      "normalization": {
+        "drift_one": "{{count}} new unmapped field in 24 h.",
+        "drift_other": "{{count}} new unmapped fields in 24 h.",
+        "coverage": "Field coverage: {{value}}.",
+        "coverageUnknown": "Coverage cannot be calculated (no mapping configured)."
+      },
+      "quarantine": {
+        "count_one": "{{count}} quarantined event in 24 h.",
+        "count_other": "{{count}} quarantined events in 24 h."
+      },
+      "delivery": {
+        "problems_one": "{{count}} destination with a problem in the environment.",
+        "problems_other": "{{count}} destinations with a problem in the environment.",
+        "none": "No destination with a problem.",
+        "unknown": "No reading of destination health.",
+        "scopeNote": "Delivery is measured per destination, not per integration."
+      },
+      "lastError": {
+        "title": "Last error",
+        "none": "No error recorded."
+      }
     }
   },
   "health": {
@@ -127,7 +359,9 @@
       "degraded": "Degraded",
       "unhealthy": "Unavailable",
       "disabled": "Disabled",
-      "unknown": "Awaiting collection"
+      "unknown": "Awaiting collection",
+      "awaitingFirst": "Awaiting 1st collection",
+      "paused": "Paused"
     },
     "statusCard": {
       "title": "Pipeline status",
@@ -135,7 +369,8 @@
         "healthy": "Normalization running without errors.",
         "degraded": "Running degraded. Check the recent errors.",
         "unhealthy": "Pipeline is down. Check the collector now.",
-        "unknown": "No collection yet. Waiting for the first run."
+        "unknown": "No collection yet. Waiting for the first run.",
+        "paused": "Collection paused by an operator. The lag is expected and does not count as a problem."
       },
       "statusAriaLabel": "Status: {{status}}"
     },
@@ -214,25 +449,6 @@
       "refresh": "Refresh",
       "refreshAriaLabel": "Refresh health metrics",
       "lastSuccess": "Last success: {{time}}"
-    },
-    "destinationGrid": {
-      "ariaLabel": "Health by destination",
-      "loadingAriaLabel": "Loading destinations…",
-      "loadError": "Failed to load destinations",
-      "empty": "No destination configured for this organization.",
-      "disabled": "Destination disabled",
-      "eps": "EPS",
-      "bytesPerMinute": "Bytes/min",
-      "dlq24h": "DLQ (24h)",
-      "circuitBreaker": "Circuit breaker",
-      "destinationAriaLabel": "Destination {{name}}",
-      "metricsAriaLabel": "Destination metrics",
-      "breaker": {
-        "closed": "Closed",
-        "open": "Open",
-        "halfOpen": "Half open",
-        "ariaLabel": "Circuit breaker: {{label}}"
-      }
     }
   },
   "flow": {

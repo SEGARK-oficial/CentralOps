@@ -61,7 +61,11 @@ const RoutesPage = lazy(() => import("./pages/RoutesPage"))
 const FlowPage = lazy(() => import("./pages/FlowPage"))
 const AdminUsersPage = lazy(() => import("./pages/AdminUsersPage"))
 const OcsfGovernancePage = lazy(() => import("./pages/OcsfGovernancePage"))
-const MappingEditorPage = lazy(() => import("./pages/MappingEditorPage"))
+// Rota keyed pelo id (`MappingEditorRoute`): /mappings/A → /mappings/B monta
+// um editor novo, sem herdar o rascunho de A.
+const MappingEditorPage = lazy(() =>
+  import("./pages/MappingEditorPage").then((m) => ({ default: m.MappingEditorRoute })),
+)
 const PipelineHealthPage = lazy(() => import("./pages/PipelineHealthPage"))
 const DriftExplorerPage = lazy(() => import("./pages/DriftExplorerPage"))
 const QuarantinePage = lazy(() => import("./pages/QuarantinePage"))
@@ -435,15 +439,26 @@ export const appRoutes = createRoutesFromElements(
       />
       <Route path="history" element={<HistoryPage />} />
 
-      {/* Knowledge */}
+      {/* Detecta: queries salvas (leitura aberta; escrita exige query.save,
+          checada na página) e agendamentos (o backend autoriza query.save —
+          o engineer que gerencia as queries alcança os agendamentos delas). */}
       <Route path="queries" element={<QueriesPage />} />
       {/* correlation-rules ship via @/ee/routes. */}
       <Route
         path="schedules"
         element={
-          <RoleGuard requiredRole="admin">
+          <RequirePermission perm="query.save" fallback={<Navigate to="/dashboard" replace />}>
             <SchedulesPage />
-          </RoleGuard>
+          </RequirePermission>
+        }
+      />
+      {/* Histórico de um agendamento em rota própria (compartilhável). */}
+      <Route
+        path="schedules/:id"
+        element={
+          <RequirePermission perm="query.save" fallback={<Navigate to="/dashboard" replace />}>
+            <SchedulesPage />
+          </RequirePermission>
         }
       />
 

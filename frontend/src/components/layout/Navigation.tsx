@@ -330,7 +330,8 @@ export const Navigation: React.FC<NavigationProps> = ({ open = false, onClose, c
           : []),
         // Query salva + agendamento é o que ALIMENTA a detecção no Community.
         { key: "queries", label: t("navigation.items.queries"), path: "/queries", icon: <FileTextIcon size={18} /> },
-        ...(isAdmin
+        // Mesma permissão da rota e do backend (query.save), não admin.
+        ...(canSaveQuery
           ? [{ key: "schedules", label: t("navigation.items.schedules"), path: "/schedules", icon: <CalendarIcon size={18} /> }]
           : []),
       ],

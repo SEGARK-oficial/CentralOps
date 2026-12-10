@@ -1,27 +1,48 @@
 {
   "validation": {
-    "titleRequired": "Title is required",
+    "titleRequired": "Enter a title",
     "titleMinLength": "Use at least 3 characters",
-    "statementRequired": "The SQL query is required"
+    "statementRequired": "Enter the query"
   },
-  "editModal": {
-    "title": "Edit query"
+  "page": {
+    "title": "Saved queries",
+    "description": "Reusable queries that feed schedules and investigations.",
+    "newQuery": "New query"
   },
-  "form": {
-    "submitErrorFallback": "Failed to save the query"
+  "toolbar": {
+    "searchLabel": "Search",
+    "searchPlaceholder": "Title, description or SQL",
+    "sortLabel": "Sort by",
+    "sort": {
+      "titleAsc": "Title (A–Z)",
+      "titleDesc": "Title (Z–A)",
+      "severityAsc": "Severity (lowest first)",
+      "severityDesc": "Severity (highest first)",
+      "schedulesAsc": "Schedules (fewest first)",
+      "schedulesDesc": "Schedules (most first)",
+      "idAsc": "Oldest first",
+      "idDesc": "Newest first"
+    }
+  },
+  "empty": {
+    "firstUseTitle": "No saved queries",
+    "firstUseDescription": "Create the first query to use it in schedules and investigations.",
+    "firstUseReadOnly": "When someone allowed to save queries creates one, it shows up here.",
+    "noMatchTitle": "No queries found",
+    "noMatchDescription": "No title, description or SQL contains “{{q}}”.",
+    "clearSearch": "Clear search"
   },
   "shared": {
     "clientsLabel": "Default clients",
-    "dialectLabel": "Dialect (optional)",
-    "dialectPlaceholder": "No specific dialect",
-    "specKindLabel": "Spec kind (optional)",
-    "specKindPlaceholder": "Default (passthrough)",
-    "specKindHelper": "passthrough = literal query; sigma = automatic translation via pySigma.",
-    "specKindDefault": "Default (passthrough)",
+    "dialectLabel": "Dialect",
+    "dialectNone": "No specific dialect",
+    "specKindLabel": "Query format",
+    "specKindHelper": "Passthrough sends the query as is; Sigma translates the rule into each vendor's dialect.",
+    "specKindPassthroughDefault": "Passthrough (default)",
     "specKindPassthrough": "Passthrough",
     "specKindSigma": "Sigma",
     "severityLabel": "Finding severity",
-    "severityHelper": "Goes into the Detection and the events sent to destinations (syslog PRI, rule level).",
+    "severityHelper": "Goes into the detection and the events sent to destinations (syslog PRI, rule level).",
     "findingShapeLabel": "Finding shape at destinations",
     "cancel": "Cancel"
   },
@@ -32,63 +53,186 @@
     "high": "High (4) — default",
     "critical": "Critical (5)"
   },
+  "severityShort": {
+    "serverDefault": "Server default",
+    "unknown": "Unknown",
+    "informational": "Informational",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "critical": "Critical",
+    "fatal": "Fatal",
+    "other": "Other ({{id}})"
+  },
   "findingShapeOptions": {
     "both": "Summary + one finding per row — default",
     "perRow": "One finding per row",
     "summary": "Summary only (table in evidences[])",
     "help": "One finding per row becomes flat fields (host, user, process) in Wazuh and an asset in IRIS; the summary carries the whole table in a single event."
   },
-  "createForm": {
-    "titleLabel": "Query title",
+  "findingShapeShort": {
+    "both": "Summary + per row",
+    "perRow": "Per row",
+    "summary": "Summary only"
+  },
+  "form": {
+    "createTitle": "New query",
+    "editTitle": "Edit “{{title}}”",
+    "copyTitle": "Copy of {{title}}",
+    "close": "Close",
+    "impactTitle": "Change in use",
+    "impactBody_one": "This query feeds {{count}} schedule; the change applies on its next run.",
+    "impactBody_other": "This query feeds {{count}} schedules; the change applies on the next run of each one.",
+    "createError": "Couldn't create the query",
+    "updateError": "Couldn't save the changes",
+    "titleLabel": "Title",
     "titlePlaceholder": "E.g.: Suspicious processes via PowerShell",
     "descriptionLabel": "Description",
-    "descriptionPlaceholder": "Context, goal or expected analysis",
-    "statementLabel": "SQL query",
+    "descriptionPlaceholder": "Goal or context of the query",
+    "statementLabel": "Query (SQL)",
     "statementPlaceholder": "SELECT * FROM xdr_data WHERE process_name = 'cmd.exe' LIMIT 100",
-    "statementHelper": "This query can be reused on the search screen and in schedules.",
-    "clientsPlaceholder": "Select clients to pre-fill this query",
-    "clientsHelper": "Optional. Helps open the query with tenants already selected.",
-    "dialectHelper": "Query dialect supported by the platform (e.g.: opensearch_dsl, fql).",
-    "bestPracticesTitle": "Query best practices",
-    "bestPracticesBody": "Use specific filters and a record limit to make reading easier and reduce operational cost.",
-    "submit": "Create query"
-  },
-  "editForm": {
-    "titleLabel": "Title",
-    "descriptionLabel": "Description",
-    "statementLabel": "SQL query",
-    "statementHelper": "Update the query and adjust the default clients, if needed.",
-    "clientsHelper": "Optional. Sets the tenants suggested when reusing this query.",
-    "dialectHelper": "Platform query dialect (e.g.: opensearch_dsl, fql).",
-    "reuseNoticeTitle": "Operational reuse",
-    "reuseNoticeBody": "Changes here affect the search screen and new schedules created from this query.",
-    "submit": "Save changes"
+    "statementHelper": "Specific filters and LIMIT reduce the cost of each run.",
+    "clientsPlaceholder": "No default clients",
+    "clientsHelper": "Optional. Preselects these clients when scheduling the query.",
+    "dialectHelper": "Platform query dialect (e.g. opensearch_dsl, fql).",
+    "dialectUnavailable": "Couldn't load the dialect list. The current value is kept.",
+    "submitCreate": "Create query",
+    "submitEdit": "Save changes"
   },
   "table": {
-    "loading": "Loading queries...",
-    "emptyTitle": "No saved queries",
-    "emptyDescription": "Create reusable queries to speed up searches and automations.",
-    "listAriaLabel": "List of saved queries",
+    "listAriaLabel": "Saved queries",
     "columns": {
       "query": "Query",
-      "description": "Description",
-      "clients": "Clients",
-      "preview": "Preview",
+      "severity": "Severity",
+      "dialect": "Dialect",
+      "clients": "Default clients",
+      "schedules": "Schedules",
       "actions": "Actions"
     },
-    "idLabel": "ID #{{id}}",
-    "noDescription": "No description",
-    "clientsCount_one": "{{count}} client",
-    "clientsCount_other": "{{count}} clients",
-    "noDefaultClients": "No defaults",
+    "queryFallback": "Query #{{id}}",
+    "clientFallback": "Client #{{id}}",
+    "noDialect": "No dialect",
+    "noDefaultClients": "No default clients",
+    "noSchedules": "No schedules",
+    "schedulesCount_one": "{{count}} schedule",
+    "schedulesCount_other": "{{count}} schedules",
+    "schedulesLinkAriaLabel_one": "{{count}} schedule of {{title}}",
+    "schedulesLinkAriaLabel_other": "{{count}} schedules of {{title}}",
+    "expandAriaLabel": "Show SQL and details of {{title}}",
+    "collapseAriaLabel": "Hide SQL and details of {{title}}",
+    "showSql": "View SQL",
     "edit": "Edit",
-    "remove": "Remove",
-    "availableCount": "Available queries"
+    "editAriaLabel": "Edit {{title}}",
+    "duplicate": "Duplicate",
+    "duplicateAriaLabel": "Duplicate {{title}}",
+    "delete": "Delete",
+    "deleteAriaLabel": "Delete {{title}}",
+    "deleteBlocked_one": "Used by {{count}} schedule. Delete the schedule first.",
+    "deleteBlocked_other": "Used by {{count}} schedules. Delete the schedules first.",
+    "detail": {
+      "statement": "Query",
+      "description": "Description",
+      "findingShape": "Finding shape",
+      "specKind": "Query format",
+      "id": "ID"
+    }
   },
-  "queriesHook": {
-    "loadError": "Failed to load queries",
-    "createError": "Failed to create query",
-    "updateError": "Failed to update query",
-    "deleteError": "Failed to delete query"
+  "feedback": {
+    "created": "Query “{{title}}” created.",
+    "updated": "Query “{{title}}” saved.",
+    "deleted": "Query “{{title}}” deleted.",
+    "deleteFailed": "Couldn't delete “{{title}}”",
+    "loadError": "Couldn't load the queries",
+    "refreshFailed": "Couldn't refresh the list",
+    "showingFrom": "Showing data loaded at",
+    "retry": "Try again",
+    "clientsUnavailable": "Couldn't load the clients; some appear only by number."
+  },
+  "deleteDialog": {
+    "title": "Delete query",
+    "description": "Delete “{{title}}”? It leaves the catalog and can't be used in new schedules. This can't be undone.",
+    "confirm": "Delete query"
+  },
+  "bulk": {
+    "selected_one": "{{count}} query selected",
+    "selected_other": "{{count}} queries selected",
+    "selectAll_one": "Select the {{count}} query in the filter",
+    "selectAll_other": "Select the {{count}} queries in the filter",
+    "selectPage": "Select the queries on this page",
+    "allLinked": "All selected queries are used by schedules.",
+    "actions": {
+      "delete": "Delete",
+      "severity": "Change severity",
+      "shape": "Change finding shape",
+      "clients": "Default clients",
+      "schedule": "Schedule",
+      "export": "Export JSON"
+    },
+    "apply_one": "Apply to {{count}} query",
+    "apply_other": "Apply to {{count}} queries",
+    "updateFailed": "Couldn't apply the change",
+    "deleteFailed": "Couldn't delete the queries",
+    "exported_one": "{{count}} query exported.",
+    "exported_other": "{{count}} queries exported.",
+    "scheduleNoClients": "No clients: the query has no eligible default clients and none was chosen.",
+    "firstRunUnknownError": "the run didn't report a reason",
+    "firstRunFailedTitle_one": "Schedule created, but the first run failed for {{count}} query",
+    "firstRunFailedTitle_other": "Schedules created, but the first run failed for {{count}} queries",
+    "deleteDialog": {
+      "title_one": "Delete {{count}} query",
+      "title_other": "Delete {{count}} queries",
+      "description_one": "This query leaves the catalog. This can't be undone.",
+      "description_other": "These {{count}} queries leave the catalog. This can't be undone.",
+      "andMore_one": "and {{count}} more.",
+      "andMore_other": "and {{count}} more.",
+      "blocked_one": "{{count}} selected query is used by schedules and won't be deleted.",
+      "blocked_other": "{{count}} selected queries are used by schedules and won't be deleted.",
+      "confirm_one": "Delete {{count}} query",
+      "confirm_other": "Delete {{count}} queries",
+      "typedPhrase_one": "delete {{count}} query",
+      "typedPhrase_other": "delete {{count}} queries"
+    },
+    "severityDialog": {
+      "title_one": "Change severity of {{count}} query",
+      "title_other": "Change severity of {{count}} queries",
+      "effect_one": "Changes the alert level sent to destinations from the next run on.",
+      "effect_other": "Changes the alert level sent to destinations from the next run of each one on."
+    },
+    "shapeDialog": {
+      "title_one": "Change finding shape of {{count}} query",
+      "title_other": "Change finding shape of {{count}} queries",
+      "effect_one": "Applies from the next run on.",
+      "effect_other": "Applies from the next run of each one on."
+    },
+    "clientsDialog": {
+      "title_one": "Default clients of {{count}} query",
+      "title_other": "Default clients of {{count}} queries",
+      "operation": "Operation",
+      "add": "Add clients",
+      "remove": "Remove clients",
+      "placeholder": "Choose the clients",
+      "addEffect_one": "The chosen clients become suggested when scheduling this query. Existing schedules don't change.",
+      "addEffect_other": "The chosen clients become suggested when scheduling these queries. Existing schedules don't change.",
+      "removeEffect_one": "The chosen clients stop being suggested for this query. Existing schedules don't change.",
+      "removeEffect_other": "The chosen clients stop being suggested for these queries. Existing schedules don't change."
+    },
+    "scheduleDialog": {
+      "title_one": "Schedule {{count}} query",
+      "title_other": "Schedule {{count}} queries",
+      "runsNowTitle": "Each schedule runs right away",
+      "runsNowBody_one": "Creating the schedule runs the query against the vendor now, besides the next runs.",
+      "runsNowBody_other": "{{count}} schedules will be created, and each creation runs the query against the vendor now ({{count}} immediate runs).",
+      "runEvery": "Run every",
+      "intervalUnit": "Recurrence unit",
+      "lookback": "Search window",
+      "lookbackUnit": "Window unit",
+      "invalidNumber": "Enter a whole number greater than zero",
+      "clients": "Clients",
+      "clientsPlaceholder": "Default clients of each query",
+      "clientsHelper": "With no choice, each schedule uses the eligible default clients of its own query.",
+      "notify": "Email me when there are results",
+      "confirm_one": "Create and run {{count}} schedule",
+      "confirm_other": "Create and run {{count}} schedules"
+    }
   }
 }

@@ -109,6 +109,33 @@ describe("IntegrationDetailPage", () => {
     expect(screen.getByTestId("health-refresh-button")).toBeInTheDocument()
   })
 
+  it("?tab=pipeline-health abre direto a aba (link da Saúde do pipeline)", async () => {
+    mockedApi.getIntegrationOverview.mockResolvedValue({ integration, health: null } as never)
+    render(
+      <MemoryRouter initialEntries={["/integrations/100?tab=pipeline-health"]}>
+        <Routes>
+          <Route path="/integrations/:id" element={<IntegrationDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByText("Wazuh Prod")
+    expect(await screen.findByTestId("integration-health-panel")).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: /saúde de normalização/i })).toHaveAttribute("aria-selected", "true")
+  })
+
+  it("?tab inválido cai na visão geral", async () => {
+    mockedApi.getIntegrationOverview.mockResolvedValue({ integration, health: null } as never)
+    render(
+      <MemoryRouter initialEntries={["/integrations/100?tab=nope"]}>
+        <Routes>
+          <Route path="/integrations/:id" element={<IntegrationDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByText("Wazuh Prod")
+    expect(screen.queryByTestId("integration-health-panel")).not.toBeInTheDocument()
+  })
+
   it("last_error exibe details colapsado por padrão e expande ao clicar", async () => {
     mockedApi.getIntegration.mockResolvedValue({
       ...integration,

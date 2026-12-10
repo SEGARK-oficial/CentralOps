@@ -111,13 +111,13 @@ describe("RulesEditor — regressão Sprint 1", () => {
     expect(screen.getByText(/default:/)).toBeInTheDocument()
   })
 
-  it("regra sem detalhes não exibe botão de expansão", () => {
+  it("toda regra tem o cabeçalho inteiro como botão de abrir (nome com target e posição)", () => {
     render(<RulesEditor rules={[RULES[0]]} />)
 
-    const expandBtn = screen.getByTestId("rule-row-event.action").querySelector(
-      "button[aria-expanded]",
-    )
-    expect(expandBtn).toBeNull()
+    const expandBtn = within(screen.getByTestId("rule-row-event.action")).getByRole("button", {
+      name: "Abrir regra event.action (posição 1)",
+    })
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false")
   })
 })
 
@@ -310,7 +310,9 @@ describe("RulesEditor — edit mode collapse", () => {
     const updatedRules = onChange.mock.calls[0][0]
     expect(updatedRules.length).toBe(RULES.length + 1)
     const newRule = updatedRules[updatedRules.length - 1]
-    expect(newRule.target).toMatch(/^novo\.campo/)
+    // Target vazio de propósito: o foco vai para o campo e o salvar fica
+    // bloqueado até ele ser preenchido (sem "novo.campo" fantasma no payload).
+    expect(newRule.target).toBe("")
     expect(newRule.kind).toBeUndefined() // scalar não serializa kind
   })
 })
@@ -396,7 +398,7 @@ describe("RulesEditor — foco estável no input target", () => {
     render(<Wrapper />)
 
     // Expande a única row para acessar os inputs
-    const expandBtn = screen.getAllByRole("button", { name: /expandir regra/i })[0]
+    const expandBtn = screen.getAllByRole("button", { name: /abrir regra/i })[0]
     fireEvent.click(expandBtn)
 
     // Obtém o input de target antes da edição e registra o DOM node
@@ -433,15 +435,14 @@ describe("RulesEditor — BUG-03 (id estável de linha, não por posição)", ()
 
     // Expande a 2ª regra (event.severity) — as outras ficam colapsadas.
     const severityRow = screen.getByTestId("rule-row-event.severity")
-    fireEvent.click(within(severityRow).getByRole("button", { name: /expandir regra/i }))
-    expect(within(severityRow).getByRole("button", { name: /recolher regra/i })).toBeInTheDocument()
+    fireEvent.click(within(severityRow).getByRole("button", { name: /abrir regra/i }))
+    expect(within(severityRow).getByRole("button", { name: /fechar regra/i })).toBeInTheDocument()
 
     // Remove a 1ª regra (event.action) — event.severity desliza do índice 1 pro 0,
     // e event.const_field desliza do índice 2 pro 1.
     const actionRow = screen.getByTestId("rule-row-event.action")
-    fireEvent.click(within(actionRow).getByRole("button", { name: "Remover" }))
-    const dialog = screen.getByRole("alertdialog")
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remover" }))
+    fireEvent.click(within(actionRow).getByTestId("rule-actions"))
+    fireEvent.click(within(actionRow).getByTestId("rule-actions-delete"))
 
     expect(screen.queryByTestId("rule-row-event.action")).not.toBeInTheDocument()
 
@@ -451,8 +452,8 @@ describe("RulesEditor — BUG-03 (id estável de linha, não por posição)", ()
     // segue a REGRA, não a posição.
     const severityAfter = screen.getByTestId("rule-row-event.severity")
     const constFieldAfter = screen.getByTestId("rule-row-event.const_field")
-    expect(within(severityAfter).getByRole("button", { name: /recolher regra/i })).toBeInTheDocument()
-    expect(within(constFieldAfter).getByRole("button", { name: /expandir regra/i })).toBeInTheDocument()
+    expect(within(severityAfter).getByRole("button", { name: /fechar regra/i })).toBeInTheDocument()
+    expect(within(constFieldAfter).getByRole("button", { name: /abrir regra/i })).toBeInTheDocument()
   })
 })
 
@@ -473,12 +474,12 @@ describe("RulesEditor — PERF-06 (identidade estável dos handlers de linha)", 
 
     // Expande a 3ª regra e guarda a referência do node da linha.
     const constFieldRow = screen.getByTestId("rule-row-event.const_field")
-    fireEvent.click(within(constFieldRow).getByRole("button", { name: /expandir regra/i }))
+    fireEvent.click(within(constFieldRow).getByRole("button", { name: /abrir regra/i }))
     const rowNodeBefore = screen.getByTestId("rule-row-event.const_field")
 
     // Edita o target da 1ª regra.
     const actionRow = screen.getByTestId("rule-row-event.action")
-    fireEvent.click(within(actionRow).getByRole("button", { name: /expandir regra/i }))
+    fireEvent.click(within(actionRow).getByRole("button", { name: /abrir regra/i }))
     const targetInput = within(screen.getByTestId("rule-row-event.action")).getByDisplayValue("event.action")
     fireEvent.change(targetInput, { target: { value: "event.action_renamed" } })
 
@@ -487,7 +488,7 @@ describe("RulesEditor — PERF-06 (identidade estável dos handlers de linha)", 
     // derrubar o memo/identidade da linha vizinha.
     const rowNodeAfter = screen.getByTestId("rule-row-event.const_field")
     expect(rowNodeAfter).toBe(rowNodeBefore)
-    expect(within(rowNodeAfter).getByRole("button", { name: /recolher regra/i })).toBeInTheDocument()
+    expect(within(rowNodeAfter).getByRole("button", { name: /fechar regra/i })).toBeInTheDocument()
   })
 })
 

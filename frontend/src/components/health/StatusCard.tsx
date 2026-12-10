@@ -9,6 +9,7 @@ const STATUS_DESCRIPTION_KEY: Record<PipelineHealthStatus, string> = {
   degraded: "health.statusCard.description.degraded",
   unhealthy: "health.statusCard.description.unhealthy",
   unknown: "health.statusCard.description.unknown",
+  paused: "health.statusCard.description.paused",
 }
 
 interface StatusCardProps {

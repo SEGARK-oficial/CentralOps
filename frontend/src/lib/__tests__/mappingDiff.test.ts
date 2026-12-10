@@ -6,7 +6,8 @@
  */
 
 import { describe, it, expect } from "vitest"
-import { computeDiff } from "@/lib/mappingDiff"
+import { computeDiff, computePayloadDiff } from "@/lib/mappingDiff"
+import { cloneRule, linkRuleId } from "@/lib/mappingRuleIds"
 import type { MappingRule, ScalarMappingRule } from "@/types"
 
 const r = (partial: Partial<MappingRule> & { target: string }): MappingRule => ({
@@ -267,5 +268,82 @@ describe("computeDiff", () => {
     ]
     const diff = computeDiff(a, b)
     expect(diff.modified).toHaveLength(1)
+  })
+})
+
+// ── Revisão de UI/UX: targets repetidos, id estável, pré-processamento ───────
+
+describe("computeDiff — targets repetidos (regras com when)", () => {
+  it("três regras para o mesmo target: muda só a 2ª → 1 modificada, com o campo certo", () => {
+    const a: MappingRule[] = [
+      r({ target: "normalized.finding_info.title", source: "x", when: { exists: "a" } }),
+      r({ target: "normalized.finding_info.title", source: "y", when: { exists: "b" } }),
+      r({ target: "normalized.finding_info.title", source: "z" }),
+    ]
+    const b = a.map((rule) => cloneRule(rule))
+    asScalar(b[1]).source = "y2"
+    const diff = computeDiff(a, b)
+    expect(diff.added).toHaveLength(0)
+    expect(diff.removed).toHaveLength(0)
+    expect(diff.modified).toHaveLength(1)
+    expect(asScalar(diff.modified[0].before).source).toBe("y")
+    expect(diff.modified[0].changedFields).toEqual(["source"])
+    // chaves únicas mesmo com target repetido (React key)
+    expect(new Set(diff.modified.map((m) => m.key)).size).toBe(diff.modified.length)
+  })
+
+  it("antes, regras com o mesmo target colapsavam; agora excluir 1 de 3 dá 1 removida", () => {
+    const a: MappingRule[] = [
+      r({ target: "t", source: "1" }),
+      r({ target: "t", source: "2" }),
+      r({ target: "t", source: "3" }),
+    ]
+    const b = [a[0], a[2]]
+    const diff = computeDiff(a, b)
+    expect(diff.removed).toHaveLength(1)
+    expect(asScalar(diff.removed[0]).source).toBe("2")
+    expect(diff.modified).toHaveLength(0)
+  })
+
+  it("renomear o target de uma regra rastreada pelo id conta como modificação (não remove+adiciona)", () => {
+    const before = r({ target: "old.path", source: "s" })
+    const after = linkRuleId(before, { ...before, target: "new.path" } as MappingRule)
+    const diff = computeDiff([before], [after])
+    expect(diff.added).toHaveLength(0)
+    expect(diff.removed).toHaveLength(0)
+    expect(diff.modified[0].changedFields).toEqual(["target"])
+  })
+
+  it("mover uma regra marca reordered junto de outras mudanças", () => {
+    const a: MappingRule[] = [r({ target: "a", source: "1" }), r({ target: "b", source: "2" })]
+    const b: MappingRule[] = [a[1], r({ target: "a", source: "1b" })]
+    const diff = computeDiff(a, b)
+    expect(diff.reordered).toBe(true)
+    expect(diff.reordered_only).toBe(false)
+  })
+})
+
+describe("computePayloadDiff", () => {
+  it("mudança só no pré-processamento é uma mudança", () => {
+    const rules: MappingRule[] = [r({ target: "a", source: "x" })]
+    const diff = computePayloadDiff(
+      { rules, preprocess: [] },
+      { rules, preprocess: [{ op: "json_parse", source: "raw", target: "_p", tolerant: true }] },
+    )
+    expect(diff.preprocess.changed).toBe(true)
+    expect(diff.hasChanges).toBe(true)
+    expect(diff.modified).toHaveLength(0)
+  })
+
+  it("versão inexistente (mapping sem versão) compara contra vazio", () => {
+    const diff = computePayloadDiff(null, { rules: [r({ target: "a", source: "x" })], preprocess: [] })
+    expect(diff.added).toHaveLength(1)
+    expect(diff.hasChanges).toBe(true)
+  })
+
+  it("payloads iguais não têm mudança", () => {
+    const rules: MappingRule[] = [r({ target: "a", source: "x" })]
+    const diff = computePayloadDiff({ rules, preprocess: [] }, { rules: rules.map(cloneRule), preprocess: [] })
+    expect(diff.hasChanges).toBe(false)
   })
 })

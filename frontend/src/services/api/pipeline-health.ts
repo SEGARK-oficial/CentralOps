@@ -1,6 +1,6 @@
 import { apiRequest } from "./_core"
 import type { ApiRequestOptions } from "./_core"
-import type { IntegrationPipelineHealth } from "@/types"
+import type { IntegrationPipelineHealth, PipelineHealthBatch } from "@/types"
 
 // ── Sprint 5: Pipeline Health API ─────────────────────────────────────────────
 
@@ -20,16 +20,26 @@ export async function getIntegrationPipelineHealth(
   )
 }
 
+/**
+ * Saúde de todas as integrações acessíveis, em UMA chamada, com o instante do
+ * dado (`cached_at`, cache de 60 s no servidor). É o que a tela deve exibir
+ * como "Dados de HH:MM:SS" — o relógio do navegador mente quando o servidor
+ * devolve o mesmo cache com hora nova.
+ */
+export async function listPipelineHealthBatch(
+  options?: Pick<ApiRequestOptions, "signal">,
+): Promise<PipelineHealthBatch> {
+  const response = await apiRequest<PipelineHealthBatch>("/integrations/pipeline-health", options)
+  return {
+    items: Array.isArray(response?.items) ? response.items : [],
+    total: typeof response?.total === "number" ? response.total : 0,
+    cached_at: response?.cached_at ?? "",
+  }
+}
+
+/** @deprecated use `listPipelineHealthBatch` (devolve também `cached_at`). */
 export async function listPipelineHealth(
   options?: Pick<ApiRequestOptions, "signal">,
 ): Promise<IntegrationPipelineHealth[]> {
-  // Backend retorna BulkPipelineHealthResponse {items, total, cached_at}.
-  // Desempacota items[] para manter contrato simples no frontend.
-  const response = await apiRequest<{
-    items: IntegrationPipelineHealth[]
-    total: number
-    cached_at: string
-  }>("/integrations/pipeline-health", options)
-  return Array.isArray(response?.items) ? response.items : []
+  return (await listPipelineHealthBatch(options)).items
 }
-
