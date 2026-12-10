@@ -238,6 +238,16 @@ def test_run_refuses_foreign_paused_and_push(env, monkeypatch) -> None:
     assert sent == []
 
 
+def test_bulk_run_requires_operator_permission(env, monkeypatch) -> None:
+    make_client, Session, admin, org_a, _ = _setup(env)
+    ok = seed_integration(Session, org_a)
+    _fake_tasks(monkeypatch)
+    viewer = user_client(make_client, admin, "viewer_a", "viewer", org_a)
+    assert viewer.post("/api/collectors/bulk/run", json={"ids": [ok]}).status_code == 403
+    # O unitário mantém a regra atual (autenticado + acesso à organização).
+    assert viewer.post(f"/api/collectors/{ok}/run").status_code == 202
+
+
 def test_bulk_run_partial_and_cap(env, monkeypatch) -> None:
     make_client, Session, admin, org_a, org_b = _setup(env)
     ok = seed_integration(Session, org_a)

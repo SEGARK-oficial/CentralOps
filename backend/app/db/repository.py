@@ -2314,11 +2314,13 @@ class DetectionRepository:
         if source_list:
             query = query.filter(models.Detection.source.in_(source_list))
         if q:
-            pattern = f"%{q.strip()}%"
+            # ``icontains(autoescape=True)`` escapa ``%``/``_`` do termo:
+            # busca literal, não curinga.
+            term = q.strip()
             query = query.filter(
                 or_(
-                    models.Detection.rule_name.ilike(pattern),
-                    models.Detection.rule_id.ilike(pattern),
+                    models.Detection.rule_name.icontains(term, autoescape=True),
+                    models.Detection.rule_id.icontains(term, autoescape=True),
                 )
             )
         return query

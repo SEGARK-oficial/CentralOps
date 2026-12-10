@@ -367,8 +367,9 @@ def bulk_update_queries(
 ) -> QueryBulkUpdateResponse:
     """Altera severidade, forma do achado e/ou clientes padrão de até 500 queries.
 
-    Os clientes a adicionar passam pela MESMA validação de tenant do PUT (403 no
-    pedido inteiro se algum for de outra organização) e precisam existir (422).
+    Os clientes a adicionar precisam existir E estar no escopo do usuário; caso
+    contrário 422 ``query.bulk_unknown_client_ids`` (idêntico para inexistente e
+    para outra organização, sem oráculo de existência).
     Remover um cliente que a query não tem é no-op. Um único commit."""
     has_op = (
         payload.severity_id is not None
@@ -390,19 +391,31 @@ def bulk_update_queries(
     add_ids = dedupe(payload.add_client_ids or [])
     remove_ids = set(payload.remove_client_ids or [])
     if add_ids:
-        unknown = [cid for cid in add_ids if integration_repo.get(cid) is None]
+        # Não-global: inexistente e fora do escopo dão a MESMA resposta (422
+        # listando os ids "não encontrados"); distinguir (403 x 422) deixaria
+        # varrer ids de integração de outros tenants.
+        global_scope = tenant.has_global_scope(current_user)
+        unknown = []
+        for cid in add_ids:
+            integ = integration_repo.get(cid)
+            if integ is None or (
+                not global_scope
+                and not tenant.can_access_subtree(
+                    current_user, integ.organization_id, repo.db
+                )
+            ):
+                unknown.append(cid)
         if unknown:
             raise ApiError(
                 "query.bulk_unknown_client_ids",
                 422,
                 messages={
-                    "pt": "Cliente(s) inexistente(s): {ids}",
-                    "en": "Unknown client(s): {ids}",
-                    "es": "Cliente(s) inexistente(s): {ids}",
+                    "pt": "Cliente(s) não encontrado(s): {ids}",
+                    "en": "Client(s) not found: {ids}",
+                    "es": "Cliente(s) no encontrado(s): {ids}",
                 },
                 params={"ids": ", ".join(str(i) for i in unknown)},
             )
-        _validate_client_ids_tenant(add_ids, current_user, integration_repo)
 
     ids = dedupe(payload.ids)
     found = _visible_queries(repo, ids, current_user)

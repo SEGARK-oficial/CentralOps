@@ -89,6 +89,15 @@ def test_filters_sort_and_pagination(env) -> None:
     assert [d["id"] for d in admin.get("/api/detections?limit=1&offset=1").json()] == [b1]
 
 
+def test_q_filter_treats_percent_and_underscore_literally(env) -> None:
+    make_client, Session, admin, org_a, _ = _setup(env)
+    pct = _det(Session, org_a, rule_name="CPU 100% alta")
+    und = _det(Session, org_a, rule_name="disk_full")
+    _det(Session, org_a, rule_name="diskXfull")
+    assert [d["id"] for d in admin.get("/api/detections?q=%25").json()] == [pct]
+    assert [d["id"] for d in admin.get("/api/detections?q=k_f").json()] == [und]
+
+
 def test_counts_use_the_same_predicate_as_the_list(env) -> None:
     make_client, Session, admin, org_a, org_b = _setup(env)
     _det(Session, org_a, severity_id=5, status="open")

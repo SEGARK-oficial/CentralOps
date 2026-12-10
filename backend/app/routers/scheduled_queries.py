@@ -12,10 +12,12 @@ Instantes saem em ISO-8601 UTC com ``Z``.
 
 import logging
 import math
+from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import List
+from typing import Iterator, List
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..api import schemas
@@ -139,19 +141,25 @@ def _validate_schedule_client_ids(
 ) -> tuple[list[int], list[int]]:
     """Valida que todas as integrações existem, são Sophos e têm credenciais.
 
-    Também valida tenant scope para non-admin.
+    Também valida tenant scope: para não-global, integração de outra org é
+    indistinguível de inexistente (mesma resposta, sem oráculo de existência).
     Retorna (missing_ids, invalid_ids) — vazio = tudo ok.
     """
     missing_ids: list[int] = []
     invalid_ids: list[int] = []
     for integration_id in client_ids:
         integration = integration_repo.get(integration_id)
-        if not integration or integration.platform != "sophos":
+        # Fora do escopo = "não encontrada" (mesmo 404 da inexistente): um 403
+        # distinto permitiria varrer ids de integração de outros tenants.
+        if (
+            not integration
+            or integration.platform != "sophos"
+            or not tenant.can_access_subtree(
+                current_user, integration.organization_id, integration_repo.db
+            )
+        ):
             missing_ids.append(integration_id)
             continue
-
-        # valida tenant scope
-        tenant.require_subtree_access(current_user, integration.organization_id)
 
         ok, _ = integration_repo.has_resolvable_credentials(integration)
         if not ok:
@@ -583,6 +591,44 @@ def delete_schedule(
     return {"detail": "Schedule deleted"}
 
 
+_SCHEDULE_RUN_LOCK_NS = 0x53434852  # namespace do advisory lock ("SCHR")
+
+
+@contextmanager
+def _schedule_run_lock(db: Session, sched_id: int) -> Iterator[None]:
+    """Lock distribuído NÃO bloqueante por agendamento.
+
+    Usa lock de SESSÃO numa conexão dedicada: o ``_execute_schedule`` comita
+    várias vezes e um lock de transação seria liberado no primeiro commit."""
+    bind = db.get_bind()
+    if bind.dialect.name != "postgresql":
+        yield
+        return
+    engine = getattr(bind, "engine", bind)
+    with engine.connect() as conn:
+        got = conn.execute(
+            text("SELECT pg_try_advisory_lock(:ns, :k)"),
+            {"ns": _SCHEDULE_RUN_LOCK_NS, "k": sched_id},
+        ).scalar()
+        if not got:
+            raise ApiError(
+                "schedule.run_in_progress",
+                409,
+                messages={
+                    "pt": "Este agendamento já está em execução.",
+                    "en": "This schedule is already running.",
+                    "es": "Esta programación ya se está ejecutando.",
+                },
+            )
+        try:
+            yield
+        finally:
+            conn.execute(
+                text("SELECT pg_advisory_unlock(:ns, :k)"),
+                {"ns": _SCHEDULE_RUN_LOCK_NS, "k": sched_id},
+            )
+
+
 @router.post("/{sched_id}/run", response_model=schemas.ScheduleRunNowResult)
 def run_schedule_now(
     sched_id: int,
@@ -599,9 +645,15 @@ def run_schedule_now(
     agora (como uma execução do tick). Funciona também com o agendamento pausado
     — a pausa vale para o tick, não para o pedido explícito — e ele continua
     pausado. A guarda de idempotência da meia-cadência NÃO se aplica aqui.
+
+    Trava por agendamento (``pg_try_advisory_lock``): um segundo pedido enquanto
+    outro executa recebe 409 ``schedule.run_in_progress`` em vez de gastar a
+    quota do fornecedor duas vezes. Postgres-only (vale entre workers); no
+    SQLite (testes, single-writer) a trava é no-op.
     """
     sched = _get_visible(repo, sched_id, current_user)
-    outcome = _execute_schedule(db, sched, actor_user_id=current_user.id, force=True) or {}
+    with _schedule_run_lock(db, sched_id):
+        outcome = _execute_schedule(db, sched, actor_user_id=current_user.id, force=True) or {}
     refreshed = repo.get(sched_id) or sched
     titles = _query_titles(db, {refreshed.query_id})
     return schemas.ScheduleRunNowResult(

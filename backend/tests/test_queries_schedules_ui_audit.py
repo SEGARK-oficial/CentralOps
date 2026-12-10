@@ -201,11 +201,14 @@ def test_bulk_update_fields_clients_and_tenant(env) -> None:
     with Session() as s:
         assert s.get(models.PredefinedQuery, q2).client_ids == str(ia2)
 
-    # Cliente de outro tenant: recusa o pedido inteiro (mesma regra do PUT).
-    r = eng.post("/api/queries/bulk-update", json={"ids": [q1], "add_client_ids": [ib]})
-    assert r.status_code == 403
-    r = eng.post("/api/queries/bulk-update", json={"ids": [q1], "add_client_ids": [999_999]})
-    assert r.status_code == 422
+    # Cliente de outro tenant e cliente inexistente: MESMA resposta (sem
+    # oráculo para varrer ids de integração de outros tenants).
+    r_foreign = eng.post("/api/queries/bulk-update", json={"ids": [q1], "add_client_ids": [ib]})
+    r_missing = eng.post("/api/queries/bulk-update", json={"ids": [q1], "add_client_ids": [999_999]})
+    assert r_foreign.status_code == r_missing.status_code == 422
+    assert r_foreign.json()["error"]["code"] == r_missing.json()["error"]["code"] == "query.bulk_unknown_client_ids"
+    # Admin global ainda enxerga a integração de outro tenant.
+    assert admin.post("/api/queries/bulk-update", json={"ids": [q1], "add_client_ids": [ib]}).status_code == 200
 
 
 # ═════════════════════════════ Agendamentos ══════════════════════════════════
@@ -361,8 +364,11 @@ def test_bulk_actions_partial_failure_and_tenant(env) -> None:
 
     r = eng.post("/api/schedules/bulk", json={"ids": [s1, s2], "action": "add_clients", "params": {"client_ids": [ia2]}})
     assert r.json()["updated"] == 2
-    r = eng.post("/api/schedules/bulk", json={"ids": [s1], "action": "add_clients", "params": {"client_ids": [ib]}})
-    assert r.status_code in (403, 404, 422)  # cliente fora do escopo recusa o pedido inteiro
+    r_foreign = eng.post("/api/schedules/bulk", json={"ids": [s1], "action": "add_clients", "params": {"client_ids": [ib]}})
+    r_missing = eng.post("/api/schedules/bulk", json={"ids": [s1], "action": "add_clients", "params": {"client_ids": [999_999]}})
+    # Fora do escopo = inexistente: mesmo status e código (sem oráculo de existência).
+    assert r_foreign.status_code == r_missing.status_code == 404
+    assert r_foreign.json()["error"]["code"] == r_missing.json()["error"]["code"] == "schedule.sophos_integration_not_found"
 
     r = eng.post("/api/schedules/bulk", json={"ids": [s1, s2], "action": "remove_clients", "params": {"client_ids": [ia1, ia2]}})
     body = r.json()
@@ -406,3 +412,41 @@ def test_bulk_schedule_validation_permission_and_cap(env) -> None:
     # Ação que exige params sem params.
     assert admin.post("/api/schedules/bulk", json={"ids": [1], "action": "set_interval"}).status_code == 422
     assert admin.post("/api/schedules/bulk", json={"ids": [1], "action": "explode"}).status_code == 422
+
+
+def test_run_now_lock_returns_409_when_already_running() -> None:
+    """Lock distribuído é Postgres-only; aqui um bind Postgres falso cuja
+    ``pg_try_advisory_lock`` devolve False (outro worker já executa)."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from backend.app.core.errors import ApiError
+    from backend.app.routers.scheduled_queries import _schedule_run_lock
+
+    class _Conn:
+        def __init__(self, got: bool) -> None:
+            self.got, self.sql = got, []
+
+        def execute(self, stmt, params=None):
+            self.sql.append(str(stmt))
+            return SimpleNamespace(scalar=lambda: self.got)
+
+    def _db(conn):
+        @contextmanager
+        def _connect():
+            yield conn
+
+        bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"), connect=_connect)
+        return SimpleNamespace(get_bind=lambda: bind)
+
+    busy = _Conn(False)
+    with pytest.raises(ApiError) as exc:
+        with _schedule_run_lock(_db(busy), 7):
+            pass
+    assert exc.value.status_code == 409 and exc.value.code == "schedule.run_in_progress"
+    assert not any("unlock" in q for q in busy.sql)
+
+    free = _Conn(True)
+    with _schedule_run_lock(_db(free), 7):
+        pass
+    assert any("pg_advisory_unlock" in q for q in free.sql)

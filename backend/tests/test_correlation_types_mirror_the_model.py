@@ -45,6 +45,9 @@ _DERIVADOS_CONHECIDOS = {
     # Metadado DERIVADO, sem coluna por trás — calculado por
     # ``_inflight_snapshot`` e só quando ``include_inflight_status=true``.
     "not_evaluated_inflight",
+    # Nome da organização dona, resolvido por ``_org_names`` na leitura (sem
+    # coluna em correlation_rules): a lista mostra o tenant sem um GET por linha.
+    "organization_name",
 }
 
 

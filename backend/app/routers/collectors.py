@@ -984,10 +984,15 @@ def _visible_active_integration(
 def run_collection_bulk(
     body: CollectorBulkRunRequest,
     integration_repo: repository.IntegrationRepository = Depends(get_integration_repo),
-    current_user: models.AppUser = Depends(app_auth.require_authenticated_user),
+    current_user: models.AppUser = Depends(
+        app_auth.require_permission(app_auth.Permission.INTEGRATION_PAUSE)
+    ),
 ) -> CollectorBulkRunResponse:
-    """``POST /collectors/{id}/run`` para até 500 integrações. Mesma autorização
-    (acesso à organização). Recusa da integração inteira vai para ``errors``;
+    """``POST /collectors/{id}/run`` para até 500 integrações. Exige
+    ``INTEGRATION_PAUSE`` (operator/engineer/admin; viewer recebe 403): o lote
+    pode enfileirar até 500 integrações x streams. O ``/{id}/run`` unitário
+    mantém a regra atual (usuário autenticado com acesso à organização), por
+    paridade com o trigger por stream. Além disso, acesso à organização. Recusa da integração inteira vai para ``errors``;
     recusa de stream fica no item. Cada stream enfileirado gasta quota do
     fornecedor — a UI deve confirmar com a contagem."""
     from ..api.bulk import dedupe, item_error

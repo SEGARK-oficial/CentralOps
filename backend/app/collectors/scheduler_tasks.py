@@ -102,7 +102,7 @@ def dispatch_due_scheduled_queries(self) -> dict:
             # Pausado: fora do tick, e o ``next_run`` fica INTOCADO — retomar
             # devolve o agendamento como estava (janela vencida roda no próximo
             # tick, uma vez; nada de "recuperar" as execuções perdidas).
-            if getattr(sched, "paused", False):
+            if getattr(sched, "paused", False) is True:
                 paused += 1
                 continue
             if sched.next_run > now:
@@ -148,7 +148,7 @@ def run_scheduled_query(self, sched_id: int) -> None:
             if sched is None:
                 logger.warning("scheduler: schedule id=%s não encontrado", sched_id)
                 return
-            if getattr(sched, "paused", False):
+            if getattr(sched, "paused", False) is True:
                 # Enfileirado antes da pausa e consumido depois: respeita a pausa
                 # sem tocar ``next_run`` (mesma regra do tick).
                 logger.info("scheduler: sched=%s pausado — execução descartada", sched_id)
