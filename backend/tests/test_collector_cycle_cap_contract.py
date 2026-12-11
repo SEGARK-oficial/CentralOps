@@ -351,6 +351,10 @@ _CURSORES_DE_TETO: Dict[Tuple[str, str], Dict[str, Any]] = {
     # emitido; o watermark é o registro desse item no Servidor de Administração.
     ("kaspersky_ksc", "events"): {"last_id": 123456, "last_time": "2026-07-24T10:00:00Z", "recent": [123456]},
     ("kaspersky_ksc", "incidents"): {"last_id": 42, "last_time": "2026-07-24T10:00:00Z"},
+    # Vicarius vRx: keyset sobre o instante de criação (``after`` na unidade do
+    # campo: ns nos eventos, ms na atividade); ``since`` é o mesmo instante em ISO.
+    ("vicarius_vrx", "events"): {"after": _EPOCH_MS * 1_000_000, "since": "2026-07-24T10:00:00Z", "seen": ["k"]},
+    ("vicarius_vrx", "activity"): {"after": _EPOCH_MS, "since": "2026-07-24T10:00:00Z"},
     # Google Workspace: cursor por aplicação; o watermark é o início MAIS ANTIGO.
     ("google_workspace", "activity"): {
         "apps": {

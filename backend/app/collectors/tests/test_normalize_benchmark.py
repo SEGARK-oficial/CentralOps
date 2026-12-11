@@ -25,6 +25,7 @@ from backend.app.collectors.tests import _cloudflare_fixtures as _cloudflare
 from backend.app.collectors.tests import _segark_edr_fixtures as _segark_edr
 from backend.app.collectors.tests import _kaspersky_xdr_fixtures as _kaspersky_xdr
 from backend.app.collectors.tests import _kaspersky_ksc_fixtures as _kaspersky_ksc
+from backend.app.collectors.tests import _vicarius_vrx_fixtures as _vicarius
 from backend.app.collectors.tests import _google_workspace_fixtures as _gws
 from backend.app.collectors.tests import _microsoft_365_fixtures as _m365
 from backend.app.collectors.tests import _gcp_fixtures as _gcp
@@ -269,6 +270,10 @@ _FIXTURES = {
     # Kaspersky Security Center — registro da Open API já desembrulhado, como o coletor emite.
     ("kaspersky_ksc", "kaspersky_ksc.event"): _kaspersky_ksc.virus_event(1, _kaspersky_ksc.now()),
     ("kaspersky_ksc", "kaspersky_ksc.incident"): _kaspersky_ksc.incident(1, _kaspersky_ksc.now()),
+    # Vicarius vRx — registros como o coletor emite (já com vrxId/vrxTime/vrxEventKind).
+    ("vicarius_vrx", "vicarius_vrx.event"): _vicarius.emitted_event(_vicarius.cve_event(1, _vicarius.now())),
+    ("vicarius_vrx", "vicarius_vrx.activity"): _vicarius.emitted_activity(_vicarius.task_event(1, _vicarius.now())),
+    ("vicarius_vrx", "vicarius_vrx.asset"): _vicarius.emitted_asset(_vicarius.asset(1)),
     ("google_workspace", "google_workspace.activity"): _gws.LOGIN_FAILURE,
     ("google_workspace", "google_workspace.alert"): _gws.SUSPICIOUS_LOGIN_ALERT,
     ("microsoft_365", "microsoft_365.audit"): _m365.USER_LOGGED_IN,

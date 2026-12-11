@@ -1,0 +1,36 @@
+{
+  "endpointId": 525002,
+  "endpointHash": "9f3c0002e1b2a7d4c6f800002",
+  "endpointName": "SRV-DB02",
+  "endpointAlive": true,
+  "endpointCreatedAt": 1772461800000,
+  "endpointUpdatedAt": 1789741800000,
+  "organizationId": 12,
+  "endpointOperatingSystem": {
+    "operatingSystemName": "Ubuntu 22.04.4 LTS",
+    "operatingSystemOperatingSystemFamily": {
+      "operatingSystemFamilyName": "Linux"
+    },
+    "operatingSystemOperatingSystemType": {
+      "operatingSystemTypeName": "Server"
+    }
+  },
+  "endpointVersion": {
+    "versionName": "4.2.1"
+  },
+  "endpointEndpointStatus": {
+    "endpointStatusName": "Connected"
+  },
+  "endpointEndpointScores": {
+    "endpointScoresScore": 712,
+    "endpointScoresSensitivityLevel": {
+      "sensitivityLevelName": "High"
+    }
+  },
+  "vrxId": "9f3c0002e1b2a7d4c6f800002",
+  "vrxTime": "2026-12-01T09:00:00Z",
+  "vrxSnapshotAt": "2026-12-01T09:00:00Z",
+  "vrxOsFamily": "linux",
+  "endpointCreatedAtIso": "2026-03-02T14:30:00Z",
+  "endpointUpdatedAtIso": "2026-09-18T14:30:00Z"
+}

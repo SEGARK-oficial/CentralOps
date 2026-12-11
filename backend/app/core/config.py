@@ -944,6 +944,10 @@ class Settings(BaseSettings):
         "sophos": {"per_second": 10, "per_minute": 400, "per_hour": 20000},
         "microsoft_defender": {"per_second": 15, "per_minute": 600, "per_hour": 15000},
         "ninjaone": {"per_second": 5, "per_minute": 300, "per_hour": 5000},
+        # vicarius_vrx: 60 consultas/60 s por ORGANIZAÇÃO (customer-portal
+        # "api-max-throughput"), somadas entre todos os clientes da chave. 50/min
+        # deixa folga para scripts do próprio cliente; os 3 streams dividem a cota.
+        "vicarius_vrx": {"per_minute": 50},
     }
 
     # Coleta: flush de lote para o dispatch

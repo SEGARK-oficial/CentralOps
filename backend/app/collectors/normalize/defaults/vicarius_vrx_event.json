@@ -1,0 +1,346 @@
+{
+  "_comment": "Vicarius vRx - log de eventos (GET /vicarius-external-data-api/incidentEvent/filter) -> OCSF 1.8. A chave vrxEventKind:vrxEventAction vem do coletor: CVE detectada/mitigada -> Vulnerability Finding (2002) Create/Close; abuso de memoria de processo -> Detection Finding (2004); demais (ativo/app/SO novo) -> Base Event (0). vrxTime = analyticsEventCreatedAtNano em ISO; vrxId = _id (o engine reserva o prefixo _). Opcionais so via when.exists (sem null).",
+  "raw_reduction": [
+    {
+      "drop_nulls": true
+    }
+  ],
+  "rules": [
+    {
+      "target": "normalized.class_uid",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": 2002,
+        "vulnerability:mitigated": 2002,
+        "detection:monitored": 2004,
+        "detection:protected": 2004
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.class_name",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": "Vulnerability Finding",
+        "vulnerability:mitigated": "Vulnerability Finding",
+        "detection:monitored": "Detection Finding",
+        "detection:protected": "Detection Finding"
+      },
+      "default": "Base Event"
+    },
+    {
+      "target": "normalized.category_uid",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": 2,
+        "vulnerability:mitigated": 2,
+        "detection:monitored": 2,
+        "detection:protected": 2
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.category_name",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": "Findings",
+        "vulnerability:mitigated": "Findings",
+        "detection:monitored": "Findings",
+        "detection:protected": "Findings"
+      },
+      "default": "Uncategorized"
+    },
+    {
+      "_comment": "CVE detectada = Create (status New); mitigada = Close (status Resolved). Base Event so aceita 0/99.",
+      "target": "normalized.activity_id",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": 1,
+        "vulnerability:mitigated": 3,
+        "detection:monitored": 1,
+        "detection:protected": 1
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.activity_name",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": "Create",
+        "vulnerability:mitigated": "Close",
+        "detection:monitored": "Create",
+        "detection:protected": "Create"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.type_uid",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": 200201,
+        "vulnerability:mitigated": 200203,
+        "detection:monitored": 200401,
+        "detection:protected": 200401
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.type_name",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": "Vulnerability Finding: Create",
+        "vulnerability:mitigated": "Vulnerability Finding: Close",
+        "detection:monitored": "Detection Finding: Create",
+        "detection:protected": "Detection Finding: Create"
+      },
+      "default": "Base Event: Unknown"
+    },
+    {
+      "target": "normalized.status_id",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": 1,
+        "vulnerability:mitigated": 4,
+        "detection:monitored": 1,
+        "detection:protected": 4
+      },
+      "default": 0
+    },
+    {
+      "target": "normalized.status",
+      "source": "join(':', [vrxEventKind || 'event', vrxEventAction || 'detected'])",
+      "value_map": {
+        "vulnerability:detected": "New",
+        "vulnerability:mitigated": "Resolved",
+        "detection:monitored": "New",
+        "detection:protected": "Resolved"
+      },
+      "default": "Unknown"
+    },
+    {
+      "_comment": "Sensibilidade do vRx (Critical/High/Medium/Low/None). Abuso de memoria sem sensibilidade = High; evento de inventario = Informational.",
+      "target": "normalized.severity_id",
+      "source": "incidentEventVulnerability.vulnerabilitySensitivityLevel.sensitivityLevelName || (vrxEventKind == 'detection' && 'high') || 'informational'",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "critical": 5,
+        "high": 4,
+        "medium": 3,
+        "low": 2,
+        "none": 1,
+        "informational": 1,
+        "info": 1
+      },
+      "default": 0,
+      "required": true
+    },
+    {
+      "target": "normalized.severity",
+      "source": "incidentEventVulnerability.vulnerabilitySensitivityLevel.sensitivityLevelName || (vrxEventKind == 'detection' && 'high') || 'informational'",
+      "pre_cast": "lowercase",
+      "value_map": {
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "none": "Informational",
+        "informational": "Informational",
+        "info": "Informational"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.time",
+      "source": "vrxTime",
+      "type_cast": "iso_to_epoch",
+      "required": true
+    },
+    {
+      "target": "normalized.message",
+      "source": "join(' ', [incidentEventIncidentEventType, incidentEventVulnerability.vulnerabilityExternalReference.externalReferenceExternalId, incidentEventOrganizationPublisherProducts.organizationPublisherProductsProduct.productName, incidentEventEndpoint.endpointName][?@])",
+      "default": "Vicarius vRx event"
+    },
+    {
+      "target": "normalized.finding_info.uid",
+      "source": "vrxId",
+      "when": {
+        "exists": "(vrxEventKind == 'vulnerability' || vrxEventKind == 'detection') && 'y' || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.title",
+      "source": "join(' ', [incidentEventVulnerability.vulnerabilityExternalReference.externalReferenceExternalId, incidentEventVulnerability.vulnerabilitySummary || incidentEventIncidentEventType][?@])",
+      "default": "Vicarius vRx finding",
+      "when": {
+        "exists": "(vrxEventKind == 'vulnerability' || vrxEventKind == 'detection') && 'y' || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.desc",
+      "source": "incidentEventVulnerability.vulnerabilitySummary",
+      "when": {
+        "exists": "((vrxEventKind == 'vulnerability' || vrxEventKind == 'detection') && incidentEventVulnerability.vulnerabilitySummary) && 'y' || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.types",
+      "source": "[incidentEventIncidentEventType]",
+      "when": {
+        "exists": "((vrxEventKind == 'vulnerability' || vrxEventKind == 'detection') && incidentEventIncidentEventType) && 'y' || `null`"
+      }
+    },
+    {
+      "target": "normalized.finding_info.created_time",
+      "source": "vrxTime",
+      "type_cast": "iso_to_epoch",
+      "when": {
+        "exists": "((vrxEventKind == 'vulnerability' || vrxEventKind == 'detection') && vrxTime) && 'y' || `null`"
+      }
+    },
+    {
+      "_comment": "Um objeto vulnerability com o CVE e o CVSS v3 base que o vRx informa; sem CVE id, so o titulo (o OCSF pede um de advisory/cve/cwe).",
+      "target": "normalized.vulnerabilities",
+      "source": "[merge((incidentEventVulnerability.vulnerabilityExternalReference.externalReferenceExternalId && {cve: merge({uid: incidentEventVulnerability.vulnerabilityExternalReference.externalReferenceExternalId}, (incidentEventVulnerability.vulnerabilitySummary && {title: incidentEventVulnerability.vulnerabilitySummary}) || `{}`, (incidentEventVulnerability.vulnerabilityV3BaseScore != `null` && {cvss: [{version: '3', base_score: incidentEventVulnerability.vulnerabilityV3BaseScore, depth: 'Base'}]}) || `{}`)}) || `{}`, (incidentEventVulnerability.vulnerabilitySummary && {title: incidentEventVulnerability.vulnerabilitySummary, desc: incidentEventVulnerability.vulnerabilitySummary}) || `{}`, (incidentEventVulnerability.vulnerabilitySensitivityLevel.sensitivityLevelName && {severity: incidentEventVulnerability.vulnerabilitySensitivityLevel.sensitivityLevelName}) || `{}`, (vrxEventAction == 'mitigated' && {is_fix_available: `true`}) || `{}`)]",
+      "when": {
+        "exists": "(vrxEventKind == 'vulnerability' && incidentEventVulnerability) && 'y' || `null`"
+      }
+    },
+    {
+      "target": "normalized.device.hostname",
+      "source": "incidentEventEndpoint.endpointName",
+      "when": {
+        "exists": "incidentEventEndpoint.endpointName"
+      }
+    },
+    {
+      "target": "normalized.device.name",
+      "source": "incidentEventEndpoint.endpointName",
+      "when": {
+        "exists": "incidentEventEndpoint.endpointName"
+      }
+    },
+    {
+      "target": "normalized.device.uid",
+      "source": "incidentEventEndpoint.endpointHash || to_string(incidentEventEndpoint.endpointId)",
+      "when": {
+        "exists": "incidentEventEndpoint.endpointHash || incidentEventEndpoint.endpointId"
+      }
+    },
+    {
+      "target": "normalized.device.type_id",
+      "const": 0,
+      "when": {
+        "exists": "incidentEventEndpoint.endpointName || incidentEventEndpoint.endpointHash || incidentEventEndpoint.endpointId"
+      }
+    },
+    {
+      "target": "normalized.device.type",
+      "const": "Unknown",
+      "when": {
+        "exists": "incidentEventEndpoint.endpointName || incidentEventEndpoint.endpointHash || incidentEventEndpoint.endpointId"
+      }
+    },
+    {
+      "target": "normalized.observables",
+      "source": "[incidentEventEndpoint.endpointName && {name: 'device.hostname', type: 'Hostname', type_id: `1`, value: incidentEventEndpoint.endpointName}][?@]",
+      "when": {
+        "exists": "incidentEventEndpoint.endpointName"
+      }
+    },
+    {
+      "target": "normalized.metadata.version",
+      "const": "1.8.0"
+    },
+    {
+      "target": "normalized.metadata.product.name",
+      "const": "Vicarius vRx"
+    },
+    {
+      "target": "normalized.metadata.product.vendor_name",
+      "const": "Vicarius"
+    },
+    {
+      "target": "normalized.metadata.uid",
+      "source": "vrxId",
+      "required": true
+    },
+    {
+      "target": "normalized.metadata.log_name",
+      "const": "events"
+    },
+    {
+      "target": "normalized.metadata.event_code",
+      "source": "incidentEventIncidentEventType",
+      "when": {
+        "exists": "incidentEventIncidentEventType"
+      }
+    },
+    {
+      "target": "normalized.metadata.original_time",
+      "source": "to_string(analyticsEventCreatedAtNano)",
+      "when": {
+        "exists": "analyticsEventCreatedAtNano"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.event_type",
+      "source": "incidentEventIncidentEventType",
+      "when": {
+        "exists": "incidentEventIncidentEventType"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.event_kind",
+      "source": "vrxEventKind",
+      "when": {
+        "exists": "vrxEventKind"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.vulnerability_id",
+      "source": "incidentEventVulnerability.vulnerabilityId",
+      "when": {
+        "exists": "incidentEventVulnerability.vulnerabilityId"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.cvss_v3_exploitability",
+      "source": "incidentEventVulnerability.vulnerabilityV3ExploitabilityLevel",
+      "when": {
+        "exists": "(incidentEventVulnerability.vulnerabilityV3ExploitabilityLevel != `null`) && 'y' || `null`"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.product",
+      "source": "incidentEventOrganizationPublisherProducts.organizationPublisherProductsProduct.productName",
+      "when": {
+        "exists": "incidentEventOrganizationPublisherProducts.organizationPublisherProductsProduct.productName"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.publisher",
+      "source": "incidentEventOrganizationPublisherProducts.organizationPublisherProductsPublisher.publisherName",
+      "when": {
+        "exists": "incidentEventOrganizationPublisherProducts.organizationPublisherProductsPublisher.publisherName"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.organization",
+      "source": "incidentEventEndpoint.endpointOrganization.organizationName",
+      "when": {
+        "exists": "incidentEventEndpoint.endpointOrganization.organizationName"
+      }
+    },
+    {
+      "target": "normalized.unmapped.vicarius.endpoint_id",
+      "source": "incidentEventEndpoint.endpointId",
+      "when": {
+        "exists": "incidentEventEndpoint.endpointId"
+      }
+    }
+  ]
+}

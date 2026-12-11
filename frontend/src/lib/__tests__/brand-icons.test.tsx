@@ -95,6 +95,8 @@ const REQUIRED_IDS = [
   "cloudflare",
   // Kaspersky (XDR Expert e Security Center) via Simple Icons (#006D5C).
   "kaspersky",
+  // Vicarius vRx — símbolo do SVG oficial vendado em src/assets/vicarius.svg.
+  "vicarius",
 ] as const
 
 describe("BRAND_IDS", () => {
@@ -325,9 +327,10 @@ describe("Acessibilidade", () => {
 
 describe("Render padrão sem opts", () => {
   it("viewBox é '0 0 24 24' para marcas vetoriais não-locais (inline + Simple Icons)", () => {
-    // sophos usa o mark oficial (viewBox nativo 0 0 65 65) e crowdstrike é raster
-    // (<img>) — não se aplicam à convenção 24×24 dos demais (inline + Simple Icons).
-    const NON_24 = new Set(["sophos", "crowdstrike"])
+    // sophos usa o mark oficial (viewBox nativo 0 0 65 65); crowdstrike (PNG) e
+    // vicarius (SVG em src/assets) são <img> — não se aplicam à convenção 24×24 dos
+    // demais (inline + Simple Icons).
+    const NON_24 = new Set(["sophos", "crowdstrike", "vicarius"])
     for (const id of REQUIRED_IDS) {
       if (NON_24.has(id)) continue
       const { container } = renderNode(brandIconFor(id))

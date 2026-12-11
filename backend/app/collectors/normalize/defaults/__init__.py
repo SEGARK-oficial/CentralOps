@@ -95,6 +95,13 @@ DEFAULT_MAPPING_FILES = {
     # demais → Base Event, decidido por evento) e incidentes do KSC → Incident Finding.
     ("kaspersky_ksc", "kaspersky_ksc.event"): "kaspersky_ksc_event.json",
     ("kaspersky_ksc", "kaspersky_ksc.incident"): "kaspersky_ksc_incident.json",
+    # Vicarius vRx — External Data API: log de eventos (CVE → Vulnerability
+    # Finding; abuso de memória → Detection Finding; demais → Base Event),
+    # resultado das tarefas por ativo → Scheduled Job Activity e retrato do
+    # inventário → Device Inventory Info.
+    ("vicarius_vrx", "vicarius_vrx.event"): "vicarius_vrx_event.json",
+    ("vicarius_vrx", "vicarius_vrx.activity"): "vicarius_vrx_activity.json",
+    ("vicarius_vrx", "vicarius_vrx.asset"): "vicarius_vrx_asset.json",
     # Google Workspace: Reports API (login → Authentication; admin/contas →
     # Account Change; resto → API Activity) e Alert Center → Detection Finding.
     ("google_workspace", "google_workspace.activity"): "google_workspace_activity.json",

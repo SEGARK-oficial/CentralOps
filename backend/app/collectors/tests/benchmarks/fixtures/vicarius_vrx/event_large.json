@@ -1,0 +1,46 @@
+{
+  "_id": "ie-00000003",
+  "incidentEventIncidentEventType": "DetectedVulnerability",
+  "analyticsEventCreatedAtNano": 1796112000000000000,
+  "analyticsEventCreatedAt": 1796112000000,
+  "analyticsEventUpdatedAt": 1796112000000,
+  "incidentEventEndpoint": {
+    "endpointId": 525003,
+    "endpointName": "SRV-APP03",
+    "endpointHash": "9f3c0003e1b2a7d4c6f800003",
+    "endpointOrganization": {
+      "organizationName": "corpnet"
+    },
+    "endpointOperatingSystem": {
+      "operatingSystemName": "Windows Server 2022 Standard",
+      "operatingSystemOperatingSystemFamily": {
+        "operatingSystemFamilyName": "Windows"
+      }
+    }
+  },
+  "incidentEventVulnerability": {
+    "vulnerabilityId": 880003,
+    "vulnerabilitySummary": "OS command injection in the GlobalProtect feature allows remote code executionOS command injection in the GlobalProtect feature allows remote code executionOS command injection in the GlobalProtect feature allows remote code executionOS command injection in the GlobalProtect feature allows remote code executionOS command injection in the GlobalProtect feature allows remote code executionOS command injection in the GlobalProtect feature allows remote code execution",
+    "vulnerabilityV3ExploitabilityLevel": 3.9,
+    "vulnerabilitySensitivityLevel": {
+      "sensitivityLevelName": "Critical"
+    },
+    "vulnerabilityExternalReference": {
+      "externalReferenceExternalId": "CVE-2024-3400"
+    },
+    "vulnerabilityV3BaseScore": 10.0
+  },
+  "incidentEventOrganizationPublisherProducts": {
+    "organizationPublisherProductsProduct": {
+      "productName": "GlobalProtect"
+    },
+    "organizationPublisherProductsPublisher": {
+      "publisherName": "Palo Alto Networks"
+    }
+  },
+  "vrxId": "ie-00000003",
+  "vrxTime": "2026-12-01T08:00:00Z",
+  "vrxEventKind": "vulnerability",
+  "vrxEventAction": "detected",
+  "vrxOsFamily": "windows"
+}

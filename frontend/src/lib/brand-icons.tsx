@@ -41,6 +41,9 @@ import { iconFor } from "./icons"
 // CrowdStrike é o único asset vendado localmente: o Simple Icons não carrega a
 // marca (restrição de trademark) e o logo oficial é fornecido como PNG (raster).
 import crowdstrikePng from "@/assets/crowdstrike.png"
+// Vicarius: o símbolo (lobo no círculo) do SVG oficial, sem o logotipo escrito
+// (ilegível a 28 px), com cores fixas — currentColor não herda dentro de <img>.
+import vicariusSvg from "@/assets/vicarius.svg"
 
 // ── Shared SVG wrapper type ───────────────────────────────────────────────────
 
@@ -700,6 +703,7 @@ export const BRAND_IDS: ReadonlySet<string> = new Set([
   "microsoft365",
   "cloudflare",
   "kaspersky",
+  "vicarius",
 ])
 
 // ── Renderer map ──────────────────────────────────────────────────────────────
@@ -736,8 +740,8 @@ const BRAND_RENDERERS: Record<string, BrandRenderer> = {
   microsoft365: (s, c) => <Microsoft365Icon size={s} className={c} />,
 }
 
-// ── Tier 1: marca vendada localmente (raster) ─────────────────────────────────
-// Apenas a CrowdStrike: PNG → <img>, dimensionado + aria-hidden como os demais.
+// ── Tier 1: marca vendada localmente (arquivo em src/assets) ──────────────────
+// CrowdStrike (PNG) e Vicarius (SVG): <img>, dimensionado + aria-hidden como os demais.
 
 function rasterMark(src: string): BrandRenderer {
   return (s, c) => (
@@ -756,6 +760,7 @@ function rasterMark(src: string): BrandRenderer {
 
 const LOCAL_MARKS: Record<string, BrandRenderer> = {
   crowdstrike: rasterMark(crowdstrikePng),
+  vicarius: rasterMark(vicariusSvg),
 }
 
 // ── Tier 2: Simple Icons (react-icons/si) ─────────────────────────────────────
