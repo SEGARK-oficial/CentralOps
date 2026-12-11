@@ -16,14 +16,38 @@ Ambos aplicam os mesmos defaults:
 
 Não use este módulo em caminhos frios (admin, migrations) — stdlib json é
 suficiente fora do hot path.
+
+**orjson vulnerável é recusado (dez/2026).** Até a 3.13.0 o ``orjson.dumps()``
+compacto pode escrever ``]`` além do buffer ao fechar arrays aninhados
+(CVE-2026-120506 / PYSEC-2026-4406, heap corruption) — exatamente o uso daqui,
+com dado de vendor. A dependência saiu do requirements; se o orjson aparecer no
+ambiente mesmo assim (instalação manual, dependência transitiva futura) numa
+versão ``<= _ORJSON_LAST_AFFECTED``, este módulo o ignora e usa a stdlib.
 """
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Tuple
+
+#: Última versão afetada pelas advisories de dez/2026 (PYSEC-2026-4403/4405/4406).
+_ORJSON_LAST_AFFECTED: Tuple[int, int, int] = (3, 13, 0)
+
+
+def _version_tuple(raw: str) -> Tuple[int, int, int]:
+    """``"3.13.0"`` → ``(3, 13, 0)``; sufixo (``rc1``) e partes ausentes viram 0."""
+    match = re.match(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", raw or "")
+    if match is None:
+        return (0, 0, 0)
+    major, minor, patch = (int(g or 0) for g in match.groups())
+    return (major, minor, patch)
+
 
 try:
     import orjson as _orjson
+
+    if _version_tuple(getattr(_orjson, "__version__", "0")) <= _ORJSON_LAST_AFFECTED:
+        raise ImportError(f"orjson {_orjson.__version__} vulnerável (CVE-2026-120506) — usando a stdlib")
 
     # orjson usa flags em vez de keyword args.
     # OPT_NON_STR_KEYS: permite chaves não-string (robustez).

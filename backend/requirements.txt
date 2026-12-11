@@ -77,7 +77,12 @@ maxminddb==2.8.2  # FLOOR: >=2.6 — leitor .mmdb do enricher geoip (GeoIP/ASN l
 # um bump que quebre o servidor quebra o teste antes de chegar na imagem.
 mcp==2.2.0  # FLOOR: >=2.2.0 — API 2.x (on_list_tools/on_call_tool, ServerRequestContext.request)
 jmespath==1.1.0  # FLOOR: >=1.0 — DSL de mapping no normalize/engine
-orjson==3.11.9   # FLOOR: >=3.9 — serialização JSON de alta performance no hot path
+# orjson REMOVIDO (dez/2026): CVE-2026-120506 / PYSEC-2026-4406 (heap overflow no
+# dumps() compacto com arrays aninhados — o uso do hot path, com dado de vendor),
+# PYSEC-2026-4403 e -4405 (loads). Todas as versões até a 3.13.0 afetadas, sem
+# correção publicada. O _fastjson cai no json da stdlib (mesmo wire) e RECUSA
+# orjson <= 3.13.0 mesmo se aparecer no ambiente. Para voltar: versão corrigida
+# aqui + no lock + subir _ORJSON_LAST_AFFECTED só se a nova também for afetada.
 # OTel tracing distribuído  é OPCIONAL e gated por OTEL_ENABLED.
 # Fora da imagem base (deploy leve). Para ligar o tracing:
 # pip install -r requirements-otel.txt
