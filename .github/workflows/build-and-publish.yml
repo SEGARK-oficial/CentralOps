@@ -203,7 +203,21 @@ jobs:
 
       - name: Sign image (keyless)
         shell: bash
-        run: cosign sign --yes "${{ steps.img.outputs.ref }}@${{ steps.build.outputs.digest }}"
+        run: |
+          # cosign sign com novas tentativas: o Rekor público (rekor.sigstore.dev)
+          # devolve 500 intermitente em incidentes que duram horas (11/dez/2026: os
+          # releases 2.25.0 e 2.25.1 ficaram vermelhos só por isso) e o cosign não tem
+          # flag de retry. Cada tentativa usa chave efêmera nova ⇒ entrada nova no Rekor
+          # (sem 409). 5 tentativas, esperas de 20/40/60/80 s: ~3,5 min por imagem.
+          sign_retry() {
+            local ref="$1" n=1
+            until cosign sign --yes "$ref"; do
+              if [ "$n" -ge 5 ]; then echo "::error::cosign sign falhou 5 vezes: $ref"; return 1; fi
+              echo "::warning::cosign sign falhou (tentativa $n/5) — nova em $((n * 20))s"
+              sleep $((n * 20)); n=$((n + 1))
+            done
+          }
+          sign_retry "${{ steps.img.outputs.ref }}@${{ steps.build.outputs.digest }}"
 
       # scan de vulnerabilidades da IMAGEM (não só deps — isso já é
       # feito por pip-audit em security.yml). Saída em TABELA no log do job
