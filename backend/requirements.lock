@@ -124,8 +124,6 @@ multidict==6.9.1
     #   yarl
 opentelemetry-api==1.45.2
     # via mcp
-orjson==3.11.9
-    # via -r requirements.txt
 packaging==26.2
     # via
     #   aiokafka

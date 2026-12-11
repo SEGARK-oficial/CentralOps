@@ -138,9 +138,51 @@ def test_reduction_boundary_conditions(raw, specs_dsl, expected_none) -> None:
 # ── 2. _fastjson: wire bytes idênticos ao stdlib json ────────────────────────
 
 
-def test_fastjson_using_orjson() -> None:
-    """orjson deve estar instalado no venv (requirements.txt inclui orjson>=3.9)."""
-    assert _USING_ORJSON is True, "orjson não instalado — verifique requirements.txt"
+def test_fastjson_never_uses_a_vulnerable_orjson() -> None:
+    """orjson só é usado numa versão POSTERIOR à última afetada (CVE-2026-120506).
+
+    Até a 3.13.0 o ``dumps()`` compacto corrompe o heap com arrays aninhados; a
+    dependência saiu do requirements e o _fastjson recusa a versão vulnerável
+    mesmo se ela estiver instalada. Sem orjson, a stdlib serve o mesmo wire.
+    """
+    from backend.app.collectors.output import _fastjson
+
+    if _USING_ORJSON:
+        installed = _fastjson._version_tuple(_fastjson._orjson.__version__)
+        assert installed > _fastjson._ORJSON_LAST_AFFECTED, f"orjson {installed} vulnerável em uso"
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [("3.13.0", (3, 13, 0)), ("3.11.9", (3, 11, 9)), ("3.14", (3, 14, 0)), ("4.0.0rc1", (4, 0, 0)), ("", (0, 0, 0)), ("x", (0, 0, 0))],
+)
+def test_orjson_version_parse(raw: str, expected: tuple) -> None:
+    from backend.app.collectors.output._fastjson import _version_tuple
+
+    assert _version_tuple(raw) == expected
+
+
+@pytest.mark.source_only  # importlib.reload não recarrega o .so da imagem compilada
+def test_vulnerable_orjson_installed_is_refused(monkeypatch) -> None:
+    """Um orjson <= 3.13.0 no ambiente NÃO é usado: o módulo cai na stdlib."""
+    import importlib
+    import sys
+    import types
+
+    fake = types.ModuleType("orjson")
+    fake.__version__ = "3.13.0"
+    fake.OPT_NON_STR_KEYS = fake.OPT_PASSTHROUGH_DATETIME = 0
+    fake.dumps = lambda *a, **k: (_ for _ in ()).throw(AssertionError("orjson vulnerável chamado"))
+    monkeypatch.setitem(sys.modules, "orjson", fake)
+    from backend.app.collectors.output import _fastjson
+
+    reloaded = importlib.reload(_fastjson)
+    try:
+        assert reloaded._USING_ORJSON is False
+        assert reloaded.dumps_str({"a": [[1, [2]]]}) == '{"a":[[1,[2]]]}'
+    finally:
+        monkeypatch.delitem(sys.modules, "orjson")
+        importlib.reload(_fastjson)
 
 
 @pytest.mark.parametrize("obj", [
