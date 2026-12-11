@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.25.1](https://github.com/SEGARK-oficial/CentralOps/compare/v2.25.0...v2.25.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **security:** remove o orjson vulnerável (CVE-2026-120506) do hot path ([77bcb25](https://github.com/SEGARK-oficial/CentralOps/commit/77bcb2561524ea2d1fc2d10cc051e2d95a530232))
+* **security:** remove o orjson vulnerável (CVE-2026-120506) do hot path ([676f52b](https://github.com/SEGARK-oficial/CentralOps/commit/676f52b8fbf27996a30ecbae2297724770d6868e))
+
 ## [2.25.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.24.0...v2.25.0) (2026-12-11)
 
 
