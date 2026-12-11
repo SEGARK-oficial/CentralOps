@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.25.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.24.0...v2.25.0) (2026-12-11)
+
+
+### Features
+
+* **collectors:** coletor Vicarius vRx (eventos de CVE, tarefas de patch e inventário) ([d63a86d](https://github.com/SEGARK-oficial/CentralOps/commit/d63a86dc8a7dbe7b9534c409dc426137a4601a9c))
+* **collectors:** coletor Vicarius vRx (eventos de CVE, tarefas de patch e inventário) ([da961c9](https://github.com/SEGARK-oficial/CentralOps/commit/da961c9ec2b1cbceeee3ac28cca29fa409c38f06))
+* **frontend:** logo da Vicarius vendado como SVG em src/assets ([f8b4fe1](https://github.com/SEGARK-oficial/CentralOps/commit/f8b4fe1f74b6e58b19b0794031bccf290ae2a0b8))
+
 ## [2.24.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.23.0...v2.24.0) (2026-12-10)
 
 
