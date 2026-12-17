@@ -215,7 +215,7 @@ def test_read_window_total_strict_matches_read_window_total_when_healthy() -> No
 
 def test_read_window_total_strict_propagates_redis_failure() -> None:
     class _Boom:
-        def hgetall(self, *_a: object) -> None:
+        def hmget(self, *_a: object) -> None:
             raise RuntimeError("redis down")
 
     with patch.object(obs, "_redis", return_value=_Boom()):
@@ -228,7 +228,7 @@ def test_read_window_total_swallows_the_same_failure_strict_propagates() -> None
     continua devolvendo 0.0 (ambíguo com "sem dado"); ``_strict`` propaga —
     é exatamente essa distinção que o chamador (UI de disparos) precisa."""
     class _Boom:
-        def hgetall(self, *_a: object) -> None:
+        def hmget(self, *_a: object) -> None:
             raise RuntimeError("redis down")
 
     with patch.object(obs, "_redis", return_value=_Boom()):
@@ -243,6 +243,9 @@ def test_best_effort_never_raises() -> None:
             raise RuntimeError("redis down")
 
         def hgetall(self, *_):
+            raise RuntimeError("redis down")
+
+        def hmget(self, *_):
             raise RuntimeError("redis down")
 
         def hset(self, *_):
