@@ -6,8 +6,12 @@ A criação retorna ``(raw_token, ApiToken)`` — o ``raw_token`` plaintext
 Lookup performante:
   1. Header ``Authorization: Bearer copsk_<...>``
   2. Extrai ``token_prefix`` (12 chars) e procura linha única no DB.
-  3. ``argon2.verify(stored_hash, raw)`` — único custo Argon2 por request.
-  4. Atualiza ``last_used_at`` / ``last_used_ip`` / ``use_count`` (best-effort).
+  3. Confere revogação / expiração / dono ativo NA LINHA, a cada request.
+  4. ``argon2.verify(stored_hash, raw)`` — pago uma vez por token por processo
+     a cada ``PAT_VERIFY_CACHE_TTL_SECONDS``; no intervalo, o resultado POSITIVO
+     fica num cache em memória (ver ``_token_matches``). No máximo
+     ``PAT_VERIFY_MAX_CONCURRENCY`` verificações rodam ao mesmo tempo.
+  5. Atualiza ``last_used_at`` / ``last_used_ip`` / ``use_count`` (best-effort).
 
 Decisões (herdadas da comparação com o token do Threat Intel legado, hoje removido):
   - Argon2id (não sha256) — PATs têm acesso ao app inteiro, alvo de alto valor.
@@ -27,12 +31,19 @@ Decisões (herdadas da comparação com o token do Threat Intel legado, hoje rem
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import logging
 import secrets
+import threading
+import time
+from collections import OrderedDict
+from contextlib import contextmanager
 from datetime import datetime
-from typing import Iterable
+from typing import Iterable, Iterator
 
+from ..core.config import settings
 from ..core.datetime_utils import ensure_naive_utc
 
 from argon2 import PasswordHasher
@@ -45,8 +56,16 @@ logger = logging.getLogger(__name__)
 
 
 # Argon2 PasswordHasher singleton — reutiliza configurações entre requests.
-# Defaults da lib argon2-cffi (~50ms): time_cost=2, memory_cost=64MB,
-# parallelism=8 — suficiente para PATs (não é hot-path de password login).
+# Parâmetros = defaults da lib argon2-cffi (memory_cost de 64 MiB); eles e o
+# formato do hash gravado NÃO mudam aqui.
+#
+# A verificação É hot path: roda em toda request autenticada por PAT (REST e
+# borda do MCP), e cada chamada aloca os 64 MiB do Argon2 enquanto dura. Medido
+# numa instalação de produção: +64 MiB de memória anônima por request com PAT,
+# N requests simultâneas empilhando N × 64 MiB num container de 1 GiB — a API
+# foi morta por OOM. Daí as duas contenções abaixo: o cache de verificações
+# positivas (tira o Argon2 da request repetida) e o semáforo (limita quantas
+# alocações coexistem quando o cache não ajuda).
 _PASSWORD_HASHER = PasswordHasher()
 
 
@@ -61,6 +80,59 @@ _TOKEN_RANDOM_BYTES = 32
 # (6 chars) + 6 chars do random — o suficiente pra UI mostrar "copsk_aB3xK7..."
 # e para fazer lookup determinístico antes do Argon2.verify.
 _TOKEN_PREFIX_LENGTH = 12
+
+
+# ── Concorrência do Argon2 ───────────────────────────────────────────────
+
+
+def _build_argon2_semaphore() -> threading.BoundedSemaphore:
+    """Semáforo de processo: quantas operações Argon2 coexistem.
+
+    Lido de ``PAT_VERIFY_MAX_CONCURRENCY`` UMA vez, no import. Valor inválido ou
+    menor que 1 vira 1 — zero travaria toda autenticação por PAT, e um knob de
+    memória não pode virar indisponibilidade.
+    """
+    try:
+        limit = int(getattr(settings, "PAT_VERIFY_MAX_CONCURRENCY", 2))
+    except (TypeError, ValueError):
+        limit = 2
+    return threading.BoundedSemaphore(max(1, limit))
+
+
+# Teto de memória do Argon2 neste processo ≈ limite × 64 MiB. É POR PROCESSO:
+# com N workers da API, o teto do container é N × limite × 64 MiB.
+_ARGON2_SEMAPHORE = _build_argon2_semaphore()
+
+
+def _on_event_loop() -> bool:
+    """Esta thread está rodando um event loop asyncio agora?"""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+@contextmanager
+def _argon2_slot() -> Iterator[None]:
+    """Segura uma vaga do semáforo pelo tempo de UMA operação Argon2.
+
+    Os chamadores de hoje rodam no threadpool (``get_current_user`` é
+    dependência síncrona; o gateway MCP usa ``run_in_threadpool``), então a
+    espera pela vaga bloqueia só a thread da request — é exatamente o
+    enfileiramento que se quer.
+
+    Se algum chamador vier a rodar DIRETO no event loop, a espera não pode
+    bloquear o loop: ali a vaga é tentada sem esperar e, não havendo, a operação
+    segue mesmo assim. Continua limitado — um loop executa uma operação síncrona
+    por vez, então o pior caso passa a ser ``limite + 1`` por loop.
+    """
+    acquired = _ARGON2_SEMAPHORE.acquire(blocking=not _on_event_loop())
+    try:
+        yield
+    finally:
+        if acquired:
+            _ARGON2_SEMAPHORE.release()
 
 
 # ── Geração / verificação de tokens raw ──────────────────────────────────
@@ -78,19 +150,136 @@ def _extract_prefix(raw_token: str) -> str:
 
 
 def _hash_token(raw_token: str) -> str:
-    """Aplica Argon2id ao raw token — retorna a string self-described."""
-    return _PASSWORD_HASHER.hash(raw_token)
+    """Aplica Argon2id ao raw token — retorna a string self-described.
+
+    Sob o mesmo semáforo da verificação: criar token aloca a mesma memória.
+    """
+    with _argon2_slot():
+        return _PASSWORD_HASHER.hash(raw_token)
 
 
 def _verify_token_hash(stored_hash: str, raw_token: str) -> bool:
-    """``argon2.verify`` com tratamento explícito dos exceptions."""
+    """``argon2.verify`` com tratamento explícito dos exceptions.
+
+    É a ÚNICA porta para o Argon2 de verificação, e passa pelo semáforo de
+    processo (ver ``_argon2_slot``)."""
+    with _argon2_slot():
+        try:
+            return _PASSWORD_HASHER.verify(stored_hash, raw_token)
+        except (VerifyMismatchError, InvalidHashError):
+            return False
+        except Exception as exc:  # pragma: no cover — defesa em profundidade
+            logger.warning("Erro inesperado ao verificar token: %s", exc)
+            return False
+
+
+# ── Cache de verificações POSITIVAS ──────────────────────────────────────
+#
+# sha256(raw_token) → (id da linha, ``token_hash`` contra o qual verificou,
+# instante monotônico da verificação). O que ele guarda é só "este raw token já
+# passou no Argon2 contra ESTE hash desta linha" — nada sobre o token estar
+# válido AGORA. Revogação, expiração e dono ativo são lidos da linha a cada
+# request, com ou sem acerto no cache (ver ``ApiTokenService.resolve_bearer``).
+#
+# * A chave é o SHA-256 do raw token, nunca o raw token: um dump de memória ou
+#   um log acidental do dict não entrega credencial utilizável. SHA-256 simples
+#   basta porque o raw token tem 256 bits de entropia — não há o que adivinhar.
+# * Falha NUNCA entra: token errado paga o Argon2 (e a fila do semáforo) toda
+#   vez, que é o custo que protege contra tentativa por força bruta.
+# * O acerto só vale se o ``token_hash`` ATUAL da linha for o mesmo que foi
+#   verificado: hash trocado (rotação) ou linha diferente ⇒ Argon2 de novo.
+# * TTL absoluto (não renova no acerto): cada token volta a passar pelo Argon2
+#   pelo menos uma vez por TTL em cada processo.
+# * É por processo. Réplicas não compartilham nada — e não precisam, porque
+#   nenhuma decisão de validade mora aqui.
+
+_VERIFY_CACHE_MAX_ENTRIES = 1024
+_verify_cache: "OrderedDict[str, tuple[int, str, float]]" = OrderedDict()
+_verify_cache_lock = threading.Lock()
+
+
+def _monotonic() -> float:
+    """Relógio do cache. Função própria para o teste poder avançar o tempo."""
+    return time.monotonic()
+
+
+def _verify_cache_ttl() -> float:
+    """TTL do cache em segundos, lido a cada chamada. ``0`` desliga o cache.
+
+    Valor ilegível também desliga: na dúvida, paga-se o Argon2.
+    """
     try:
-        return _PASSWORD_HASHER.verify(stored_hash, raw_token)
-    except (VerifyMismatchError, InvalidHashError):
+        return max(0.0, float(getattr(settings, "PAT_VERIFY_CACHE_TTL_SECONDS", 60)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _raw_token_digest(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _verify_cache_hit(digest: str, token_id: int, stored_hash: str, ttl: float) -> bool:
+    """Há verificação positiva VIGENTE para este token contra este hash?"""
+    now = _monotonic()
+    with _verify_cache_lock:
+        entry = _verify_cache.get(digest)
+        if entry is None:
+            return False
+        cached_id, cached_hash, verified_at = entry
+        if (
+            (now - verified_at) >= ttl
+            or cached_id != token_id
+            or cached_hash != stored_hash
+        ):
+            # Vencida, ou verificada contra outra linha/outro hash: não serve
+            # mais para nada. Sai agora em vez de esperar o LRU.
+            del _verify_cache[digest]
+            return False
+        _verify_cache.move_to_end(digest)
+        return True
+
+
+def _verify_cache_store(digest: str, token_id: int, stored_hash: str) -> None:
+    with _verify_cache_lock:
+        _verify_cache[digest] = (token_id, stored_hash, _monotonic())
+        _verify_cache.move_to_end(digest)
+        while len(_verify_cache) > _VERIFY_CACHE_MAX_ENTRIES:
+            _verify_cache.popitem(last=False)
+
+
+def clear_verify_cache(token_id: int | None = None) -> None:
+    """Esquece verificações em cache — todas, ou só as do ``token_id`` dado.
+
+    Chamado na revogação (neste processo) e pelos testes. É higiene, não a
+    garantia: a garantia de que um token revogado não entra é a leitura da linha
+    a cada request, que vale também nas réplicas que este processo não alcança.
+    """
+    with _verify_cache_lock:
+        if token_id is None:
+            _verify_cache.clear()
+            return
+        for digest in [d for d, entry in _verify_cache.items() if entry[0] == token_id]:
+            del _verify_cache[digest]
+
+
+def _token_matches(candidate: models.ApiToken, raw_token: str) -> bool:
+    """O ``raw_token`` confere com o hash gravado na linha ``candidate``?
+
+    Acerto no cache pula APENAS o Argon2. Quem chama já conferiu, na linha
+    recém-lida, tudo que decide validade.
+    """
+    stored_hash = candidate.token_hash
+    ttl = _verify_cache_ttl()
+    if ttl <= 0:
+        return _verify_token_hash(stored_hash, raw_token)
+
+    digest = _raw_token_digest(raw_token)
+    if _verify_cache_hit(digest, candidate.id, stored_hash, ttl):
+        return True
+    if not _verify_token_hash(stored_hash, raw_token):
         return False
-    except Exception as exc:  # pragma: no cover — defesa em profundidade
-        logger.warning("Erro inesperado ao verificar token: %s", exc)
-        return False
+    _verify_cache_store(digest, candidate.id, stored_hash)
+    return True
 
 
 # ── Helpers de scope (Fase 2) ────────────────────────────────────────────
@@ -221,6 +410,9 @@ class ApiTokenRepository:
             token.revoked_at = datetime.utcnow()
             self.db.commit()
             self.db.refresh(token)
+        # Higiene: a verificação em cache deste token não serve mais. Quem barra
+        # o token revogado é a checagem de ``revoked_at`` em ``resolve_bearer``.
+        clear_verify_cache(token.id)
         return token
 
     def revoke_all_for_user(self, user_id: int) -> int:
@@ -243,6 +435,9 @@ class ApiTokenRepository:
         )
         result = self.db.execute(stmt)
         self.db.commit()
+        # UPDATE em massa não devolve os ids: esvazia o cache inteiro. O custo é
+        # um Argon2 a mais por token ativo deste processo.
+        clear_verify_cache()
         return int(result.rowcount or 0)
 
     def record_usage(
@@ -440,6 +635,11 @@ class ApiTokenService:
         que a verificação seja idempotente em testes.
 
         Fase 2: tokens de SA também precisam que o SA esteja ``is_active``.
+
+        A linha é lida e TODAS as checagens abaixo rodam a cada chamada; só o
+        Argon2 do último passo pode ser poupado pelo cache de verificações
+        positivas (ver ``_token_matches``). Token revogado, expirado ou de SA
+        inativo é recusado mesmo com verificação em cache.
         """
         if not raw_token or not raw_token.startswith(TOKEN_RAW_PREFIX):
             return None
@@ -461,7 +661,7 @@ class ApiTokenService:
             if sa is None or not sa.is_active:
                 return None
 
-        if not _verify_token_hash(candidate.token_hash, raw_token):
+        if not _token_matches(candidate, raw_token):
             return None
 
         return candidate
@@ -482,6 +682,7 @@ __all__: Iterable[str] = (
     "ApiTokenRepository",
     "ApiTokenService",
     "TOKEN_RAW_PREFIX",
+    "clear_verify_cache",
     "parse_scopes",
     "serialize_scopes",
     "validate_scopes",

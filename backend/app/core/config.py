@@ -89,6 +89,23 @@ class Settings(BaseSettings):
     AUTH_FAILURE_LIMIT: int = 5
     AUTH_FAILURE_WINDOW_SECONDS: int = 300
     AUTH_LOCKOUT_SECONDS: int = 300
+    # ── Verificação de PAT (Argon2id) ──
+    # Cada ``argon2.verify`` aloca 64 MiB enquanto dura, e roda em toda request
+    # autenticada por PAT (REST e borda do MCP). Sem contenção, N requests
+    # simultâneas empilham N × 64 MiB — foi o que matou a API por OOM num
+    # container de 1 GiB. Dois freios, ambos POR PROCESSO da API:
+    #
+    # Quantas operações Argon2 coexistem. Teto de memória ≈ valor × 64 MiB por
+    # processo; as demais requests esperam a vez (na thread delas, nunca no
+    # event loop). Lido no boot; menor que 1 vira 1.
+    PAT_VERIFY_MAX_CONCURRENCY: int = 2
+    # Por quanto tempo (s) uma verificação POSITIVA vale em memória, para a
+    # request repetida não pagar o Argon2 de novo. O cache NÃO decide validade:
+    # a linha do token é relida e revogação/expiração/dono ativo são conferidos
+    # a cada request, e o acerto só vale contra o mesmo ``token_hash``. Falha
+    # nunca é guardada. 0 desliga o cache (todo request paga o Argon2, ainda sob
+    # o limite de concorrência acima).
+    PAT_VERIFY_CACHE_TTL_SECONDS: int = 60
     AUDIT_LOG_RETENTION_DAYS: int = 90
     OUTBOUND_URL_ALLOWED_HOSTS: str = ""
     OUTBOUND_URL_ALLOWED_CIDRS: str = ""
