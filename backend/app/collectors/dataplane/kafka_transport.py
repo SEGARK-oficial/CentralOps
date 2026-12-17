@@ -978,6 +978,35 @@ async def run_dispatch_consumer(stop_event: Optional[threading.Event] = None) ->
     max_inflight = max(1, int(settings.KAFKA_DISPATCH_MAX_INFLIGHT))
     per_dest = max(1, int(settings.KAFKA_DISPATCH_INFLIGHT_PER_DEST))
     slow_after = float(settings.KAFKA_DISPATCH_SLOW_PARK_SECONDS)
+    #: Lotes do caminho direto vivos por destino (esperando a vez ou em voo).
+    #: Com o destino marcado lento, só o que EXCEDE a concorrência dele estaciona
+    #: na busca: a marca existe para o lote não esperar a vez ocupando vaga do
+    #: teto global, e com vaga livre no destino não há espera nenhuma.
+    #: Estacionar TUDO pelo HOLD inteiro desviava um destino saudável (marcado
+    #: por uma travada local de segundos) do caminho de ``per_dest`` em paralelo
+    #: para o drenador, que entrega um lote por partição de cada vez: o
+    #: estacionado crescia mais rápido do que saía.
+    dest_active: Dict[str, int] = {}
+    park_only_excess = bool(settings.KAFKA_DISPATCH_SLOW_PARK_ONLY_EXCESS)
+    #: Destino marcado só usa o caminho direto enquanto sobra metade do teto
+    #: global: vários destinos lentos juntos não tiram as vagas dos saudáveis.
+    marked_headroom = max(1, max_inflight // 2)
+
+    def _parks_at_fetch(dest_id: str) -> bool:
+        """O lote deste destino estaciona já na busca? Só com o destino marcado
+        lento E sem vaga livre nele (ou sem folga no teto global)."""
+        if slow_until.get(dest_id, 0.0) <= time.monotonic():
+            return False
+        if not park_only_excess:
+            return True
+        return dest_active.get(dest_id, 0) >= per_dest or len(inflight) >= marked_headroom
+
+    def _direct_done(dest_id: str) -> None:
+        left = dest_active.get(dest_id, 0) - 1
+        if left > 0:
+            dest_active[dest_id] = left
+        else:
+            dest_active.pop(dest_id, None)
 
     async def _sleep(delay: float) -> None:
         """Espera interrompível pelo ``stop_event`` (o drain não espera backoff),
@@ -1008,7 +1037,8 @@ async def run_dispatch_consumer(stop_event: Optional[threading.Event] = None) ->
                 outcome = "parked_slow_wait"
                 # Marca pelo ciclo do estacionamento (não por uma janela de
                 # espera): o drenador entrega o atrasado no ritmo do destino, e o
-                # caminho principal só volta a tentar depois disso.
+                # caminho principal só aceita o que couber nas vagas do destino
+                # (``_parks_at_fetch``): o excedente estaciona já na busca.
                 slow_until[dest_id] = time.monotonic() + max(
                     slow_after, float(settings.KAFKA_PARKED_HOLD_SECONDS)
                 )
@@ -1268,8 +1298,9 @@ async def run_dispatch_consumer(stop_event: Optional[threading.Event] = None) ->
                 task.add_done_callback(inflight.discard)
                 continue
 
-            if slow_until.get(dest_id, 0.0) > time.monotonic():
-                # Destino marcado lento: estaciona sem entrar na fila dele.
+            if _parks_at_fetch(dest_id):
+                # Destino marcado lento e sem vaga livre nele: estaciona sem
+                # entrar na fila dele.
                 if await _park(msg.value, dest_id, "slow"):
                     metrics.DATAPLANE_CONSUMED.labels(outcome="parked_slow").inc()
                     tracker.done(tp, msg.offset)
@@ -1280,9 +1311,11 @@ async def run_dispatch_consumer(stop_event: Optional[threading.Event] = None) ->
                     tracker.forget(tp, msg.offset)
                     await _sleep(_DLQ_FAILURE_BACKOFF_S)
                 continue
+            dest_active[dest_id] = dest_active.get(dest_id, 0) + 1
             task = asyncio.create_task(_deliver(tp, msg, dest_id, batch, payload))
             inflight.add(task)
             task.add_done_callback(inflight.discard)
+            task.add_done_callback(lambda _t, _dest=dest_id: _direct_done(_dest))
         # Drain: termina (ou abandona, se for stop) o que está em voo e commita.
         if inflight:
             await asyncio.gather(*list(inflight), return_exceptions=True)

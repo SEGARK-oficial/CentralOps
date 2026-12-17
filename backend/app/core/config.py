@@ -338,6 +338,18 @@ class Settings(BaseSettings):
     KAFKA_DISPATCH_MAX_INFLIGHT: int = 32
     KAFKA_DISPATCH_INFLIGHT_PER_DEST: int = 4
     KAFKA_DISPATCH_SLOW_PARK_SECONDS: float = 5.0
+    # Destino marcado lento: só estaciona na busca o lote que EXCEDE a
+    # concorrência do próprio destino (``KAFKA_DISPATCH_INFLIGHT_PER_DEST``).
+    # Antes, a marca mandava TODO lote do destino ao estacionamento pelo HOLD
+    # inteiro, e o drenador entrega um lote por partição de cada vez: numa
+    # instalação de produção, uma travada local de segundos marcava um destino
+    # saudável e desviava o tráfego dele de um caminho de 4 em paralelo para um
+    # de 1 — o estacionado crescia sem o destino ter problema nenhum. Com vaga
+    # livre no destino o lote segue direto; sem vaga, estaciona na busca como
+    # antes (não ocupa vaga do teto global esperando). Destino marcado só usa o
+    # caminho direto enquanto sobra metade de ``KAFKA_DISPATCH_MAX_INFLIGHT``.
+    # False = tudo estaciona enquanto durar a marca (comportamento anterior).
+    KAFKA_DISPATCH_SLOW_PARK_ONLY_EXCESS: bool = True
     KAFKA_PARKED_TOPIC: str = "deliver.parked"
     KAFKA_PARKED_PARTITIONS: int = 32
     KAFKA_PARKED_RETENTION_MS: int = 7 * 24 * 3600 * 1000
