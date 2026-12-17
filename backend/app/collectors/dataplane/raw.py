@@ -149,9 +149,10 @@ def _ensure_raw_topic() -> None:
     global _raw_topic_ready
     if _raw_topic_ready:
         return
-    from .kafka_transport import _ensure_topic, _producer_thread
+    from .kafka_transport import _ensure_topic, _producer_thread, topic_size_configs
 
     configs = {"retention.ms": str(int(settings.KAFKA_RAW_RETENTION_MS))}
+    configs.update(topic_size_configs("raw"))
     rf = int(settings.KAFKA_DELIVER_REPLICATION or 1)
     mir = settings.KAFKA_DELIVER_MIN_INSYNC_REPLICAS
     if mir is None:

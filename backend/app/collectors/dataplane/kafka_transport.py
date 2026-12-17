@@ -135,30 +135,45 @@ def _client_kwargs() -> Dict[str, Any]:
 async def _ensure_topic(
     name: str, partitions: int, replication: int, configs: Dict[str, str]
 ) -> None:
-    """Cria ``name`` de forma IDEMPOTENTE (já existe = ok). Falha não bloqueia o
-    boot: o broker pode auto-criar, e o log diz para conferir as partições."""
+    """Cria ``name`` de forma IDEMPOTENTE. Se já existe, reconcilia retenção e
+    tamanho de segmento (:func:`_reconcile_topic_configs`) — nunca partições.
+    Falha não bloqueia o boot: o broker pode auto-criar, e o log diz para
+    conferir as partições."""
     from aiokafka.admin import AIOKafkaAdminClient, NewTopic
     from aiokafka.errors import TopicAlreadyExistsError
 
     admin = AIOKafkaAdminClient(**_client_kwargs())
     try:
         await admin.start()
-        await admin.create_topics(
-            [
-                NewTopic(
-                    name,
-                    num_partitions=partitions,
-                    replication_factor=replication,
-                    topic_configs=configs,
-                )
-            ]
-        )
-        logger.info(
-            "data-plane: tópico %s garantido (partitions=%d rf=%d configs=%s)",
-            name, partitions, replication, configs,
-        )
-    except TopicAlreadyExistsError:
-        pass
+        try:
+            response = await admin.create_topics(
+                [
+                    NewTopic(
+                        name,
+                        num_partitions=partitions,
+                        replication_factor=replication,
+                        topic_configs=configs,
+                    )
+                ]
+            )
+        except TopicAlreadyExistsError:
+            code = _TOPIC_ALREADY_EXISTS
+        else:
+            code = _create_topic_error(response, name)
+        if code == _TOPIC_ALREADY_EXISTS:
+            # Idempotente — já existe (aumentar partições exige repartição
+            # manual). Retenção e tamanho de segmento acompanham o ambiente.
+            await _reconcile_topic_configs(admin, name, configs)
+        elif code:
+            logger.warning(
+                "data-plane: broker recusou criar o tópico %s (código %s) — segue; "
+                "confira o tópico no broker", name, code,
+            )
+        else:
+            logger.info(
+                "data-plane: tópico %s garantido (partitions=%d rf=%d configs=%s)",
+                name, partitions, replication, configs,
+            )
     except Exception:  # pragma: no cover — não bloqueia o boot
         logger.warning(
             "data-plane: ensure-topic falhou p/ %s (segue) — confira partições no broker",
@@ -177,42 +192,190 @@ async def _ensure_deliver_topic() -> None:
     Redpanda/MSK): o fan-out por key=destination_id colapsa numa partição, a ordem
     e o HoL-blocking limitado se perdem, e o KEDA fica preso em 1 réplica (o scaler
     Kafka não passa do nº de partições do group). Em MSK (auto-create OFF) o 1º
-    produce falharia — aqui criamos explicitamente em todos os alvos de deploy."""
-    from aiokafka.admin import AIOKafkaAdminClient, NewTopic
-    from aiokafka.errors import TopicAlreadyExistsError
+    produce falharia — aqui criamos explicitamente em todos os alvos de deploy.
+    Retenção e tamanho de segmento vêm de ``topic_size_configs`` e são
+    reconciliados quando o tópico já existe."""
+    configs = dict(_deliver_topic_configs())
+    configs.update(topic_size_configs("deliver"))
+    await _ensure_topic(
+        deliver_topic(),
+        int(settings.KAFKA_DELIVER_PARTITIONS),
+        int(settings.KAFKA_DELIVER_REPLICATION),
+        configs,
+    )
 
-    admin = AIOKafkaAdminClient(**_client_kwargs())
+
+# ── Tamanho dos tópicos e reconciliação de tópico existente ──────────────────
+
+#: Configs que o ensure-topic RECONCILIA num tópico que já existe. Só retenção e
+#: tamanho de segmento: partições, réplicas e ``min.insync.replicas`` continuam
+#: valendo só na criação (mudá-los num tópico vivo pode parar o ``acks=all``).
+_RECONCILED_TOPIC_CONFIGS = ("retention.ms", "retention.bytes", "segment.bytes")
+
+_SIZE_SETTINGS_PREFIX = {
+    "raw": "KAFKA_RAW",
+    "deliver": "KAFKA_DELIVER",
+    "parked": "KAFKA_PARKED",
+}
+
+#: IncrementalAlterConfigs (API 44): tipo de recurso TOPIC e operação SET.
+_CONFIG_RESOURCE_TOPIC = 2
+_CONFIG_OP_SET = 0
+#: ``TOPIC_ALREADY_EXISTS`` na resposta do CreateTopics.
+_TOPIC_ALREADY_EXISTS = 36
+
+
+def topic_size_configs(kind: str) -> Dict[str, str]:
+    """``retention.ms``, ``retention.bytes`` e ``segment.bytes`` do tópico
+    ``kind`` (``raw``, ``deliver`` ou ``parked``), lidos de ``config``.
+
+    Valor 0 (ou negativo) = não define: o tópico fica com o default do broker.
+    ``segment.bytes`` nunca sai menor que ``KAFKA_MAX_REQUEST_BYTES`` (segmento
+    menor que o maior registro trocaria de arquivo a cada registro), e
+    ``retention.bytes`` nunca menor que um segmento (a retenção só apaga
+    segmento fechado: abaixo disso o teto não teria como valer)."""
+    prefix = _SIZE_SETTINGS_PREFIX[kind]
+    configs: Dict[str, str] = {}
+    retention_ms = int(getattr(settings, prefix + "_RETENTION_MS", 0) or 0)
+    if retention_ms > 0:
+        configs["retention.ms"] = str(retention_ms)
+    segment = int(getattr(settings, prefix + "_SEGMENT_BYTES", 0) or 0)
+    if segment > 0:
+        segment = max(segment, int(settings.KAFKA_MAX_REQUEST_BYTES))
+        configs["segment.bytes"] = str(segment)
+    retention_bytes = int(getattr(settings, prefix + "_RETENTION_BYTES", 0) or 0)
+    if retention_bytes > 0:
+        configs["retention.bytes"] = str(max(retention_bytes, segment))
+    return configs
+
+
+_incremental_alter_request_cls: Any = None
+
+
+def _incremental_alter_configs_request() -> Any:
+    """Classe da requisição IncrementalAlterConfigs v0 (KIP-339).
+
+    O ``AIOKafkaAdminClient`` só traz o ``alter_configs`` legado, que SUBSTITUI
+    o conjunto inteiro de configs dinâmicas do tópico: toda chave não enviada
+    volta ao default do broker — apagaria um ajuste feito pelo operador. O
+    incremental mexe só nas chaves enviadas. A v0 (não flexível) é a que Kafka
+    ≥ 2.3 e Redpanda aceitam. Import tardio: o SDK é opcional neste módulo."""
+    global _incremental_alter_request_cls
+    if _incremental_alter_request_cls is not None:
+        return _incremental_alter_request_cls
+    from aiokafka.protocol.api import Request, Response
+    from aiokafka.protocol.types import Array, Boolean, Int8, Int16, Int32, Schema, String
+
+    class IncrementalAlterConfigsResponse_v0(Response):
+        API_KEY = 44
+        API_VERSION = 0
+        SCHEMA = Schema(
+            ("throttle_time_ms", Int32),
+            (
+                "responses",
+                Array(
+                    ("error_code", Int16),
+                    ("error_message", String("utf-8")),
+                    ("resource_type", Int8),
+                    ("resource_name", String("utf-8")),
+                ),
+            ),
+        )
+
+    class IncrementalAlterConfigsRequest_v0(Request):
+        API_KEY = 44
+        API_VERSION = 0
+        RESPONSE_TYPE = IncrementalAlterConfigsResponse_v0
+        SCHEMA = Schema(
+            (
+                "resources",
+                Array(
+                    ("resource_type", Int8),
+                    ("resource_name", String("utf-8")),
+                    (
+                        "configs",
+                        Array(
+                            ("name", String("utf-8")),
+                            ("config_operation", Int8),
+                            ("value", String("utf-8")),
+                        ),
+                    ),
+                ),
+            ),
+            ("validate_only", Boolean),
+        )
+
+    _incremental_alter_request_cls = IncrementalAlterConfigsRequest_v0
+    return _incremental_alter_request_cls
+
+
+async def _incremental_alter_topic_configs(
+    admin: Any, name: str, configs: Mapping[str, str]
+) -> List[str]:
+    """Aplica ``configs`` ao tópico ``name`` — SÓ essas chaves. Devolve as
+    recusas do broker (vazio = aplicado). Levanta se o broker não fala a API ou
+    não responde; quem chama trata."""
+    req_cls = _incremental_alter_configs_request()
+    # Levanta IncompatibleBrokerVersion se o broker não anuncia a API 44.
+    admin._matching_api_version([req_cls])
+    request = req_cls(
+        resources=[
+            (
+                _CONFIG_RESOURCE_TOPIC,
+                name,
+                [(key, _CONFIG_OP_SET, str(value)) for key, value in sorted(configs.items())],
+            )
+        ],
+        validate_only=False,
+    )
+    response = await admin._send_request(request)
+    refused: List[str] = []
+    for entry in response.responses:
+        error_code, error_message, resource = entry[0], entry[1], entry[3]
+        if error_code:
+            refused.append(f"{resource}: {error_message or error_code}")
+    return refused
+
+
+async def _reconcile_topic_configs(admin: Any, name: str, configs: Mapping[str, str]) -> None:
+    """Tópico que já existe: aplica a retenção e o tamanho de segmento do
+    ambiente. Antes essas configs só valiam na criação.
+
+    Best-effort como o resto do ensure: broker sem a API, sem permissão ou fora
+    do ar vira aviso no log e o boot segue. Nunca toca partições nem réplicas."""
+    if not settings.KAFKA_TOPIC_CONFIG_RECONCILE:
+        return
+    wanted = {k: str(v) for k, v in configs.items() if k in _RECONCILED_TOPIC_CONFIGS}
+    if not wanted:
+        return
     try:
-        await admin.start()
-        await admin.create_topics(
-            [
-                NewTopic(
-                    deliver_topic(),
-                    num_partitions=settings.KAFKA_DELIVER_PARTITIONS,
-                    replication_factor=settings.KAFKA_DELIVER_REPLICATION,
-                    topic_configs=_deliver_topic_configs(),
-                )
-            ]
-        )
-        logger.info(
-            "data-plane: tópico %s garantido (partitions=%d rf=%d)",
-            deliver_topic(),
-            settings.KAFKA_DELIVER_PARTITIONS,
-            settings.KAFKA_DELIVER_REPLICATION,
-        )
-    except TopicAlreadyExistsError:
-        pass  # idempotente — já existe (note: aumentar partições exige repartição manual)
-    except Exception:  # pragma: no cover — não bloqueia o boot; broker pode auto-criar
+        refused = await _incremental_alter_topic_configs(admin, name, wanted)
+    except Exception:  # noqa: BLE001 — reconciliar nunca bloqueia o boot
         logger.warning(
-            "data-plane: ensure-topic falhou p/ %s (segue) — confira partições no broker",
-            deliver_topic(),
-            exc_info=True,
+            "data-plane: não reconciliei as configs do tópico %s (%s) — segue como "
+            "está no broker", name, wanted, exc_info=True,
         )
-    finally:
-        try:
-            await admin.close()
-        except Exception:  # pragma: no cover
-            pass
+        return
+    if refused:
+        logger.warning(
+            "data-plane: broker recusou configs do tópico %s (%s): %s",
+            name, wanted, "; ".join(refused),
+        )
+        return
+    logger.info("data-plane: configs do tópico %s reconciliadas: %s", name, wanted)
+
+
+def _create_topic_error(response: Any, name: str) -> int:
+    """Código de erro do CreateTopics para ``name`` (0 = criado). O
+    ``create_topics`` do aiokafka NÃO levanta quando o tópico já existe: o
+    código vem em ``topic_errors`` da resposta."""
+    try:
+        for entry in getattr(response, "topic_errors", None) or ():
+            if entry[0] == name:
+                return int(entry[1])
+    except (IndexError, TypeError, ValueError):
+        pass
+    return 0
 
 
 # ── Codec do envelope de entrega ──────────────────────────────────────────────

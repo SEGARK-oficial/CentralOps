@@ -62,10 +62,11 @@ def destination_base(destination_id: str) -> int:
 
 
 async def ensure_parked_topic() -> None:
-    from .kafka_transport import _deliver_topic_configs, _ensure_topic
+    from .kafka_transport import _deliver_topic_configs, _ensure_topic, topic_size_configs
 
     configs = dict(_deliver_topic_configs())
     configs["retention.ms"] = str(int(settings.KAFKA_PARKED_RETENTION_MS))
+    configs.update(topic_size_configs("parked"))
     await _ensure_topic(
         parked_topic(),
         int(settings.KAFKA_PARKED_PARTITIONS),

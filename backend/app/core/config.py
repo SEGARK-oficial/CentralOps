@@ -370,6 +370,40 @@ class Settings(BaseSettings):
     # de 30 s, 60 tentativas ≈ 28 min de falha contínua com o disjuntor fechado.
     # 0 = sem teto (comportamento anterior).
     KAFKA_PARKED_MAX_ATTEMPTS: int = 60
+    # ── Tamanho dos tópicos do data-plane ──
+    # ``segment.bytes``: a retenção só apaga segmento FECHADO. Com o default do
+    # broker (128 MiB) e pouco volume, o segmento ativo levava dias para fechar
+    # e o tópico guardava muito além da retenção por tempo configurada. 32 MiB
+    # faz a retenção valer de perto; nunca sai menor que
+    # ``KAFKA_MAX_REQUEST_BYTES``. 0 = não define (default do broker).
+    # ``retention.ms`` do tópico de entrega: antes herdava o default do broker
+    # (7 d). 48 h é o dobro do que o raw guarda (24 h) — com o dispatcher parado
+    # além disso a janela do raw já passou. 0 = não define.
+    # ``retention.bytes`` (POR PARTIÇÃO): 0 = não define, vale só o tempo. Fica
+    # desligado por padrão de propósito: as janelas prometidas acima (24 h no
+    # raw, 7 d no estacionamento) são por TEMPO, e um teto por tamanho apaga
+    # registro ainda não consumido quando o volume passa dele, sem sinal nenhum
+    # (o consumer volta ao offset mais antigo). Um destino ocupa UMA partição do
+    # estacionamento: 128 MiB cobrem 7 d de queda só até ~220 B/s comprimidos.
+    # Para instalação pequena de um broker, onde o disco pesa mais que a janela:
+    # raw 268435456, deliver 268435456, parked 134217728 — sabendo que a janela
+    # passa a ser a menor entre tempo e tamanho.
+    KAFKA_RAW_RETENTION_BYTES: int = 0
+    KAFKA_RAW_SEGMENT_BYTES: int = 32 * 1024 * 1024
+    KAFKA_DELIVER_RETENTION_MS: int = 48 * 3600 * 1000
+    KAFKA_DELIVER_RETENTION_BYTES: int = 0
+    KAFKA_DELIVER_SEGMENT_BYTES: int = 32 * 1024 * 1024
+    KAFKA_PARKED_RETENTION_BYTES: int = 0
+    KAFKA_PARKED_SEGMENT_BYTES: int = 32 * 1024 * 1024
+    # Tópico que JÁ existe: o ensure-topic aplica ``retention.ms``,
+    # ``retention.bytes`` e ``segment.bytes`` acima com IncrementalAlterConfigs
+    # (só essas chaves; nunca partições, réplicas ou ``min.insync.replicas``).
+    # Antes essas configs só valiam na criação, e mudar a retenção no ambiente
+    # não mudava nada num tópico existente. Best-effort: falha vai ao log e não
+    # segura o boot. Voltar um valor a 0 NÃO remove o que já foi aplicado
+    # (remova no broker). False = o tópico existente fica como está no broker
+    # (use quando a retenção é gerida fora, p.ex. por IaC do broker gerenciado).
+    KAFKA_TOPIC_CONFIG_RECONCILE: bool = True
     KAFKA_SESSION_TIMEOUT_MS: int = 45000
     KAFKA_HEARTBEAT_INTERVAL_MS: int = 3000
     KAFKA_REBALANCE_TIMEOUT_MS: int = 60000
