@@ -284,6 +284,14 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     # Recicla processos filhos periodicamente — mitiga leaks em aiohttp.
     worker_max_tasks_per_child=500,
+    # ...e também por MEMÓRIA. Contar tasks não protege de um filho que incha
+    # numa única coleta grande (ou de fragmentação do heap): ele carrega o pico
+    # pelas 500 tasks seguintes, multiplicado pela concorrência. Passado o teto
+    # (pico de RSS, em KiB), o filho termina a task em voo e é substituído —
+    # reciclagem, não kill; nada é perdido. 0 desliga.
+    worker_max_memory_per_child=(
+        int(settings.CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB) or None
+    ),
     broker_connection_retry_on_startup=True,
     # Resiliência a restart/failover do Redis EM RUNTIME (não só no boot): o
     # consumidor/publicador reconecta indefinidamente em vez de o processo morrer
@@ -479,6 +487,14 @@ try:
 
 except Exception:  # pragma: no cover — guard de import em runtime
     logger.warning("Não foi possível registrar beat_init para o OTel")
+
+
+# ── Liveness do worker por heartbeat em arquivo ───────────────────────
+# Precisa estar ligado ANTES de o consumer ser construído: o ``Heart`` só emite
+# ``heartbeat_sent`` se houver receptor naquele momento. Ver worker_liveness.py.
+from . import worker_liveness as _worker_liveness  # noqa: E402
+
+_worker_liveness.install()
 
 
 # Configura logging JSON nos workers Celery via signal worker_init.

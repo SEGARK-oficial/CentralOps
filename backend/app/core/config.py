@@ -200,6 +200,14 @@ class Settings(BaseSettings):
     # Broker/backend usam DBs separados do cache geral (REDIS_URL = db 0).
     CELERY_BROKER_URL: Optional[str] = None
     CELERY_RESULT_BACKEND: Optional[str] = None
+    # Teto de memória por processo-filho do pool prefork, em KiB (pico de RSS).
+    # Passou do teto → o filho termina a task em voo e é substituído. O RSS de
+    # um filho INCLUI as páginas que ele ainda compartilha com o pai, então a
+    # régua não é a memória anônima do filho (~100 MiB medidos) e sim o RSS
+    # (150 a 200 MiB num filho saudável). 384 MiB é ~2x isso: folga para uma
+    # coleta grande, sem deixar um filho inchado viver por mais 500 tasks.
+    # 0 desliga (volta a reciclar só por contagem, worker_max_tasks_per_child).
+    CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB: int = 393216
     # RedBeat usa o mesmo Redis do broker por padrão (CELERY_BROKER_URL).
     # Sobrescreva com REDBEAT_REDIS_URL para isolar namespace em Redis separado.
     REDBEAT_REDIS_URL: Optional[str] = None
