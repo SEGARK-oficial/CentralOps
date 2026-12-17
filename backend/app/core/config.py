@@ -347,6 +347,17 @@ class Settings(BaseSettings):
     # partição). Um destino lento ou com muito atraso não segura a volta dos
     # outros enquanto houver vaga.
     KAFKA_PARKED_MAX_INFLIGHT: int = 8
+    # Teto de tentativas do DRENADOR para um lote estacionado cuja entrega
+    # LEVANTA (desfecho ``retry``). Sem teto, um lote que sempre levanta era
+    # re-tentado para sempre e prendia a partição dele — e todo destino que
+    # divide essa partição — até a retenção do tópico o apagar em silêncio.
+    # Esgotado, o lote vai à DLQ do destino (``error_kind=parked_exhausted``) e o
+    # offset avança. Conta só exceção de entrega CONSECUTIVA: destino fora
+    # (disjuntor aberto, desfecho ``held``) não conta e ZERA a contagem — esse
+    # lote segue esperando no Kafka, nunca vai à DLQ por este teto. Com o HOLD
+    # de 30 s, 60 tentativas ≈ 28 min de falha contínua com o disjuntor fechado.
+    # 0 = sem teto (comportamento anterior).
+    KAFKA_PARKED_MAX_ATTEMPTS: int = 60
     KAFKA_SESSION_TIMEOUT_MS: int = 45000
     KAFKA_HEARTBEAT_INTERVAL_MS: int = 3000
     KAFKA_REBALANCE_TIMEOUT_MS: int = 60000

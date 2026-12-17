@@ -16,11 +16,15 @@ destino volta:
   partições drenam em PARALELO (até ``KAFKA_PARKED_MAX_INFLIGHT``), um lote por
   partição de cada vez: um destino lento ou com muito atraso não segura a volta
   dos outros. Com o destino ainda fora, ele volta o offset e PAUSA aquela
-  partição por um ciclo do disjuntor; as outras partições seguem. Lote só sai do estacionamento entregue
-  (commit) ou recusado como poison pelo próprio despacho (DLQ). Erro transitório
-  nunca vira DLQ aqui: o lote espera no Kafka até a retenção do tópico. Lote de
-  destino com entrega em ordem traz ``ord_seq``; entregá-lo libera o caminho
-  direto do destino (``ordered.release``, Onda 4e).
+  partição por um ciclo do disjuntor; as outras partições seguem. Lote só sai
+  do estacionamento entregue (commit), recusado como poison pelo próprio
+  despacho (DLQ) ou esgotado: a entrega LEVANTOU ``KAFKA_PARKED_MAX_ATTEMPTS``
+  vezes seguidas com o disjuntor fechado (DLQ ``parked_exhausted``) — sem esse
+  teto, um lote que sempre levanta prendia a partição até a retenção o apagar.
+  Destino FORA (disjuntor aberto) não conta: o lote espera no Kafka até a
+  retenção do tópico. Lote de destino com entrega em ordem traz ``ord_seq``;
+  tirá-lo do estacionamento libera o caminho direto do destino
+  (``ordered.release``, Onda 4e).
 
 A escolha (Questão 3 do ADR): pausar a partição do tópico de entrega só isola
 destinos com uma partição para cada destino ativo, e grupo de consumo por destino
@@ -177,6 +181,20 @@ async def park(value: bytes, destination_id: str, reason: str) -> bool:
     return True
 
 
+#: Teto do expoente do backoff do drenador. ``float(2 ** n)`` levanta
+#: ``OverflowError`` a partir de n = 1024, e a exceção saía de DENTRO do
+#: tratamento da falha: a tarefa do lote morria e a partição era retomada depois
+#: dele. 2 ** 16 s já passa de qualquer HOLD razoável.
+_BACKOFF_MAX_EXPONENT = 16
+
+
+def _retry_delay(attempt: int, hold: float) -> float:
+    """Espera (s) antes de re-tentar um lote estacionado que falhou: 2, 4, 8…
+    até ``hold``. Vale para qualquer número de tentativas."""
+    exponent = max(0, min(int(attempt), _BACKOFF_MAX_EXPONENT))
+    return min(float(2 ** exponent), float(hold))
+
+
 async def run_parked_consumer(
     stop_event: Optional[threading.Event] = None,
     *,
@@ -219,6 +237,7 @@ async def run_parked_consumer(
     loop = asyncio.get_running_loop()
     timers: Dict[Any, asyncio.TimerHandle] = {}
     attempts: Dict[tuple, int] = {}
+    max_attempts = max(0, int(settings.KAFKA_PARKED_MAX_ATTEMPTS or 0))
 
     def _resume(tp: Any) -> None:
         timers.pop(tp, None)
@@ -228,7 +247,10 @@ async def run_parked_consumer(
     def _hold(tp: Any, offset: int, delay: float) -> None:
         """Volta o offset e tira a partição do fetch por ``delay`` s: só os
         destinos dela esperam; as outras partições seguem drenando."""
-        safe_seek(consumer, tp, offset)
+        if not safe_seek(consumer, tp, offset):
+            # Partição revogada num rebalance: o novo dono relê do último
+            # commit; aqui não há o que pausar.
+            return
         consumer.pause(tp)
         old = timers.pop(tp, None)
         if old is not None:
@@ -270,7 +292,71 @@ async def run_parked_consumer(
 
     async def _commit(tp: Any, offset: int) -> None:
         async with commit_lock:
-            await safe_commit(consumer, tp, offset)
+            if await safe_commit(consumer, tp, offset):
+                committed[tp] = max(committed.get(tp, -1), offset)
+
+    #: Próximo offset já commitado por partição: a tarefa que morre DEPOIS do
+    #: commit do lote dela não volta o offset (seria só uma entrega repetida).
+    committed: Dict[Any, int] = {}
+
+    async def _release_order(payload: Dict[str, Any], dest_id: str) -> None:
+        seq = ordered.sequence_of(payload)
+        if seq is None:
+            return
+        # Destino com entrega em ordem (Onda 4e): o último estacionado
+        # saiu, o caminho direto volta. ANTES do commit: uma queda entre
+        # os dois re-entrega este lote, nunca deixa a marca órfã.
+        try:
+            await ordered.release(shared_redis, dest_id, seq)
+        except Exception:  # noqa: BLE001 — a marca sai no próximo lote
+            logger.warning(
+                "data-plane: não apaguei a marca de ordem dest=%s seq=%s",
+                dest_id, seq, exc_info=True,
+            )
+
+    async def _exhausted_to_dlq(
+        dest_id: str, batch: list, exc: BaseException, tries: int, offset: int
+    ) -> bool:
+        """Lote que esgotou as tentativas vai à DLQ do destino pelo MESMO caminho
+        que o dispatcher usa para o evento que não cabe no tópico
+        (``persist_batch_dlq``, uma linha por evento). True = gravado, o offset
+        pode avançar; False = a DLQ não gravou e o lote segue estacionado."""
+        # Só o TIPO do erro: a mensagem de uma exceção de entrega pode carregar
+        # valores do evento ou da configuração do destino.
+        detail = (
+            f"lote estacionado esgotou {tries} tentativas de entrega no drenador "
+            f"(KAFKA_PARKED_MAX_ATTEMPTS={max_attempts}) com o disjuntor do "
+            f"destino fechado; último erro: {type(exc).__name__}. Corrija a causa "
+            "e reprocesse pela DLQ."
+        )
+        logger.error(
+            "data-plane: lote estacionado dest=%s offset=%s esgotou %d tentativas "
+            "(%s) — DLQ (error_kind=parked_exhausted)",
+            dest_id, offset, tries, type(exc).__name__,
+        )
+        try:
+            from ..delivery import persist_batch_dlq
+            from ..pipeline import _batch_org_id
+
+            try:
+                org_id = _batch_org_id(batch)
+            except Exception:  # noqa: BLE001 — sem org a linha ainda é gravada
+                org_id = None
+            ok = await asyncio.to_thread(
+                persist_batch_dlq,
+                batch,
+                destination_id=dest_id,
+                error_kind="parked_exhausted",
+                organization_id=org_id,
+                error_detail=detail,
+            )
+        except Exception:  # noqa: BLE001 — sem DLQ o lote não sai do Kafka
+            logger.exception(
+                "data-plane: falha ao gravar na DLQ o lote estacionado esgotado dest=%s",
+                dest_id,
+            )
+            return False
+        return ok is True
 
     async def _drain(tp: Any, msg: Any) -> None:
         try:
@@ -299,49 +385,79 @@ async def run_parked_consumer(
         try:
             await dispatch_batch_to_destination(dest_id, batch)
         except circuit_breaker.BreakerOpen:
+            # Destino FORA não é falha deste lote: não conta para o teto de
+            # tentativas e ZERA a contagem (as falhas de antes eram do destino —
+            # foi por elas que o disjuntor abriu). O lote espera no Kafka.
+            attempts.pop(key, None)
             metrics.PARKED_DRAINED.labels(outcome="held").inc()
             _hold(tp, msg.offset, hold)
             return
         except Exception as exc:  # noqa: BLE001 — transitório: segue estacionado
-            attempts[key] = attempts.get(key, 0) + 1
-            delay = min(float(2 ** attempts[key]), hold)
+            tries = attempts[key] = attempts.get(key, 0) + 1
+            if max_attempts > 0 and tries >= max_attempts:
+                # A entrega deste lote levantou ``max_attempts`` vezes SEGUIDAS
+                # sem o disjuntor abrir: o problema é o lote, não o destino.
+                # Sem teto ele prendia a partição (e os outros destinos dela)
+                # até a retenção do tópico o apagar em silêncio.
+                if await _exhausted_to_dlq(dest_id, batch, exc, tries, msg.offset):
+                    attempts.pop(key, None)
+                    await _release_order(payload, dest_id)
+                    metrics.PARKED_DRAINED.labels(outcome="exhausted").inc()
+                    await _commit(tp, msg.offset + 1)
+                    await asyncio.to_thread(note_drained, dest_id, len(batch))
+                    return
+                # DLQ fora (Postgres): nada concluído, o lote segue estacionado
+                # e a próxima tentativa volta a oferecer a entrega primeiro.
+                metrics.PARKED_DRAINED.labels(outcome="dlq_failed").inc()
+                _hold(tp, msg.offset, hold)
+                return
+            delay = _retry_delay(tries, hold)
             logger.warning(
                 "data-plane: lote estacionado dest=%s offset=%s falhou (%s, tentativa %d) "
                 "— segue estacionado, nova tentativa em %.0f s",
-                dest_id, msg.offset, type(exc).__name__, attempts[key], delay,
+                dest_id, msg.offset, type(exc).__name__, tries, delay,
             )
             metrics.PARKED_DRAINED.labels(outcome="retry").inc()
             _hold(tp, msg.offset, delay)
             return
         attempts.pop(key, None)
-        seq = ordered.sequence_of(payload)
-        if seq is not None:
-            # Destino com entrega em ordem (Onda 4e): o último estacionado
-            # saiu, o caminho direto volta. ANTES do commit: uma queda entre
-            # os dois re-entrega este lote, nunca deixa a marca órfã.
-            try:
-                await ordered.release(shared_redis, dest_id, seq)
-            except Exception:  # noqa: BLE001 — a marca sai no próximo lote
-                logger.warning(
-                    "data-plane: não apaguei a marca de ordem dest=%s seq=%s",
-                    dest_id, seq, exc_info=True,
-                )
+        await _release_order(payload, dest_id)
         metrics.PARKED_DRAINED.labels(outcome="delivered").inc()
         await _commit(tp, msg.offset + 1)
         await asyncio.to_thread(note_drained, dest_id, len(batch))
 
-    def _finished(tp: Any, task: asyncio.Task) -> None:
+    def _finished(tp: Any, offset: int, task: asyncio.Task) -> None:
         inflight.pop(tp, None)
         slots.release()
-        if not task.cancelled() and task.exception() is not None:
+        failed = task.cancelled() or task.exception() is not None
+        if failed and committed.get(tp, -1) <= offset:
             logger.error(
-                "data-plane: drenagem da partição %s falhou — nova tentativa em %.0f s",
-                tp.partition, hold, exc_info=task.exception(),
+                "data-plane: drenagem da partição %s morreu no offset %s — o lote "
+                "volta ao tópico, nova tentativa em %.0f s",
+                tp.partition, offset, hold,
+                exc_info=None if task.cancelled() else task.exception(),
             )
-            # O offset do lote em voo não foi commitado: volta a buscar depois.
+            # O lote em voo não foi entregue nem commitado. Só agendar a retomada
+            # (como antes) retomava a partição DEPOIS dele, e o commit do lote
+            # seguinte o cobria: perda muda. ``_hold`` volta o offset e agenda a
+            # retomada; se o ``_drain`` já tinha segurado a partição, o offset
+            # já voltou e a retomada já está agendada.
             if tp not in timers:
-                timers[tp] = loop.call_later(hold, _resume, tp)
+                try:
+                    _hold(tp, offset, hold)
+                except Exception:  # noqa: BLE001 — consumer encerrando
+                    logger.debug(
+                        "data-plane: não segurei a partição %s depois da falha",
+                        tp.partition, exc_info=True,
+                    )
             return
+        if failed:
+            # Morreu DEPOIS do commit do próprio lote: nada a refazer.
+            logger.warning(
+                "data-plane: drenagem da partição %s falhou depois do commit do "
+                "offset %s — segue", tp.partition, offset,
+                exc_info=None if task.cancelled() else task.exception(),
+            )
         # Partição sem espera agendada (não foi segurada): segue drenando.
         if tp not in timers and owns_partition(consumer, tp):
             consumer.resume(tp)
@@ -361,7 +477,9 @@ async def run_parked_consumer(
             consumer.pause(tp)
             task = asyncio.create_task(_drain(tp, msg))
             inflight[tp] = task
-            task.add_done_callback(lambda t, tp=tp: _finished(tp, t))
+            task.add_done_callback(
+                lambda t, tp=tp, offset=msg.offset: _finished(tp, offset, t)
+            )
     finally:
         if inflight:
             await asyncio.gather(*list(inflight.values()), return_exceptions=True)
