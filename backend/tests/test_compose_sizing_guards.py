@@ -1,25 +1,24 @@
-"""Dimensionamento do compose: a conta de memória precisa fechar — e ser conferida.
+"""Recursos do compose: a conta de memória dos valores padrão precisa fechar.
 
 Numa instalação de produção (dez/2026) um host travou por exaustão de memória
 com todos os containers "dentro do limite". Três propriedades do compose
 permitiam isso, e cada teste abaixo trava o conserto de uma:
 
-* a soma dos limites passava da RAM do host e nada conferia;
+* a soma dos limites padrão passava da RAM do host recomendado;
 * cada container podia usar o DOBRO do limite somando swap (default do Docker),
   o que troca um kill localizado por horas de swap num disco lento;
-* concorrência e limites eram literais no arquivo — "dimensionar" era editar o
-  compose (e a overlay EE repetia os mesmos literais).
+* concorrência e limites eram literais no arquivo — ajustar ao host era editar
+  o compose (e a overlay EE repetia os mesmos literais).
 
 São testes de árvore de fonte (leem ``compose/`` e ``scripts/``).
 """
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict
 
 import pytest
 
@@ -31,8 +30,6 @@ _REPO = Path(__file__).resolve().parents[2]
 _COMPOSE_DIR = _REPO / "compose"
 _BASE = _COMPOSE_DIR / "docker-compose.yml"
 _EE = _COMPOSE_DIR / "docker-compose.ee.yml"
-_SIZING_DIR = _COMPOSE_DIR / "sizing"
-_CHECK = _COMPOSE_DIR / "sizing-check.sh"
 _START_COLLECTOR = _REPO / "scripts" / "start-collector.sh"
 _START_API = _REPO / "scripts" / "start-api.sh"
 
@@ -128,168 +125,59 @@ def test_concorrencia_dos_workers_e_variavel_na_base_e_na_overlay_ee() -> None:
         assert "--without-heartbeat" not in (overlay[name].get("command") or [])
 
 
-def test_sizing_check_soma_todo_servico_que_sempre_sobe() -> None:
-    """Serviço novo com limite e fora do ``SIZING_LIMITS`` deixa a soma menor
-    que a real — a checagem aprova uma conta que não fecha."""
-    services = _services(_BASE)
-    raw = _env(services["sizing-check"])["SIZING_LIMITS"]
-    declarados = {}
-    for line in raw.splitlines():
-        line = line.strip()
-        if line:
-            name, _, spec = line.partition("=")
-            declarados[name] = spec
-    esperados = {
-        name: _mem_limit(svc)
-        for name, svc in services.items()
-        if _mem_limit(svc) and not svc.get("profiles")
-    }
-    faltando = sorted(set(esperados) - set(declarados))
-    assert not faltando, f"fora do SIZING_LIMITS: {faltando}"
-    for name, limit in esperados.items():
-        spec = declarados[name]
-        assert spec.startswith(f"{limit}x"), (
-            f"{name}: SIZING_LIMITS usa {spec!r}, o serviço usa {limit!r}"
-        )
-        replicas = (services[name].get("deploy") or {}).get("replicas")
-        if replicas is not None:
-            assert spec == f"{limit}x{replicas}", (
-                f"{name}: réplicas divergem ({spec!r} x {replicas!r})"
-            )
+_DEFAULT = re.compile(r"^\$\{[A-Z0-9_]+:-([^}]+)\}$")
+_UNITS = {"k": 1 / 1024, "m": 1, "g": 1024}
+
+#: Host para o qual os valores padrão do compose são recomendados (a doc
+#: "Dimensionamento e pré-requisitos" repete este número).
+_HOST_PADRAO_MIB = 8 * 1024
+#: Limite é teto de anomalia, não reserva: até 1,5x a RAM é aceitável.
+_OVERCOMMIT_MAX = 1.5
 
 
-def test_api_so_sobe_depois_da_checagem() -> None:
-    deps = _services(_BASE)["centralops"].get("depends_on") or {}
-    assert (deps.get("sizing-check") or {}).get("condition") == "service_completed_successfully"
+def _resolve(value: object) -> str:
+    """``${VAR:-padrão}`` → ``padrão``; literal fica como está."""
+    text = str(value).strip()
+    match = _DEFAULT.match(text)
+    return match.group(1) if match else text
 
 
-def test_perfis_so_definem_variaveis_que_o_compose_le() -> None:
-    """Variável com nome errado num perfil é no-op mudo: o operador acha que
-    dimensionou e a stack sobe com o default."""
-    texto = _BASE.read_text(encoding="utf-8")
-    perfis = sorted(_SIZING_DIR.glob("*.env"))
-    assert {p.name for p in perfis} >= {"pequeno.env", "medio.env", "grande.env"}
-    for perfil in perfis:
-        for line in perfil.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            key = line.split("=", 1)[0]
-            assert f"${{{key}:-" in texto, f"{perfil.name}: {key} não é lida pelo compose"
+def _mib(value: object) -> float:
+    text = _resolve(value).lower().rstrip("b")
+    unit = text[-1]
+    assert unit in _UNITS, f"unidade de memória inesperada: {value!r}"
+    return float(text[:-1]) * _UNITS[unit]
 
 
-def test_perfil_pequeno_e_o_default_do_compose() -> None:
-    texto = _BASE.read_text(encoding="utf-8")
-    for line in (_SIZING_DIR / "pequeno.env").read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
+def test_limites_padrao_cabem_no_host_recomendado() -> None:
+    """Soma dos limites padrão (x réplicas padrão) dos serviços que sempre
+    sobem. Serviço novo com limite generoso reprova aqui, não no cliente."""
+    total = 0.0
+    contados = []
+    for name, svc in _services(_BASE).items():
+        if svc.get("profiles") or _mem_limit(svc) is None:
             continue
-        key, _, value = line.partition("=")
-        defaults = set(re.findall(r"\$\{" + re.escape(key) + r":-([^}]*)\}", texto))
-        assert defaults == {value}, (
-            f"pequeno.env diz {key}={value}, o compose tem default(s) {sorted(defaults)}"
-        )
-
-
-# ── sizing-check.sh ──────────────────────────────────────────────────────────
-
-
-def _meminfo(tmp_path: Path, *, total_mib: int, avail_mib: int, swap_mib: int = 0, swap_free_mib: int = 0) -> Path:
-    path = tmp_path / "meminfo"
-    path.write_text(
-        f"MemTotal:       {total_mib * 1024} kB\n"
-        f"MemAvailable:   {avail_mib * 1024} kB\n"
-        f"SwapTotal:      {swap_mib * 1024} kB\n"
-        f"SwapFree:       {swap_free_mib * 1024} kB\n",
-        encoding="utf-8",
-    )
-    return path
-
-
-def _run_check(tmp_path: Path, limits: List[str], **env: str) -> subprocess.CompletedProcess:
-    full_env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "SIZING_LIMITS": "\n".join(limits),
-        **env,
-    }
-    return subprocess.run(
-        ["sh", str(_CHECK)], env=full_env, capture_output=True, text=True, timeout=30
+        replicas = int(_resolve((svc.get("deploy") or {}).get("replicas", 1)))
+        total += _mib(_mem_limit(svc)) * replicas
+        contados.append(name)
+    assert len(contados) >= 10, f"serviços com limite: {contados}"
+    assert total <= _HOST_PADRAO_MIB * _OVERCOMMIT_MAX, (
+        f"limites padrão somam {total:.0f} MiB, acima de {_OVERCOMMIT_MAX}x "
+        f"{_HOST_PADRAO_MIB} MiB (host recomendado para os valores padrão)"
     )
 
 
-def test_check_aprova_quando_a_conta_fecha(tmp_path) -> None:
-    info = _meminfo(tmp_path, total_mib=8192, avail_mib=6000)
-    res = _run_check(
-        tmp_path, ["api=1gx1", "bulk=1536mx1", "prio=1gx2"],
-        MEMINFO_PATH=str(info), SIZING_CHECK_MODE="enforce",
-        REDIS_MAXMEMORY="512mb", REDIS_MEMORY_LIMIT="768m",
+def test_limite_do_redis_acompanha_o_maxmemory() -> None:
+    """O Redis usa memória além do ``maxmemory`` (buffers, cópia do rewrite do
+    AOF). Limite do container abaixo de ~1,5x o ``maxmemory`` mata o Redis antes
+    de ele começar a expirar chaves."""
+    redis = _services(_BASE)["redis"]
+    command = [str(a) for a in redis.get("command") or []]
+    maxmemory = _mib(command[command.index("--maxmemory") + 1])
+    limite = _mib(_mem_limit(redis))
+    assert limite >= 1.5 * maxmemory, (
+        f"redis: limite {limite:.0f} MiB < 1,5x maxmemory {maxmemory:.0f} MiB"
     )
-    assert res.returncode == 0, res.stderr
-    assert "soma dos limites = 4608 MiB" in res.stdout
-    assert "sizing-check: ok." in res.stdout
-
-
-def test_check_avisa_mas_sobe_em_warn(tmp_path) -> None:
-    info = _meminfo(tmp_path, total_mib=4096, avail_mib=3500)
-    res = _run_check(tmp_path, ["a=4gx1", "b=4gx1"], MEMINFO_PATH=str(info))
-    assert res.returncode == 0
-    assert "AVISO" in res.stderr and "soma dos limites" in res.stderr
-
-
-def test_check_recusa_em_enforce_quando_a_soma_nao_cabe(tmp_path) -> None:
-    info = _meminfo(tmp_path, total_mib=4096, avail_mib=3500)
-    res = _run_check(
-        tmp_path, ["a=4gx1", "b=4gx1"], MEMINFO_PATH=str(info), SIZING_CHECK_MODE="enforce"
-    )
-    assert res.returncode == 1
-    assert "NÃO vai subir" in res.stderr
-
-
-def test_check_respeita_o_fator_de_overcommit(tmp_path) -> None:
-    """6 GiB de limites em 4 GiB = 1,5x: passa em 1.5 (default), reprova em 1.0."""
-    info = _meminfo(tmp_path, total_mib=4096, avail_mib=3500)
-    ok = _run_check(tmp_path, ["a=3gx2"], MEMINFO_PATH=str(info), SIZING_CHECK_MODE="enforce")
-    assert ok.returncode == 0, ok.stderr
-    forte = _run_check(
-        tmp_path, ["a=3gx2"], MEMINFO_PATH=str(info),
-        SIZING_CHECK_MODE="enforce", SIZING_MAX_OVERCOMMIT="1.0",
-    )
-    assert forte.returncode == 1
-
-
-def test_check_pega_maxmemory_do_redis_acima_do_limite_do_container(tmp_path) -> None:
-    """O par medido em produção: maxmemory 1024mb num container de 768m. O Redis
-    é morto pelo limite antes de expirar uma chave sequer."""
-    info = _meminfo(tmp_path, total_mib=16384, avail_mib=12000)
-    res = _run_check(
-        tmp_path, ["redis=768mx1"], MEMINFO_PATH=str(info), SIZING_CHECK_MODE="enforce",
-        REDIS_MAXMEMORY="1024mb", REDIS_MEMORY_LIMIT="768m",
-    )
-    assert res.returncode == 1
-    assert "REDIS_MAXMEMORY" in res.stderr
-
-
-def test_check_avisa_host_ja_sem_folga(tmp_path) -> None:
-    """Limites que cabem não ajudam se outra carga já ocupa a máquina: é o caso
-    de host compartilhado e de memória retomada pelo hipervisor."""
-    info = _meminfo(tmp_path, total_mib=16384, avail_mib=1500, swap_mib=4096, swap_free_mib=100)
-    res = _run_check(tmp_path, ["a=1gx1"], MEMINFO_PATH=str(info), SIZING_CHECK_MODE="enforce")
-    assert res.returncode == 1
-    assert "disponíveis AGORA" in res.stderr
-    assert "swap em uso" in res.stderr
-
-
-def test_check_desligado_nao_bloqueia(tmp_path) -> None:
-    res = _run_check(tmp_path, ["a=999gx1"], MEMINFO_PATH="/nao/existe", SIZING_CHECK_MODE="off")
-    assert res.returncode == 0
-
-
-def test_check_sem_meminfo_nao_bloqueia(tmp_path) -> None:
-    """Falha ABERTA: sem como medir, a checagem não pode impedir o boot."""
-    res = _run_check(
-        tmp_path, ["a=999gx1"], MEMINFO_PATH=str(tmp_path / "ausente"), SIZING_CHECK_MODE="enforce"
-    )
-    assert res.returncode == 0
 
 
 # ── entrypoints ──────────────────────────────────────────────────────────────

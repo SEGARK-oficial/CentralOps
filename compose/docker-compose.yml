@@ -1,14 +1,12 @@
 # ============================================================================
 # CentralOps — stack de host único (docker compose).
 #
-# DIMENSIONAMENTO. Os defaults deste arquivo são o perfil PEQUENO: cabem num
-# host dedicado de 4 vCPU / 8 GB. Concorrência, réplicas e limite de memória de
-# cada serviço são variáveis; os perfis prontos estão em `compose/sizing/`:
+# RECURSOS. Os valores padrão deste arquivo atendem um host dedicado de
+# 4 vCPU / 8 GB. Concorrência, réplicas e limite de memória de cada serviço são
+# variáveis (`compose/.env`); os valores recomendados para hosts maiores estão
+# na documentação, em "Dimensionamento e pré-requisitos".
 #
-#   docker compose --env-file .env --env-file sizing/medio.env up -d
-#
-# Três regras valem para todos os serviços, e existem porque a falta delas já
-# travou um host em produção:
+# Três regras valem para todos os serviços:
 #
 # 1. SEM SWAP POR CONTAINER (`memswap_limit` = limite de memória). O default do
 #    Docker deixa cada container usar o dobro do limite somando swap. Com vários
@@ -22,53 +20,12 @@
 # 3. Log com rotação (`x-logging`). O driver `json-file` sem `max-size` cresce
 #    até encher o disco, e disco cheio para o Redis e o broker.
 #
-# O serviço `sizing-check` confere a conta no boot (ver compose/sizing-check.sh).
+# A soma dos limites de memória dos serviços não deve passar de ~1,5x a RAM do
+# host: limite é teto de anomalia, não reserva.
 # ============================================================================
 x-logging: &default-logging {driver: json-file, options: {max-size: "${LOG_MAX_SIZE:-20m}", max-file: "${LOG_MAX_FILE:-5}"}}
 
 services:
-  # ── Checagem de dimensionamento (roda e sai) ────────────────────────────────
-  # Soma os limites de memória desta stack e compara com a RAM do host; confere
-  # também o par maxmemory/limite do Redis. Em `warn` (default) só avisa no log
-  # (`docker compose logs sizing-check`); com SIZING_CHECK_MODE=enforce ele sai
-  # com erro e a API — e com ela os workers — não sobe. Usa a imagem do Redis
-  # (busybox) e um script montado do host de propósito: não depende da imagem da
-  # aplicação, que pode ser de versão diferente deste arquivo.
-  # ⚠️ Mantenha SIZING_LIMITS em sincronia com os blocos `deploy` abaixo — o guard
-  # backend/tests/test_compose_sizing_guards.py cobra isso.
-  sizing-check:
-    image: redis:7-alpine
-    restart: "no"
-    network_mode: none
-    logging: *default-logging
-    # Falha ABERTA se o script não veio junto com este arquivo (cópia avulsa do
-    # compose): sem o `-f`, o Docker criaria um DIRETÓRIO no lugar do bind e a
-    # checagem reprovaria por um motivo que não tem nada a ver com memória.
-    entrypoint: ["/bin/sh", "-c", "if [ -f /sizing-check.sh ]; then exec /bin/sh /sizing-check.sh; fi; echo 'sizing-check: compose/sizing-check.sh ausente - checagem pulada.' >&2; exit 0"]
-    volumes:
-      - ./sizing-check.sh:/sizing-check.sh:ro
-    environment:
-      - SIZING_CHECK_MODE=${SIZING_CHECK_MODE:-warn}
-      - SIZING_MAX_OVERCOMMIT=${SIZING_MAX_OVERCOMMIT:-1.5}
-      - SIZING_BASELINE_MIB=${SIZING_BASELINE_MIB:-3072}
-      - REDIS_MAXMEMORY=${REDIS_MAXMEMORY:-512mb}
-      - REDIS_MEMORY_LIMIT=${REDIS_MEMORY_LIMIT:-768m}
-      - |-
-        SIZING_LIMITS=centralops=${API_MEMORY_LIMIT:-1g}x${API_REPLICAS:-1}
-        frontend=128mx1
-        postgres=${POSTGRES_MEMORY_LIMIT:-1g}x1
-        redis=${REDIS_MEMORY_LIMIT:-768m}x1
-        redis-control=384mx1
-        redpanda=${REDPANDA_MEMORY_LIMIT:-1g}x1
-        collector-worker-priority=${COLLECTOR_PRIORITY_MEMORY_LIMIT:-1g}x${COLLECTOR_PRIORITY_REPLICAS:-1}
-        collector-worker-bulk=${COLLECTOR_BULK_MEMORY_LIMIT:-1536m}x${COLLECTOR_BULK_REPLICAS:-1}
-        collector-raw-processor=${COLLECTOR_RAW_PROCESSOR_MEMORY_LIMIT:-768m}x${COLLECTOR_RAW_PROCESSOR_REPLICAS:-1}
-        collector-worker-maintenance=${COLLECTOR_MAINTENANCE_MEMORY_LIMIT:-768m}x1
-        collector-worker-query=${COLLECTOR_QUERY_MEMORY_LIMIT:-768m}x${COLLECTOR_QUERY_REPLICAS:-1}
-        collector-dispatcher=${COLLECTOR_DISPATCHER_MEMORY_LIMIT:-768m}x${COLLECTOR_DISPATCHER_REPLICAS:-1}
-        collector-kafka-dispatcher=${COLLECTOR_KAFKA_DISPATCHER_MEMORY_LIMIT:-768m}x${COLLECTOR_KAFKA_DISPATCHER_REPLICAS:-1}
-        collector-beat=256mx${COLLECTOR_BEAT_REPLICAS:-1}
-
   # ── API (uvicorn)
   # Antes este serviço subia nginx + uvicorn + servia o SPA (fundido). Com o P0
   # ele é SÓ a API (uvicorn :8000); o nginx + SPA foram para o serviço
@@ -102,7 +59,7 @@ services:
       target: final
     image: ${IMAGE_NAME:-centralops}:${IMAGE_TAG:-latest}
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -230,10 +187,6 @@ services:
       retries: 5
       start_period: 40s
     depends_on:
-      # Em `enforce`, uma conta de memória que não fecha impede a API de subir —
-      # e os workers dependem dela. Em `warn` (default) a checagem sai com 0.
-      sizing-check:
-        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -411,7 +364,7 @@ services:
       # precisa ser ~1,5x o maxmemory (buffers de cliente, fragmentação e a cópia
       # do rewrite do AOF ficam FORA do maxmemory). Subir só o maxmemory — o limite
       # era fixo em 768m e não havia como subi-lo — faz o Redis ser morto pelo
-      # limite antes de começar a expirar chaves. O `sizing-check` avisa.
+      # limite antes de começar a expirar chaves.
       - --maxmemory
       - ${REDIS_MAXMEMORY:-512mb}
       - --maxmemory-policy
@@ -625,7 +578,7 @@ services:
       - --without-mingle
       - --loglevel=info
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -821,7 +774,7 @@ services:
       - --without-mingle
       - --loglevel=info
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -966,7 +919,7 @@ services:
     # como o kafka-dispatcher: NÃO use ``python -m`` (o módulo é .so na imagem).
     command: ["python", "-c", "from app.collectors.dataplane.processor import main; main()"]
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -1119,7 +1072,7 @@ services:
       - --without-mingle
       - --loglevel=info
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -1274,7 +1227,7 @@ services:
       - --without-mingle
       - --loglevel=info
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -1424,7 +1377,7 @@ services:
       - --without-mingle
       - --loglevel=info
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -1575,7 +1528,7 @@ services:
     # tanto compilado quanto em .py (dev). (collectors/ é compilado; db/ não.)
     command: ["python", "-c", "from app.collectors.dataplane.dispatcher import main; main()"]
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -1717,7 +1670,7 @@ services:
       - "${SYSLOG_TCP_PORT:-514}:514/tcp"
       - "${SYSLOG_TLS_PORT:-6514}:6514/tcp"
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -1816,7 +1769,7 @@ services:
       # O arquivo celerybeat-schedule do PersistentScheduler não é mais usado.
       - --loglevel=info
     environment:
-      # ── Dimensionamento e boot (ver compose/sizing/ e a doc de Dimensionamento) ──
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
