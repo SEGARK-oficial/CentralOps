@@ -33,7 +33,7 @@ helm upgrade --install centralops ./kubernetes/helm/centralops \
 |---|---|---|
 | `*-api` | 2 | uvicorn puro; probes `/readyz` (readiness/startup) + `/livez` (liveness) |
 | `*-frontend` | 2 | nginx-unprivileged; serve SPA + reverse-proxy `/api` |
-| `*-worker-priority/bulk/maintenance/dispatcher` | 1 | filas Celery `-Q` por papel; HPA + liveness `inspect ping` |
+| `*-worker-priority/bulk/maintenance/dispatcher` | 1 | filas Celery `-Q` por papel; HPA + liveness por heartbeat em arquivo (`/tmp/worker-heartbeat`) |
 | `*-worker-beat` | 1 | **singleton** (lock RedBeat); sem HPA, sem liveness ping |
 
 ## Sizing & Requisitos Mínimos

@@ -61,4 +61,22 @@ else
     python -m app.db.migrate || { echo "start-api: migração FALHOU — abortando." >&2; exit 1; }
 fi
 
-exec uvicorn app.main:app --host 0.0.0.0 --port "${API_PORT:-8000}"
+# ── Arenas do glibc ─────────────────────────────────────────────────────────
+# A API atende em threads (endpoints síncronos rodam no threadpool). O malloc do
+# glibc dá a cada thread uma arena de até 64 MiB de endereçamento e não devolve
+# o que fragmentou: medido numa instalação de produção, o processo tinha 17
+# arenas e o residente subia em degraus a cada rodada de polling. 2 arenas
+# estancam isso; o custo (contenção no malloc) é irrelevante para esta carga.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+
+# ── Teto de conexões simultâneas (opt-in) ───────────────────────────────────
+# Sem teto, uma rajada de requisições vira memória (uma thread e seus buffers
+# por requisição) até o limite do container. Com UVICORN_LIMIT_CONCURRENCY=N o
+# uvicorn responde 503 acima de N conexões em vez de aceitar e estourar. Vem
+# desligado: o valor certo depende de quantos clientes fazem polling.
+set -- uvicorn app.main:app --host 0.0.0.0 --port "${API_PORT:-8000}"
+case "${UVICORN_LIMIT_CONCURRENCY:-}" in
+    ''|*[!0-9]*|0) ;;
+    *) set -- "$@" --limit-concurrency "${UVICORN_LIMIT_CONCURRENCY}" ;;
+esac
+exec "$@"

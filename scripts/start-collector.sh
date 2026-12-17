@@ -79,16 +79,69 @@ fi
 # compartilhado. O Beat importa beat_schedule depois disto, com a tabela já
 # existente. Falha aqui (DB inalcançável após o backoff) aborta o worker — o
 # restart:unless-stopped do compose re-tenta.
-echo "start-collector: migração de schema (python -m app.db.migrate)..."
-# Com PgBouncer em pooling por transação, a migração vai DIRETO ao Postgres:
-# ela segura um pg_advisory_lock de SESSÃO, que o pooler quebraria
-# (ADR-0018 Onda 1). Sem DATABASE_MIGRATION_URL, usa a DATABASE_URL de sempre.
-if [ -n "${DATABASE_MIGRATION_URL:-}" ]; then
-    DATABASE_URL="${DATABASE_MIGRATION_URL}" python -m app.db.migrate || { echo "start-collector: migração FALHOU — abortando." >&2; exit 1; }
+#
+# ── Quem migra no boot de um host único ─────────────────────────────────────
+# "Qualquer container pode bootstrapar" é o que torna o boot robusto, mas num
+# host único custa caro: a stack tem ~11 containers desta imagem e CADA UM sobe
+# um Python, importa a aplicação e entra na fila do advisory lock só para
+# descobrir que não há nada a migrar — e depois importa tudo de novo no exec.
+# Num boot a frio (queda de energia, reinício do host) isso dobra o trabalho do
+# instante em que a máquina tem menos folga.
+#
+# Com WAIT_FOR_API_SECONDS > 0 (o compose define; k8s não), o worker espera a
+# API responder /readyz. A API migra ANTES de subir o uvicorn, então /readyz
+# pronto ⇒ schema pronto, e o worker pula a própria migração. A espera é
+# LIMITADA e falha ABERTA: se a API não ficar pronta no prazo, o worker migra
+# sozinho, como sempre fez. A coleta nunca fica refém da API.
+run_migration() {
+    echo "start-collector: migração de schema (python -m app.db.migrate)..."
+    # Com PgBouncer em pooling por transação, a migração vai DIRETO ao Postgres:
+    # ela segura um pg_advisory_lock de SESSÃO, que o pooler quebraria
+    # (ADR-0018 Onda 1). Sem DATABASE_MIGRATION_URL, usa a DATABASE_URL de sempre.
+    if [ -n "${DATABASE_MIGRATION_URL:-}" ]; then
+        DATABASE_URL="${DATABASE_MIGRATION_URL}" python -m app.db.migrate || { echo "start-collector: migração FALHOU — abortando." >&2; exit 1; }
+    else
+        python -m app.db.migrate || { echo "start-collector: migração FALHOU — abortando." >&2; exit 1; }
+    fi
+    echo "start-collector: schema pronto."
+}
+
+api_ready() {
+    curl -fsS -m 3 -o /dev/null "${WAIT_FOR_API_URL}" 2>/dev/null
+}
+
+WAIT_FOR_API_SECONDS="${WAIT_FOR_API_SECONDS:-0}"
+WAIT_FOR_API_URL="${WAIT_FOR_API_URL:-http://centralops:8000/readyz}"
+case "${WAIT_FOR_API_SECONDS}" in
+    ''|*[!0-9]*) WAIT_FOR_API_SECONDS=0 ;;
+esac
+
+if [ "${WAIT_FOR_API_SECONDS}" -gt 0 ] && command -v curl >/dev/null 2>&1; then
+    echo "start-collector: aguardando a API em ${WAIT_FOR_API_URL} (até ${WAIT_FOR_API_SECONDS}s)..."
+    waited=0
+    until api_ready; do
+        if [ "${waited}" -ge "${WAIT_FOR_API_SECONDS}" ]; then
+            break
+        fi
+        sleep 3
+        waited=$((waited + 3))
+    done
+    if api_ready; then
+        echo "start-collector: API pronta após ~${waited}s — schema já migrado por ela, pulando a migração local."
+    else
+        echo "start-collector: API não ficou pronta em ${WAIT_FOR_API_SECONDS}s — migrando por conta própria." >&2
+        run_migration
+    fi
 else
-    python -m app.db.migrate || { echo "start-collector: migração FALHOU — abortando." >&2; exit 1; }
+    run_migration
 fi
-echo "start-collector: schema pronto."
+
+# ── Arenas do glibc ─────────────────────────────────────────────────────────
+# O malloc do glibc cria até 8 arenas por núcleo, de 64 MiB de endereçamento
+# cada, e nunca as devolve por inteiro: num processo com threads a memória
+# residente cresce em degraus e fica. 2 arenas cortam a fragmentação sem custo
+# mensurável para esta carga (I/O de rede, não alocação concorrente).
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 
 # Log amigavel antes de handoff para o Celery.
 echo "start-collector: SERVICE_ROLE=${SERVICE_ROLE:-unset} PID=$$ executando: $*"

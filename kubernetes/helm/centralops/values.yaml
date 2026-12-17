@@ -388,12 +388,15 @@ workers:
     requests:
       cpu: "150m"
       memory: "384Mi"
-  # Liveness via celery inspect ping (worker travado é reiniciado). Não se
-  # aplica ao beat (que não responde a inspect).
+  # Liveness por heartbeat em arquivo (/tmp/worker-heartbeat), gravado pelo laço
+  # do consumer Celery a cada ~10 s; mtime mais velho que staleSeconds ⇒ consumer
+  # parado ⇒ reinício. O beat tem a própria probe (acima).
   livenessProbe:
     enabled: true
-    periodSeconds: 60
-    timeoutSeconds: 10
+    staleSeconds: 90
+    initialDelaySeconds: 120
+    periodSeconds: 30
+    timeoutSeconds: 5
     failureThreshold: 3
 
 ingress:

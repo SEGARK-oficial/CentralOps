@@ -106,6 +106,12 @@ spec:
             - "-n"
             - "{{ $name }}@%h"
             - "--concurrency={{ $.Values.workers.concurrency }}"
+            # Sem gossip/mingle: cada worker deixava de assinar os eventos de
+            # TODOS os outros (N² mensagens de heartbeat no broker) e de
+            # sincronizar com eles no boot. Nada no produto usa isso. NÃO passe
+            # --without-heartbeat: a liveness abaixo depende do heartbeat.
+            - "--without-gossip"
+            - "--without-mingle"
             {{- end }}
             - "--loglevel=info"
           envFrom:
@@ -117,14 +123,20 @@ spec:
             - name: SERVICE_ROLE
               value: {{ if eq $name "beat" }}"beat"{{ else }}"worker"{{ end }}
           {{- if and $.Values.workers.livenessProbe.enabled (ne $name "beat") }}
+          # Liveness por HEARTBEAT em arquivo, gravado pelo laço do próprio
+          # consumer (app/collectors/worker_liveness.py). Era `celery inspect
+          # ping`: cada sondagem subia um Python que importava a aplicação
+          # inteira DENTRO do cgroup do pod — 2 a 4 s de CPU e ~100 MB contados
+          # contra o limite do container, a cada período.
           livenessProbe:
             exec:
               command:
                 - sh
                 - -c
-                - "celery -A app.collectors.celery_app inspect ping -d {{ $name }}@$(hostname) --timeout {{ $.Values.workers.livenessProbe.timeoutSeconds }}"
+                - "test -f /tmp/worker-heartbeat && [ $(( $(date +%s) - $(stat -c %Y /tmp/worker-heartbeat) )) -lt {{ dig "staleSeconds" 90 $.Values.workers.livenessProbe }} ]"
+            initialDelaySeconds: {{ dig "initialDelaySeconds" 120 $.Values.workers.livenessProbe }}
             periodSeconds: {{ $.Values.workers.livenessProbe.periodSeconds }}
-            timeoutSeconds: {{ add $.Values.workers.livenessProbe.timeoutSeconds 5 }}
+            timeoutSeconds: {{ $.Values.workers.livenessProbe.timeoutSeconds }}
             failureThreshold: {{ $.Values.workers.livenessProbe.failureThreshold }}
           {{- else if and (eq $name "beat") (dig "livenessProbe" "enabled" false $worker) }}
           # Beat NÃO responde a `celery inspect ping` → liveness por HEARTBEAT: o
