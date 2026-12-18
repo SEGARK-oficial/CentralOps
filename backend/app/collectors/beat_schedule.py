@@ -119,6 +119,19 @@ def _static_entries() -> Dict[str, Any]:
             "schedule": timedelta(minutes=10),
             "options": {"queue": "maintenance", "expires": 540},
         },
+        # Recolhe campos de bucket antigos dos hashes ``obs:*`` do
+        # observability_store. A escrita já poda o que sai da janela, mas só
+        # alcança duas janelas para trás: hash inflado por versão anterior
+        # (um campo por minuto, para sempre, enquanto a entidade estivesse
+        # ativa) só encolhe por aqui. 1×/hora no minuto 17 — longe das entries
+        # de 03:00/03:30 — com trabalho limitado e retomável por execução.
+        # ``expires`` menor que o intervalo: execução atrasada é descartada em
+        # vez de empilhar atrás da seguinte.
+        "observability-sweep-stale-buckets": {
+            "task": "collectors.observability_sweep_stale_buckets",
+            "schedule": crontab(minute=17),
+            "options": {"queue": "maintenance", "expires": 3300},
+        },
     }
 
     # The Sophos partner-sync beat entry is an Enterprise feature, registered by the

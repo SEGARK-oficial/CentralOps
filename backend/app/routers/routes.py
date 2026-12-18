@@ -506,6 +506,9 @@ async def flow_graph(
 
     # ── SOURCES (integrations org-scoped) ─────────────────────────────
     flow_sources: List[FlowSource] = []
+    # Declarado FORA do ``try``: o ``finally`` lá embaixo precisa enxergá-lo
+    # mesmo quando a falha acontece antes de o cliente ser criado.
+    _redis_source: Optional[Any] = None
     try:
         integration_query = select(models.Integration).where(
             models.Integration.is_active.is_(True)
@@ -522,8 +525,8 @@ async def flow_graph(
             for row in db.execute(integration_query).scalars().all()
         ]
 
-        # Open a single async Redis client for all EPM lookups (shared, closed below).
-        _redis_source: Optional[Any] = None
+        # Open a single async Redis client for all EPM lookups (shared, closed in
+        # the ``finally`` of this block).
         try:
             _redis_source = redis_async.from_url(
                 _settings.REDIS_URL or "redis://localhost:6379/0",
@@ -603,14 +606,17 @@ async def flow_graph(
             ]
         )
         flow_sources = [s for s in source_results if s is not None]
-
+    except Exception:
+        logger.warning("flow: falha ao coletar sources — degradando para []", exc_info=True)
+    finally:
+        # No ``finally``, não no fim do caminho feliz: fechado só quando tudo
+        # dava certo, o cliente (e o pool de conexões dele) ficava aberto a
+        # cada request em que o fan-out das sources falhava.
         if _redis_source is not None:
             try:
                 await _redis_source.aclose()
             except Exception:
                 pass
-    except Exception:
-        logger.warning("flow: falha ao coletar sources — degradando para []", exc_info=True)
 
     # ── ROUTES (reusa lógica idêntica ao /topology) ────────────────────
     flow_routes: List[FlowRoute] = []

@@ -123,6 +123,7 @@ _MODULES_WITH_TASKS = [
     f"{__package__}.entra_sync_tasks",       # sync de usuarios do Entra via Graph
     f"{__package__}.dedupe_health_tasks",    # saúde do Redis do dedupe (ADR-0015)
     f"{__package__}.scheduler_reconcile_tasks",  # entries RedBeat x integrações ativas
+    f"{__package__}.observability_housekeeping",  # varre buckets antigos do observability_store
     # query_tasks (federated-query execution) is an Enterprise feature; the EE worker
     # re-adds it via ee_hooks.get_extra_task_modules() in _build_include(). The
     # Queue("collect.query") + task_routes stay here (the Community scheduler's
