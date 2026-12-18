@@ -330,24 +330,76 @@ def _truncate_sample(value: Any) -> str:
 #
 # O que o autor de mapping realmente precisa da amostra é o TIPO de dado, para
 # escolher o target OCSF — não o dado. O classificador entrega isso.
-_FORMAT_PATTERNS: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
+#
+# CUSTO: todo teste aqui é LINEAR no tamanho do valor, por construção. O valor é
+# dado do cliente, de qualquer tamanho, e o ``re`` do CPython não solta o GIL
+# durante o match: uma regex com repetição aninhada (o antigo ``path_posix``,
+# ``^/(?:[^/\0]+/?)+$``) dobra de custo a cada caractere e congela o PROCESSO
+# inteiro — sem heartbeat, sem log, sem tratar SIGTERM — mesmo rodando em
+# ``asyncio.to_thread``. Por isso: nada de quantificador dentro de quantificador,
+# e o que dá para decidir com operação de string não usa regex.
+# ``test_normalize_drift.py`` aplica entradas patológicas a todos os formatos.
+
+#: Formatos de TAMANHO FIXO (ou limitado): só são tentados em valor curto. O
+#: maior é o sha256, com 64 caracteres.
+_SHORT_FORMAT_MAX_LEN = 64
+_SHORT_FORMAT_PATTERNS: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
     ("ipv4", re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")),
     # MAC antes de IPv6: "00:1A:2B:3C:4D:5E" satisfaz os dois, e o rótulo certo
     # é o mais específico.
     ("mac", re.compile(r"^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")),
     ("ipv6", re.compile(r"^(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}$")),
     ("uuid", re.compile(r"^[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$")),
-    ("email", re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")),
-    ("url", re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]*://\S+$")),
-    ("timestamp", re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}")),
     ("date", re.compile(r"^\d{4}-\d{2}-\d{2}$")),
     ("sha256", re.compile(r"^[0-9A-Fa-f]{64}$")),
     ("sha1", re.compile(r"^[0-9A-Fa-f]{40}$")),
     ("md5", re.compile(r"^[0-9A-Fa-f]{32}$")),
-    ("path_win", re.compile(r"^[A-Za-z]:[\\/]")),
-    ("path_posix", re.compile(r"^/(?:[^/\0]+/?)+$")),
-    ("number_str", re.compile(r"^-?\d+(?:\.\d+)?$")),
 )
+
+_WHITESPACE = re.compile(r"\s")
+_URL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]*://\S+$")
+_TIMESTAMP_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}")
+_PATH_WIN_PREFIX = re.compile(r"^[A-Za-z]:[\\/]")
+_NUMBER_STR = re.compile(r"^-?\d+(?:\.\d+)?$")
+
+
+def _is_email(value: str) -> bool:
+    """``local@dominio.tld`` sem espaço e com um único ``@``. Feito com operações
+    de string: a regex equivalente é quadrática num valor longo cheio de pontos."""
+    local, sep, domain = value.partition("@")
+    if not sep or not local or "@" in domain:
+        return False
+    # Um ponto com pelo menos um caractere antes e um depois, no domínio.
+    if "." not in domain[1:-1]:
+        return False
+    return _WHITESPACE.search(value) is None
+
+
+def _is_posix_path(value: str) -> bool:
+    """Começa na raiz, tem algo depois dela e não carrega NUL."""
+    return len(value) > 1 and value[0] == "/" and "\0" not in value
+
+
+#: Formatos de tamanho livre, na ordem de precedência. Cada teste é linear.
+_OPEN_FORMAT_CHECKS: Tuple[Tuple[str, Callable[[str], bool]], ...] = (
+    ("email", _is_email),
+    ("url", lambda v: _URL.match(v) is not None),
+    ("timestamp", lambda v: _TIMESTAMP_PREFIX.match(v) is not None),
+    ("path_win", lambda v: _PATH_WIN_PREFIX.match(v) is not None),
+    ("path_posix", _is_posix_path),
+    ("number_str", lambda v: _NUMBER_STR.match(v) is not None),
+)
+
+
+def _classify_string(value: str) -> str:
+    if len(value) <= _SHORT_FORMAT_MAX_LEN:
+        for name, pattern in _SHORT_FORMAT_PATTERNS:
+            if pattern.match(value):
+                return f"<{name}>"
+    for name, check in _OPEN_FORMAT_CHECKS:
+        if check(value):
+            return f"<{name}>"
+    return f"<string len={len(value)}>"
 
 
 def _classify_sample(value: Any) -> str:
@@ -366,10 +418,7 @@ def _classify_sample(value: Any) -> str:
         return f"<{type(value).__name__}>"
     if not value:
         return "<empty>"
-    for name, pattern in _FORMAT_PATTERNS:
-        if pattern.match(value):
-            return f"<{name}>"
-    return f"<string len={len(value)}>"
+    return _classify_string(value)
 
 
 def build_sample_value(value: Any, mode: Optional[str] = None) -> Optional[str]:

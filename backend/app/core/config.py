@@ -338,6 +338,12 @@ class Settings(BaseSettings):
     # = 1 sub-lote, multi-chunk). Evita rebalance espúrio por "consumer morto"
     # durante um dispatch lento. Default 15min cobre max_elapsed_ms × chunks.
     KAFKA_MAX_POLL_INTERVAL_MS: int = 900000
+    # Watchdog de laço travado do processor e do dispatcher: se o laço de eventos
+    # não girar por este prazo, o processo grava o stack de todas as threads no
+    # stderr e sai (o orquestrador religa). No compose, "unhealthy" sozinho não
+    # reinicia nada. Só conta laço PARADO; trabalho lento que cede o laço não
+    # dispara. Mínimo efetivo: 4× KAFKA_LAG_REFRESH_SECONDS. 0 desliga.
+    DATAPLANE_STALL_WATCHDOG_SECONDS: int = 300
     # Grupo de consumo (processor e dispatcher). Medido no gate de carga (ADR-0018
     # Onda 3f): com o default do aiokafka (sessão de 10 s, rebalance = sessão), um
     # soluço do broker sob CPU disputada expulsava os membros do grupo; o commit
