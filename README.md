@@ -1,19 +1,21 @@
 <div align="center">
 
-# CentralOps
+# CentralOps — the SEGARK Pipeline engine
 
-**The security data pipeline built for multi-tenant SOCs and MSSPs.**
+**The open-source security data pipeline built for multi-tenant SOCs and MSSPs, by [SEGARK](https://www.segark.com/en/pipeline).**
 
 [![Build](https://img.shields.io/github/actions/workflow/status/SEGARK-oficial/CentralOps/build-and-publish.yml?branch=main)](https://github.com/SEGARK-oficial/CentralOps/actions/workflows/build-and-publish.yml)
 [![Release](https://img.shields.io/github/v/release/SEGARK-oficial/CentralOps)](https://github.com/SEGARK-oficial/CentralOps/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-[![Docs](https://img.shields.io/badge/docs-docs.segark.com-informational)](https://docs.segark.com)
+[![Docs](https://img.shields.io/badge/docs-docs.segark.com-informational)](https://docs.segark.com/en/centralops)
+[![Website](https://img.shields.io/badge/website-segark.com-informational)](https://www.segark.com/en/pipeline)
 
 </div>
 
 ---
 
-CentralOps is an open-source **Security Data Pipeline Platform (SDPP)**. It ingests
+CentralOps is the open-source engine of **[SEGARK Pipeline](https://www.segark.com/en/pipeline)**, a
+**Security Data Pipeline Platform (SDPP)** made by SEGARK. It ingests
 telemetry from heterogeneous security vendors, normalizes every event to a canonical
 **OCSF** envelope through a declarative, versioned mapping language, and routes the
 result to any SIEM or data lake — with per-organization isolation, formal quarantine of
