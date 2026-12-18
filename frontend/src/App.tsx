@@ -516,6 +516,17 @@ export const appRoutes = createRoutesFromElements(
   </Route>,
 )
 
+/**
+ * `useTransitions: false` mantém o comportamento do React Router 6. Na 7 o
+ * padrão embrulha TODA mudança de estado do roteador em
+ * `React.startTransition`; como filtro, busca e página vivem na URL
+ * (`useUrlState`), um input controlado pela URL deixava de atualizar no
+ * próprio evento: o React devolvia o valor antigo ao DOM e só depois
+ * aplicava o novo (o checkbox "Mostrar todos" dos mappings não ficava
+ * marcado ao clicar e o E2E reprovava).
+ */
+export const routerProviderOptions = { useTransitions: false } as const
+
 export default function App() {
   // Data router (createBrowserRouter + RouterProvider) em vez de
   // <BrowserRouter>: é o que habilita `useBlocker` — base de
@@ -528,7 +539,7 @@ export default function App() {
     // exibindo um fallback de página cheia acionável em vez de tela branca.
     <ErrorBoundary variant="page">
       <AuthProvider>
-        <RouterProvider router={router} />
+        <RouterProvider router={router} {...routerProviderOptions} />
       </AuthProvider>
     </ErrorBoundary>
   )

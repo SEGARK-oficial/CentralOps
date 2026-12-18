@@ -351,7 +351,6 @@ export const FlowNodeDetail: React.FC<FlowNodeDetailProps> = ({ node, onClose })
           preto puro abre um buraco cinza que não pertence à paleta.
           `aria-hidden` tira do leitor de tela; Escape é o equivalente por
           teclado (o clique aqui é só o caminho do mouse). */}
-      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
       <div
         className="absolute inset-0 bg-overlay"
         onClick={onClose}

@@ -169,7 +169,7 @@ const HistoryPage: React.FC = () => {
     [filteredOperationHistory, clients, t],
   )
 
-  const handleRefresh = () => { activeTab === "audit" ? fetchAuditHistory(appliedAuditFilters) : fetchHistory(selectedClient) }
+  const handleRefresh = () => { if (activeTab === "audit") fetchAuditHistory(appliedAuditFilters); else fetchHistory(selectedClient) }
   const handleAuditFilterChange = (field: keyof AuditFilters, value: string) => setAuditFilters((p) => ({ ...p, [field]: value }))
   const handleApplyAuditFilters = () => { setAuditCurrentPage(1); setAppliedAuditFilters({ ...auditFilters }) }
   const handleClearAuditFilters = () => { setAuditCurrentPage(1); setAuditFilters(emptyAuditFilters); setAppliedAuditFilters(emptyAuditFilters) }

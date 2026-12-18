@@ -472,7 +472,7 @@ const RoutesPage: React.FC = () => {
       try {
         await api.updateRoute(id, { enabled: enable })
         done++
-      } catch (err) {
+      } catch {
         errors.push(id)
       }
     }

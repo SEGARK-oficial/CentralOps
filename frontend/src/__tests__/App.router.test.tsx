@@ -6,8 +6,10 @@
  * react-router).
  */
 import { render, screen } from "@testing-library/react"
+import { createRoot } from "react-dom/client"
 import { createMemoryRouter, createRoutesFromElements, Route, RouterProvider, type RouteObject } from "react-router-dom"
-import { appRoutes } from "@/App"
+import { appRoutes, routerProviderOptions } from "@/App"
+import { booleanParam, useUrlState } from "@/hooks/useUrlState"
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary"
 import { useAuth } from "@/contexts/AuthContext"
 
@@ -96,5 +98,39 @@ describe("appRoutes — navegação", () => {
     expect(screen.queryByText(/Unexpected Application Error/i)).not.toBeInTheDocument()
     errorSpy.mockRestore()
     warnSpy.mockRestore()
+  })
+})
+
+describe("routerProviderOptions — input controlado pela URL", () => {
+  function ShowAll() {
+    const [f, setF] = useUrlState({ all: booleanParam(false) })
+    return <input type="checkbox" checked={f.all} onChange={(e) => setF({ all: e.target.checked })} />
+  }
+
+  // Fora de `act` de propósito: o `act` do Testing Library descarrega as
+  // transições e esconderia o problema. Com o padrão do React Router 7
+  // (`startTransition` em toda navegação) o checkbox volta desmarcado logo
+  // depois do clique e só marca depois — o E2E dos mappings reprovava assim.
+  it("o checkbox fica marcado no próprio clique (sem startTransition)", async () => {
+    const actEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    try {
+      const router = createMemoryRouter([{ path: "/", element: <ShowAll /> }])
+      root.render(<RouterProvider router={router} {...routerProviderOptions} />)
+      await vi.waitFor(() => expect(container.querySelector("input")).not.toBeNull())
+      const checkbox = container.querySelector("input") as HTMLInputElement
+
+      checkbox.click()
+
+      expect(checkbox.checked).toBe(true)
+      expect(router.state.location.search).toBe("?all=true")
+    } finally {
+      root.unmount()
+      container.remove()
+      ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = actEnv
+    }
   })
 })
