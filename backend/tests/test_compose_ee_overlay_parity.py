@@ -1,6 +1,6 @@
 """Guard: todo serviço da imagem da app na base tem override na overlay EE.
 
-Regressão real (snoc-lab3, 2026-11-12): a ADR-0018 criou o
+Regressão real (numa instalação de produção, 2026-11-12): a ADR-0018 criou o
 ``collector-raw-processor`` em ``compose/docker-compose.yml`` e ninguém o
 acrescentou em ``compose/docker-compose.ee.yml``. Numa stack EE o serviço
 herdava a imagem COMMUNITY da base (``${IMAGE_NAME}:${IMAGE_TAG}``) e sem a

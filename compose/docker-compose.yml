@@ -1,3 +1,30 @@
+# ============================================================================
+# CentralOps — stack de host único (docker compose).
+#
+# RECURSOS. Os valores padrão deste arquivo atendem um host dedicado de
+# 4 vCPU / 8 GB. Concorrência, réplicas e limite de memória de cada serviço são
+# variáveis (`compose/.env`); os valores recomendados para hosts maiores estão
+# na documentação, em "Dimensionamento e pré-requisitos".
+#
+# Três regras valem para todos os serviços:
+#
+# 1. SEM SWAP POR CONTAINER (`memswap_limit` = limite de memória). O default do
+#    Docker deixa cada container usar o dobro do limite somando swap. Com vários
+#    containers isso transforma falta de RAM em horas de swap num disco lento,
+#    com tudo "dentro do limite" e nada respondendo. Sem swap, o container que
+#    passa do teto é morto e reiniciado na hora — falha localizada e visível.
+#    (Quem precisa de swap num serviço específico redefine `memswap_limit` num
+#    arquivo de override.)
+# 2. `init: true` nos serviços da aplicação. Sem um init como PID 1, processo
+#    órfão (um healthcheck que passou do prazo, por exemplo) nunca é recolhido.
+# 3. Log com rotação (`x-logging`). O driver `json-file` sem `max-size` cresce
+#    até encher o disco, e disco cheio para o Redis e o broker.
+#
+# A soma dos limites de memória dos serviços não deve passar de ~1,5x a RAM do
+# host: limite é teto de anomalia, não reserva.
+# ============================================================================
+x-logging: &default-logging {driver: json-file, options: {max-size: "${LOG_MAX_SIZE:-20m}", max-file: "${LOG_MAX_FILE:-5}"}}
+
 services:
   # ── API (uvicorn)
   # Antes este serviço subia nginx + uvicorn + servia o SPA (fundido). Com o P0
@@ -6,6 +33,9 @@ services:
   # /api para cá pela rede do compose (centralops:8000). Mantém o nome
   # `centralops` para não quebrar o depends_on dos workers.
   centralops:
+    memswap_limit: ${API_MEMORY_LIMIT:-1g}
+    init: true
+    logging: *default-logging
     # drain de SIGTERM. A API drena rápido; 30s cobre o handoff.
     stop_grace_period: 30s
     # governança de recursos (pontos de partida — ajuste ao host).
@@ -13,14 +43,13 @@ services:
       # P1 — API STATELESS escalável: agora é SEGURO rodar N réplicas.
       # O init de schema saiu do import (entrypoint roda `python -m app.db.migrate`
       # como etapa, idempotente + serializada por advisory lock) e a master key
-      # vem do env (não de arquivo por-réplica). ⚠️ Como no beat, `replicas` é
-      # honrado por Swarm/k8s (e `docker compose up --scale centralops=N`), mas
-      # IGNORADO por `docker compose up` puro — que sobe 1.
+      # vem do env (não de arquivo por-réplica). `deploy.replicas` É honrado pelo
+      # `docker compose up` (Compose v2): API_REPLICAS=2 sobe duas.
       replicas: ${API_REPLICAS:-1}
       resources:
         limits:
           cpus: '1.0'
-          memory: 1g
+          memory: ${API_MEMORY_LIMIT:-1g}
         reservations:
           cpus: '0.25'
           memory: 256m
@@ -30,6 +59,11 @@ services:
       target: final
     image: ${IMAGE_NAME:-centralops}:${IMAGE_TAG:-latest}
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      - UVICORN_LIMIT_CONCURRENCY=${UVICORN_LIMIT_CONCURRENCY:-}
       # ── Features dos ADRs — declaradas em TODOS os serviços da app ──────
       #
       # Elas não estavam em serviço NENHUM, e o efeito era pior que um default
@@ -167,6 +201,8 @@ services:
   # ⚠️ No orquestrador/reverse-proxy: aponte o domínio/porta para ESTE serviço
   # (frontend), não o `centralops`. Mudar a UI re-publica SÓ esta imagem.
   frontend:
+    memswap_limit: 128m
+    logging: *default-logging
     stop_grace_period: 30s
     deploy:
       resources:
@@ -212,6 +248,8 @@ services:
   # Para usar SQLite, comente este service e ajuste DATABASE_URL no .env
   # para sqlite:////app/data/sophos.db.
   postgres:
+    memswap_limit: ${POSTGRES_MEMORY_LIMIT:-1g}
+    logging: *default-logging
     image: postgres:16-alpine
     environment:
       - POSTGRES_USER=${POSTGRES_USER:-centralops}
@@ -228,7 +266,7 @@ services:
       resources:
         limits:
           cpus: '1.0'
-          memory: 1g
+          memory: ${POSTGRES_MEMORY_LIMIT:-1g}
         reservations:
           cpus: '0.25'
           memory: 256m
@@ -248,6 +286,8 @@ services:
   # ── Collector Multi-Tenant (RF07, RNF05) ────────────────────────────
 
   pgbouncer:
+    memswap_limit: 128m
+    logging: *default-logging
     # ADR-0018 Onda 1 — pooling por TRANSAÇÃO na frente do Postgres. OPCIONAL:
     # ligue com COMPOSE_PROFILES=pgbouncer e aponte a app para ele no .env:
     #   DATABASE_URL=postgresql+psycopg2://<user>:<senha>@pgbouncer:5432/<db>
@@ -291,6 +331,8 @@ services:
     restart: unless-stopped
 
   redis:
+    memswap_limit: ${REDIS_MEMORY_LIMIT:-768m}
+    logging: *default-logging
     image: redis:7-alpine
     # AUTH sempre habilitado (RNF06). Em produção, considerar TLS via stunnel.
     command:
@@ -316,19 +358,29 @@ services:
       # crash-loop do beat (a premissa antiga de que "volatile-lru preserva o
       # broker/RedBeat sem-TTL" era FALSA para o lock). Aqui `volatile-lru` evicta
       # dedup/cache frios sob pressão — trade-off aceitável: duplicar entrega a
-      # destinos at-least-once (Sentinel/syslog/HEC) > parar a coleta. Dimensione
-      # REDIS_MAXMEMORY < limite do container.
+      # destinos at-least-once (Sentinel/syslog/HEC) > parar a coleta.
+      #
+      # ⚠️ REDIS_MAXMEMORY e REDIS_MEMORY_LIMIT andam JUNTOS: o limite do container
+      # precisa ser ~1,5x o maxmemory (buffers de cliente, fragmentação e a cópia
+      # do rewrite do AOF ficam FORA do maxmemory). Subir só o maxmemory — o limite
+      # era fixo em 768m e não havia como subi-lo — faz o Redis ser morto pelo
+      # limite antes de começar a expirar chaves.
       - --maxmemory
       - ${REDIS_MAXMEMORY:-512mb}
       - --maxmemory-policy
       - volatile-lru
+    # A senha chega ao `redis-cli` do healthcheck por REDISCLI_AUTH. Antes ia
+    # em `-a <senha>` na linha de comando: aparecia em todo `ps` do host a cada
+    # sondagem (de 5 em 5 s) e no texto do healthcheck em `docker inspect`.
+    environment:
+      - REDISCLI_AUTH=${REDIS_PASSWORD:?REDIS_PASSWORD obrigatorio - gere com openssl rand -base64 24 e coloque no .env}
     volumes:
       - redis-data:/data
     deploy:
       resources:
         limits:
           cpus: '1.0'  # Redis é single-thread; teto largo evita throttle que atrasaria o broker/lock
-          memory: 768m
+          memory: ${REDIS_MEMORY_LIMIT:-768m}
         reservations:
           memory: 128m
     # PROVA DE ESCRITA, não PING. `PING` é comando de LEITURA e responde PONG
@@ -340,7 +392,7 @@ services:
     # nesse cenário — e também quando o `noeviction` do control-plane enche,
     # que é igualmente uma parada de fato.
     healthcheck:
-      test: ["CMD-SHELL", "test \"$$(redis-cli --no-auth-warning -a '${REDIS_PASSWORD:?REDIS_PASSWORD obrigatorio - gere com openssl rand -base64 24 e coloque no .env}' SET __healthcheck__ 1 EX 30)\" = OK"]
+      test: ["CMD-SHELL", "test \"$$(redis-cli SET __healthcheck__ 1 EX 30)\" = OK"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -357,6 +409,8 @@ services:
   # Em PROD gerenciado: use um cluster/endpoint com noeviction + HA (failover),
   # SEPARADO do cluster de cache (volatile-lru) — ver README/values do Helm.
   redis-control:
+    memswap_limit: 384m
+    logging: *default-logging
     image: redis:7-alpine
     command:
       - redis-server
@@ -372,6 +426,11 @@ services:
       - ${REDIS_CONTROL_MAXMEMORY:-256mb}
       - --maxmemory-policy
       - noeviction
+    # A senha chega ao `redis-cli` do healthcheck por REDISCLI_AUTH. Antes ia
+    # em `-a <senha>` na linha de comando: aparecia em todo `ps` do host a cada
+    # sondagem (de 5 em 5 s) e no texto do healthcheck em `docker inspect`.
+    environment:
+      - REDISCLI_AUTH=${REDIS_PASSWORD:?REDIS_PASSWORD obrigatorio - gere com openssl rand -base64 24 e coloque no .env}
     volumes:
       - redis-control-data:/data
     deploy:
@@ -390,7 +449,7 @@ services:
     # nesse cenário — e também quando o `noeviction` do control-plane enche,
     # que é igualmente uma parada de fato.
     healthcheck:
-      test: ["CMD-SHELL", "test \"$$(redis-cli --no-auth-warning -a '${REDIS_PASSWORD:?REDIS_PASSWORD obrigatorio - gere com openssl rand -base64 24 e coloque no .env}' SET __healthcheck__ 1 EX 30)\" = OK"]
+      test: ["CMD-SHELL", "test \"$$(redis-cli SET __healthcheck__ 1 EX 30)\" = OK"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -414,6 +473,8 @@ services:
   # `profiles` mantém o serviço opcional: quem não usa enricher remoto não paga
   # o container. Para ligar: `docker compose --profile enrich up -d`.
   redis-enrich:
+    memswap_limit: 384m
+    logging: *default-logging
     image: redis:7-alpine
     profiles: ["enrich"]
     command:
@@ -431,6 +492,11 @@ services:
       - ${REDIS_ENRICH_MAXMEMORY:-256mb}
       - --maxmemory-policy
       - allkeys-lru
+    # A senha chega ao `redis-cli` do healthcheck por REDISCLI_AUTH. Antes ia
+    # em `-a <senha>` na linha de comando: aparecia em todo `ps` do host a cada
+    # sondagem (de 5 em 5 s) e no texto do healthcheck em `docker inspect`.
+    environment:
+      - REDISCLI_AUTH=${REDIS_PASSWORD:?REDIS_PASSWORD obrigatorio - gere com openssl rand -base64 24 e coloque no .env}
     deploy:
       resources:
         limits:
@@ -441,7 +507,7 @@ services:
     # PROVA DE ESCRITA, não PING — mesmo raciocínio das outras duas instâncias:
     # `PING` responde PONG com o Redis recusando 100% das escritas.
     healthcheck:
-      test: ["CMD-SHELL", "test \"$$(redis-cli --no-auth-warning -a '${REDIS_PASSWORD:?REDIS_PASSWORD obrigatorio - gere com openssl rand -base64 24 e coloque no .env}' SET __healthcheck__ 1 EX 30)\" = OK"]
+      test: ["CMD-SHELL", "test \"$$(redis-cli SET __healthcheck__ 1 EX 30)\" = OK"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -454,12 +520,14 @@ services:
   # tópico ``<prefix>.deliver`` (N partições, key=destination_id) e o
   # collector-kafka-dispatcher consome.
   redpanda:
+    memswap_limit: ${REDPANDA_MEMORY_LIMIT:-1g}
+    logging: *default-logging
     image: redpandadata/redpanda:v24.2.7
     command:
       - redpanda
       - start
-      - --smp=1
-      - --memory=512M
+      - --smp=${REDPANDA_SMP:-1}
+      - --memory=${REDPANDA_MEMORY:-512M}
       - --reserve-memory=0M
       - --overprovisioned
       - --node-id=0
@@ -478,12 +546,15 @@ services:
       resources:
         limits:
           cpus: '1.0'
-          memory: 1g
+          memory: ${REDPANDA_MEMORY_LIMIT:-1g}
         reservations:
           memory: 256m
     restart: unless-stopped
 
   collector-worker-priority:
+    memswap_limit: ${COLLECTOR_PRIORITY_MEMORY_LIMIT:-1g}
+    init: true
+    logging: *default-logging
     # Celery faz warm shutdown no SIGTERM (recebido direto, pois o
     # entrypoint faz exec do celery). Coleta priority é curta; 120s sobra.
     stop_grace_period: 120s
@@ -502,9 +573,22 @@ services:
       - collect.priority
       - -n
       - priority@%h
-      - --concurrency=4
+      - --concurrency=${COLLECTOR_PRIORITY_CONCURRENCY:-4}
+      - --without-gossip
+      - --without-mingle
       - --loglevel=info
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
+      # os workers pulam a própria migração. Falha aberta — passou do prazo, o
+      # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.
+      - WAIT_FOR_API_SECONDS=${WAIT_FOR_API_SECONDS:-90}
+      # Teto de RSS por filho do pool, em KiB; passou, o filho é reciclado ao
+      # terminar a task em voo. 0 desliga.
+      - CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB=${CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB:-393216}
       # ── Features dos ADRs — declaradas em TODOS os serviços da app ──────
       #
       # Elas não estavam em serviço NENHUM, e o efeito era pior que um default
@@ -611,11 +695,11 @@ services:
         # antes do worker tentar ler.
         condition: service_started
     deploy:
-      replicas: ${COLLECTOR_PRIORITY_REPLICAS:-2}
+      replicas: ${COLLECTOR_PRIORITY_REPLICAS:-1}
       resources:  # O7
         limits:
           cpus: '1.0'
-          memory: 1g
+          memory: ${COLLECTOR_PRIORITY_MEMORY_LIMIT:-1g}
         reservations:
           cpus: '0.25'
           memory: 256m
@@ -625,30 +709,47 @@ services:
     # o pool fica de pé, a fila não é consumida e NADA denuncia. Foi assim que a
     # coleta de um vendor inteiro ficou ~6h parada (ago/2026): o `restart:
     # unless-stopped` abaixo só age se o processo SAIR, e ele não saiu.
-    # `inspect ping` responde pelo mesmo caminho que o worker usa para consumir,
-    # então ele falha exatamente quando o consumer está morto.
+    #
+    # A prova é um HEARTBEAT em arquivo, gravado pelo próprio laço do consumer
+    # (o passo `Heart` do Celery, a cada ~2 s; ver app/collectors/
+    # worker_liveness.py). Consumer morto, broker inalcançável ou laço travado
+    # param o heartbeat e o arquivo envelhece. O healthcheck é um `stat`.
+    #
+    # Antes era `celery inspect ping`: provava a mesma coisa subindo um Python
+    # que importava a aplicação inteira — 2 a 4 s de CPU e ~100 MB por sondagem,
+    # por container, por minuto. Num host sem folga a sondagem passava do prazo,
+    # o Docker matava só o `sh -c` e o `celery inspect` ficava órfão, piorando a
+    # pressão que o atrasou. NÃO volte para ele; o guard
+    # test_compose_liveness_guards.py reprova.
     #
     # ⚠️ HONESTIDADE (mesma ressalva do collector-beat): sob `docker compose up`
     # puro, `unhealthy` NÃO reinicia — dá observabilidade (`ps` passa a mostrar
     # `(unhealthy)`) e gating de `depends_on`. Para AUTO-recuperar, suba o perfil
     # `autoheal` (`--profile autoheal`), ou rode em Swarm/k8s.
     #
-    # start_period cobre o boot: o entrypoint roda migração antes do exec.
+    # start_period cobre o boot: a espera limitada pela API (WAIT_FOR_API_SECONDS)
+    # mais o import da aplicação.
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.collectors.celery_app inspect ping -d priority@$$(hostname) --timeout 10 2>/dev/null | grep -q pong"]
-      interval: 60s
-      timeout: 20s
+      test: ["CMD-SHELL", "test -f /tmp/worker-heartbeat && [ $$(( $$(date +%s) - $$(stat -c %Y /tmp/worker-heartbeat) )) -lt 90 ]"]
+      interval: 30s
+      timeout: 5s
       retries: 3
-      start_period: 120s
+      start_period: 180s
     labels:
       autoheal: "true"
     restart: unless-stopped
 
   collector-worker-bulk:
-    # backfill é longo (até task_time_limit=900s). O grace precisa
-    # cobri-lo p/ o warm shutdown drenar a task em voo em vez de SIGKILL (com
-    # task_acks_late, um SIGKILL só re-entrega — desperdício, não perda).
-    stop_grace_period: 930s
+    memswap_limit: ${COLLECTOR_BULK_MEMORY_LIMIT:-1536m}
+    init: true
+    logging: *default-logging
+    # Warm shutdown com prazo CURTO. Uma task pode levar até task_time_limit
+    # (900 s) e o grace já foi 930 s para cobri-la — mas isso faz um `compose
+    # down`/upgrade esperar até 15 min por container, e não vale no desligamento
+    # do host: o systemd dá 90 s ao Docker e mata o resto. A task mediana dura
+    # segundos; a que não terminar no prazo é re-entregue (task_acks_late) e o
+    # backfill retoma do cursor salvo. Desperdício pontual, não perda.
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-120s}
     image: ${IMAGE_NAME:-centralops}:${IMAGE_TAG:-latest}
     entrypoint: ["/usr/local/bin/start-collector.sh"]
     command:
@@ -668,9 +769,22 @@ services:
       - collect.bulk,collect.backfill
       - -n
       - bulk@%h
-      - --concurrency=8
+      - --concurrency=${COLLECTOR_BULK_CONCURRENCY:-4}
+      - --without-gossip
+      - --without-mingle
       - --loglevel=info
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
+      # os workers pulam a própria migração. Falha aberta — passou do prazo, o
+      # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.
+      - WAIT_FOR_API_SECONDS=${WAIT_FOR_API_SECONDS:-90}
+      # Teto de RSS por filho do pool, em KiB; passou, o filho é reciclado ao
+      # terminar a task em voo. 0 desliga.
+      - CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB=${CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB:-393216}
       # ── Features dos ADRs — declaradas em TODOS os serviços da app ──────
       #
       # Elas não estavam em serviço NENHUM, e o efeito era pior que um default
@@ -767,30 +881,37 @@ services:
         condition: service_started
     # bulk recebe mais teto (backfill de até 90 dias) que priority.
     deploy:
+      replicas: ${COLLECTOR_BULK_REPLICAS:-1}
       resources:
         limits:
           cpus: '2.0'
-          memory: 2g
+          memory: ${COLLECTOR_BULK_MEMORY_LIMIT:-1536m}
         reservations:
           cpus: '0.5'
           memory: 512m
     # Liveness pelo CONSUMER — ver collector-worker-priority.
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.collectors.celery_app inspect ping -d bulk@$$(hostname) --timeout 10 2>/dev/null | grep -q pong"]
-      interval: 60s
-      timeout: 20s
+      test: ["CMD-SHELL", "test -f /tmp/worker-heartbeat && [ $$(( $$(date +%s) - $$(stat -c %Y /tmp/worker-heartbeat) )) -lt 90 ]"]
+      interval: 30s
+      timeout: 5s
       retries: 3
-      start_period: 120s
+      start_period: 180s
     labels:
       autoheal: "true"
     restart: unless-stopped
 
   # ── P2: housekeeping/compliance ISOLADO do backfill ────────────
   collector-raw-processor:
-    # backfill é longo (até task_time_limit=900s). O grace precisa
-    # cobri-lo p/ o warm shutdown drenar a task em voo em vez de SIGKILL (com
-    # task_acks_late, um SIGKILL só re-entrega — desperdício, não perda).
-    stop_grace_period: 930s
+    memswap_limit: ${COLLECTOR_RAW_PROCESSOR_MEMORY_LIMIT:-768m}
+    init: true
+    logging: *default-logging
+    # Warm shutdown com prazo CURTO. Uma task pode levar até task_time_limit
+    # (900 s) e o grace já foi 930 s para cobri-la — mas isso faz um `compose
+    # down`/upgrade esperar até 15 min por container, e não vale no desligamento
+    # do host: o systemd dá 90 s ao Docker e mata o resto. A task mediana dura
+    # segundos; a que não terminar no prazo é re-entregue (task_acks_late) e o
+    # backfill retoma do cursor salvo. Desperdício pontual, não perda.
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-120s}
     image: ${IMAGE_NAME:-centralops}:${IMAGE_TAG:-latest}
     entrypoint: ["/usr/local/bin/start-collector.sh"]
     # ADR-0018 Onda 2 — consome o tópico raw (eventos push gravados com ack pelo
@@ -798,6 +919,14 @@ services:
     # como o kafka-dispatcher: NÃO use ``python -m`` (o módulo é .so na imagem).
     command: ["python", "-c", "from app.collectors.dataplane.processor import main; main()"]
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
+      # os workers pulam a própria migração. Falha aberta — passou do prazo, o
+      # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.
+      - WAIT_FOR_API_SECONDS=${WAIT_FOR_API_SECONDS:-90}
       # ── Features dos ADRs — declaradas em TODOS os serviços da app ──────
       #
       # Elas não estavam em serviço NENHUM, e o efeito era pior que um default
@@ -897,7 +1026,7 @@ services:
       resources:
         limits:
           cpus: '2.0'
-          memory: 2g
+          memory: ${COLLECTOR_RAW_PROCESSOR_MEMORY_LIMIT:-768m}
         reservations:
           cpus: '0.5'
           memory: 512m
@@ -915,6 +1044,9 @@ services:
 
   # ── P2: housekeeping/compliance ISOLADO do backfill ────────────
   collector-worker-maintenance:
+    memswap_limit: ${COLLECTOR_MAINTENANCE_MEMORY_LIMIT:-768m}
+    init: true
+    logging: *default-logging
     # Consome maintenance + maintenance.high (retention purge RNF7.2/7.3, PAT
     # expiration housekeeping, sync_sophos_partner discovery). Tasks declaradas
     # com @shared_task(queue="maintenance") em partner_sync_tasks,
@@ -935,9 +1067,22 @@ services:
       - maintenance,maintenance.high
       - -n
       - maintenance@%h
-      - --concurrency=4
+      - --concurrency=${COLLECTOR_MAINTENANCE_CONCURRENCY:-2}
+      - --without-gossip
+      - --without-mingle
       - --loglevel=info
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
+      # os workers pulam a própria migração. Falha aberta — passou do prazo, o
+      # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.
+      - WAIT_FOR_API_SECONDS=${WAIT_FOR_API_SECONDS:-90}
+      # Teto de RSS por filho do pool, em KiB; passou, o filho é reciclado ao
+      # terminar a task em voo. 0 desliga.
+      - CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB=${CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB:-393216}
       # ── Features dos ADRs — declaradas em TODOS os serviços da app ──────
       #
       # Elas não estavam em serviço NENHUM, e o efeito era pior que um default
@@ -1040,29 +1185,32 @@ services:
       resources:  # O7 — housekeeping leve.
         limits:
           cpus: '1.0'
-          memory: 512m
+          memory: ${COLLECTOR_MAINTENANCE_MEMORY_LIMIT:-768m}
         reservations:
           cpus: '0.25'
           memory: 128m
     # Liveness pelo CONSUMER — ver collector-worker-priority.
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.collectors.celery_app inspect ping -d maintenance@$$(hostname) --timeout 10 2>/dev/null | grep -q pong"]
-      interval: 60s
-      timeout: 20s
+      test: ["CMD-SHELL", "test -f /tmp/worker-heartbeat && [ $$(( $$(date +%s) - $$(stat -c %Y /tmp/worker-heartbeat) )) -lt 90 ]"]
+      interval: 30s
+      timeout: 5s
       retries: 3
-      start_period: 120s
+      start_period: 180s
     labels:
       autoheal: "true"
     restart: unless-stopped
 
   collector-worker-query:
+    memswap_limit: ${COLLECTOR_QUERY_MEMORY_LIMIT:-768m}
+    init: true
+    logging: *default-logging
     # pool DEDICADO da query federada ao vivo (QueryService). Consome
     # SÓ collect.query — isolado da ingestão (collect.priority/bulk) para uma query
     # lenta de um tenant não estrangular o polling realtime nem o backfill. Sem este
     # consumer, os jobs de POST /query-jobs ficam pending para sempre no Redis.
-    # Tasks: collectors.query.run_job (query_tasks.run_query_job). Grace cobre o
-    # time_limit=900s da task para drenar a query em voo no warm shutdown.
-    stop_grace_period: 930s
+    # Tasks: collectors.query.run_job (query_tasks.run_query_job). Grace curto —
+    # ver collector-worker-bulk.
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-120s}
     image: ${IMAGE_NAME:-centralops}:${IMAGE_TAG:-latest}
     entrypoint: ["/usr/local/bin/start-collector.sh"]
     command:
@@ -1074,9 +1222,22 @@ services:
       - collect.query
       - -n
       - query@%h
-      - --concurrency=4
+      - --concurrency=${COLLECTOR_QUERY_CONCURRENCY:-2}
+      - --without-gossip
+      - --without-mingle
       - --loglevel=info
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
+      # os workers pulam a própria migração. Falha aberta — passou do prazo, o
+      # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.
+      - WAIT_FOR_API_SECONDS=${WAIT_FOR_API_SECONDS:-90}
+      # Teto de RSS por filho do pool, em KiB; passou, o filho é reciclado ao
+      # terminar a task em voo. 0 desliga.
+      - CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB=${CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB:-393216}
       # ── Features dos ADRs — declaradas em TODOS os serviços da app ──────
       #
       # Elas não estavam em serviço NENHUM, e o efeito era pior que um default
@@ -1176,27 +1337,30 @@ services:
       resources:  # O7 — query é I/O-bound (espera o Indexer/Data Lake).
         limits:
           cpus: '1.0'
-          memory: 1g
+          memory: ${COLLECTOR_QUERY_MEMORY_LIMIT:-768m}
         reservations:
           cpus: '0.25'
           memory: 256m
     # Liveness pelo CONSUMER — ver collector-worker-priority.
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.collectors.celery_app inspect ping -d query@$$(hostname) --timeout 10 2>/dev/null | grep -q pong"]
-      interval: 60s
-      timeout: 20s
+      test: ["CMD-SHELL", "test -f /tmp/worker-heartbeat && [ $$(( $$(date +%s) - $$(stat -c %Y /tmp/worker-heartbeat) )) -lt 90 ]"]
+      interval: 30s
+      timeout: 5s
       retries: 3
-      start_period: 120s
+      start_period: 180s
     labels:
       autoheal: "true"
     restart: unless-stopped
 
   collector-dispatcher:
+    memswap_limit: ${COLLECTOR_DISPATCHER_MEMORY_LIMIT:-768m}
+    init: true
+    logging: *default-logging
     # Só o REENVIO da DLQ pedido pela UI (drain_destination_dlq, fila
     # dispatch.dlq). A entrega em si é do collector-kafka-dispatcher; as filas
-    # dispatch.destination.N saíram no ADR-0018 Onda 5. Uma task é limitada por
-    # task_time_limit=900s; grace ≥ isso drena o envio em voo.
-    stop_grace_period: 930s
+    # dispatch.destination.N saíram no ADR-0018 Onda 5. Grace curto — ver
+    # collector-worker-bulk.
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-120s}
     image: ${IMAGE_NAME:-centralops}:${IMAGE_TAG:-latest}
     entrypoint: ["/usr/local/bin/start-collector.sh"]
     command:
@@ -1208,9 +1372,22 @@ services:
       - dispatch.dlq
       - -n
       - dispatch@%h
-      - --concurrency=2
+      - --concurrency=${COLLECTOR_DISPATCHER_CONCURRENCY:-2}
+      - --without-gossip
+      - --without-mingle
       - --loglevel=info
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
+      # os workers pulam a própria migração. Falha aberta — passou do prazo, o
+      # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.
+      - WAIT_FOR_API_SECONDS=${WAIT_FOR_API_SECONDS:-90}
+      # Teto de RSS por filho do pool, em KiB; passou, o filho é reciclado ao
+      # terminar a task em voo. 0 desliga.
+      - CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB=${CELERY_WORKER_MAX_MEMORY_PER_CHILD_KB:-393216}
       # ── Features dos ADRs — declaradas em TODOS os serviços da app ──────
       #
       # Elas não estavam em serviço NENHUM, e o efeito era pior que um default
@@ -1316,20 +1493,20 @@ services:
         condition: service_started
     # Liveness pelo CONSUMER — ver collector-worker-priority.
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.collectors.celery_app inspect ping -d dispatch@$$(hostname) --timeout 10 2>/dev/null | grep -q pong"]
-      interval: 60s
-      timeout: 20s
+      test: ["CMD-SHELL", "test -f /tmp/worker-heartbeat && [ $$(( $$(date +%s) - $$(stat -c %Y /tmp/worker-heartbeat) )) -lt 90 ]"]
+      interval: 30s
+      timeout: 5s
       retries: 3
-      start_period: 120s
+      start_period: 180s
     labels:
       autoheal: "true"
     restart: unless-stopped
     deploy:
-      replicas: ${COLLECTOR_DISPATCHER_REPLICAS:-2}   # W7: 2 replicas por default
+      replicas: ${COLLECTOR_DISPATCHER_REPLICAS:-1}
       resources:  # O7
         limits:
           cpus: '1.0'
-          memory: 1g
+          memory: ${COLLECTOR_DISPATCHER_MEMORY_LIMIT:-768m}
         reservations:
           cpus: '0.25'
           memory: 256m
@@ -1340,7 +1517,10 @@ services:
   # entrega, wazuh-default incluso. Escalável por réplicas (consumer group
   # ``centralops-dispatcher``; no k8s = KEDA por lag).
   collector-kafka-dispatcher:
-    stop_grace_period: 930s
+    memswap_limit: ${COLLECTOR_KAFKA_DISPATCHER_MEMORY_LIMIT:-768m}
+    init: true
+    logging: *default-logging
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-120s}
     image: ${IMAGE_NAME:-centralops}:${IMAGE_TAG:-latest}
     entrypoint: ["/usr/local/bin/start-collector.sh"]
     # NÃO usar ``python -m``: na imagem Cython-compilada o módulo é um .so e o -m
@@ -1348,6 +1528,14 @@ services:
     # tanto compilado quanto em .py (dev). (collectors/ é compilado; db/ não.)
     command: ["python", "-c", "from app.collectors.dataplane.dispatcher import main; main()"]
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
+      # os workers pulam a própria migração. Falha aberta — passou do prazo, o
+      # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.
+      - WAIT_FOR_API_SECONDS=${WAIT_FOR_API_SECONDS:-90}
       # ── Features dos ADRs — declaradas em TODOS os serviços da app ──────
       #
       # Elas não estavam em serviço NENHUM, e o efeito era pior que um default
@@ -1441,13 +1629,26 @@ services:
         condition: service_healthy
       centralops:
         condition: service_started
+    # Liveness por heartbeat, igual ao raw-processor: o dispatcher toca
+    # /tmp/dispatcher-heartbeat a cada lote entregue E no emissor de lag em
+    # background (KAFKA_LAG_REFRESH_SECONDS), então um dispatcher ocioso continua
+    # saudável e um laço travado envelhece o arquivo. Este serviço não tinha
+    # healthcheck nenhum: `docker compose ps` mostrava `Up` para qualquer estado.
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/dispatcher-heartbeat && [ $$(( $$(date +%s) - $$(stat -c %Y /tmp/dispatcher-heartbeat) )) -lt 120 ]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+    labels:
+      autoheal: "true"
     restart: unless-stopped
     deploy:
-      replicas: ${COLLECTOR_KAFKA_DISPATCHER_REPLICAS:-2}
+      replicas: ${COLLECTOR_KAFKA_DISPATCHER_REPLICAS:-1}
       resources:  # O7
         limits:
           cpus: '1.0'
-          memory: 1g
+          memory: ${COLLECTOR_KAFKA_DISPATCHER_MEMORY_LIMIT:-768m}
         reservations:
           cpus: '0.25'
           memory: 256m
@@ -1457,6 +1658,9 @@ services:
   # compartilhável; para escalar, ponha um balanceador L4 na frente ou use o
   # edge-collector (Vector) apontando para POST /api/ingest.
   syslog-receiver:
+    memswap_limit: 256m
+    init: true
+    logging: *default-logging
     stop_grace_period: 30s
     image: ${IMAGE_NAME:-centralops}:${IMAGE_TAG:-latest}
     entrypoint: ["/usr/local/bin/start-collector.sh"]
@@ -1466,6 +1670,14 @@ services:
       - "${SYSLOG_TCP_PORT:-514}:514/tcp"
       - "${SYSLOG_TLS_PORT:-6514}:6514/tcp"
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
+      # os workers pulam a própria migração. Falha aberta — passou do prazo, o
+      # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.
+      - WAIT_FOR_API_SECONDS=${WAIT_FOR_API_SECONDS:-90}
       # Flags de feature: os guards de paridade do compose exigem que TODO
       # serviço da imagem da app declare o mesmo conjunto (sem env_file, o que
       # não está aqui não chega ao processo — e declarar em uns e não em outros
@@ -1541,6 +1753,9 @@ services:
           memory: 64m
 
   collector-beat:
+    memswap_limit: 256m
+    init: true
+    logging: *default-logging
     # o beat só agenda (não executa tasks longas); 30s sobra.
     stop_grace_period: 30s
     image: ${IMAGE_NAME:-centralops}:${IMAGE_TAG:-latest}
@@ -1554,6 +1769,14 @@ services:
       # O arquivo celerybeat-schedule do PersistentScheduler não é mais usado.
       - --loglevel=info
     environment:
+      # ── Recursos e boot (ver a doc "Dimensionamento e pré-requisitos") ──
+      # Declaradas aqui porque não há `env_file:`: o que não está na lista do
+      # serviço não chega ao processo, mesmo estando no `.env`.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
+      # os workers pulam a própria migração. Falha aberta — passou do prazo, o
+      # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.
+      - WAIT_FOR_API_SECONDS=${WAIT_FOR_API_SECONDS:-90}
       # ── Features dos ADRs — declaradas em TODOS os serviços da app ──────
       #
       # Elas não estavam em serviço NENHUM, e o efeito era pior que um default
@@ -1669,11 +1892,9 @@ services:
     # beat com leader-election via RedBeat (lock distribuído,
     # redbeat_lock_key/timeout em celery_app.py) — só o detentor dispara; os
     # demais ficam hot-standby e assumem em segundos no failover.
-    # ⚠️ HONESTIDADE: `deploy.replicas` é IGNORADO por `docker compose up` puro (só
-    # Swarm/`docker stack deploy` e k8s honram) → default 1 (SPOF aceitável num nó
-    # único). O lock RedBeat torna SEGURO rodar 2+; HA real vem de
-    # `docker compose up -d --scale collector-beat=2`, Swarm ou k8s (o lock garante
-    # que escalar nunca duplica disparos). CAVEAT --scale=2: só o LÍDER roda tick()
+    # Default 1 (SPOF aceitável num nó único). O lock RedBeat torna SEGURO rodar
+    # 2+ (`COLLECTOR_BEAT_REPLICAS=2` — o Compose v2 honra `deploy.replicas`); o
+    # lock garante que escalar nunca duplica disparos. CAVEAT com 2: só o LÍDER roda tick()
     # → o healthcheck de heartbeat marca o STANDBY como unhealthy (benigno sob
     # compose puro; se usar autoheal, troque o probe pelo PTTL do lock).
     deploy:

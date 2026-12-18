@@ -68,31 +68,31 @@ services:
   # ── Celery workers + beat: EE image + centralops_ee.celery_app ──
   collector-worker-priority:
     image: ${CENTRALOPS_EE_IMAGE:-centralops-ee:latest}
-    command: [celery, -A, centralops_ee.celery_app, worker, -Q, collect.priority, -n, priority@%h, --concurrency=4, --loglevel=info]
+    command: [celery, -A, centralops_ee.celery_app, worker, -Q, collect.priority, -n, priority@%h, "--concurrency=${COLLECTOR_PRIORITY_CONCURRENCY:-4}", --without-gossip, --without-mingle, --loglevel=info]
     environment: *ee-license-env
     volumes: *ee-keyring-vol
 
   collector-worker-bulk:
     image: ${CENTRALOPS_EE_IMAGE:-centralops-ee:latest}
-    command: [celery, -A, centralops_ee.celery_app, worker, -Q, "collect.bulk,collect.backfill", -n, bulk@%h, --concurrency=8, --loglevel=info]
+    command: [celery, -A, centralops_ee.celery_app, worker, -Q, "collect.bulk,collect.backfill", -n, bulk@%h, "--concurrency=${COLLECTOR_BULK_CONCURRENCY:-4}", --without-gossip, --without-mingle, --loglevel=info]
     environment: *ee-license-env
     volumes: *ee-keyring-vol
 
   collector-worker-maintenance:
     image: ${CENTRALOPS_EE_IMAGE:-centralops-ee:latest}
-    command: [celery, -A, centralops_ee.celery_app, worker, -Q, "maintenance,maintenance.high", -n, maintenance@%h, --concurrency=4, --loglevel=info]
+    command: [celery, -A, centralops_ee.celery_app, worker, -Q, "maintenance,maintenance.high", -n, maintenance@%h, "--concurrency=${COLLECTOR_MAINTENANCE_CONCURRENCY:-2}", --without-gossip, --without-mingle, --loglevel=info]
     environment: *ee-license-env
     volumes: *ee-keyring-vol
 
   collector-worker-query:
     image: ${CENTRALOPS_EE_IMAGE:-centralops-ee:latest}
-    command: [celery, -A, centralops_ee.celery_app, worker, -Q, collect.query, -n, query@%h, --concurrency=4, --loglevel=info]
+    command: [celery, -A, centralops_ee.celery_app, worker, -Q, collect.query, -n, query@%h, "--concurrency=${COLLECTOR_QUERY_CONCURRENCY:-2}", --without-gossip, --without-mingle, --loglevel=info]
     environment: *ee-license-env
     volumes: *ee-keyring-vol
 
   collector-dispatcher:
     image: ${CENTRALOPS_EE_IMAGE:-centralops-ee:latest}
-    command: [celery, -A, centralops_ee.celery_app, worker, -Q, "dispatch.dlq", -n, dispatch@%h, --concurrency=2, --loglevel=info]
+    command: [celery, -A, centralops_ee.celery_app, worker, -Q, "dispatch.dlq", -n, dispatch@%h, "--concurrency=${COLLECTOR_DISPATCHER_CONCURRENCY:-2}", --without-gossip, --without-mingle, --loglevel=info]
     environment: *ee-license-env
     volumes: *ee-keyring-vol
 
