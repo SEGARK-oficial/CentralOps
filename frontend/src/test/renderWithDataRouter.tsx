@@ -43,6 +43,7 @@ export function renderWithDataRouter(
     [{ path, element: ui }, ...routes, { path: "*", element: <CurrentLocation /> }],
     { initialEntries: initialEntries ?? [path], initialIndex },
   )
-  const result = render(<RouterProvider router={router} />, renderOptions)
+  // Mesmo `useTransitions={false}` do App (ver App.tsx).
+  const result = render(<RouterProvider router={router} useTransitions={false} />, renderOptions)
   return { ...result, router }
 }
