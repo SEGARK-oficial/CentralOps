@@ -435,3 +435,15 @@ def _memory_dataplane(monkeypatch):
     monkeypatch.setattr(_kt._producer_thread, "_produce_value", _produce_value, raising=False)
     monkeypatch.setattr(_raw, "_raw_topic_ready", True)
     yield records
+
+
+@_pytest.fixture(autouse=True)
+def _stall_watchdog_never_outlives_a_test():
+    """O processor e o dispatcher armam o watchdog de laço travado
+    (``dataplane/stall_watchdog``: ``faulthandler`` com ``exit=True``). Um teste
+    que os roda e termina sem passar pelo ``finally`` deixaria o prazo armado no
+    processo do pytest, que morreria minutos depois no meio de outro teste."""
+    yield
+    import faulthandler as _faulthandler
+
+    _faulthandler.cancel_dump_traceback_later()

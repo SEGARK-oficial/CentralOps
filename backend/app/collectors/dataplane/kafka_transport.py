@@ -34,6 +34,7 @@ import zlib
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from ...core.config import settings
+from . import stall_watchdog
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,12 @@ _DLQ_FAILURE_BACKOFF_S = 10.0
 # que um dispatcher OCIOSO não seja morto). Best-effort: /tmp pode ser read-only.
 _READY_FILE = "/tmp/dispatcher-ready"
 _HEARTBEAT_FILE = "/tmp/dispatcher-heartbeat"
+
+
+def _arm_stall_watchdog() -> None:
+    stall_watchdog.arm(
+        settings.DATAPLANE_STALL_WATCHDOG_SECONDS, settings.KAFKA_LAG_REFRESH_SECONDS
+    )
 
 
 def _touch_health(path: str) -> None:
@@ -1109,6 +1116,7 @@ async def run_dispatch_consumer(stop_event: Optional[threading.Event] = None) ->
         while True:
             await asyncio.sleep(max(1, settings.KAFKA_LAG_REFRESH_SECONDS))
             _touch_health(_HEARTBEAT_FILE)
+            _arm_stall_watchdog()
             try:
                 await _emit_consumer_lag(consumer, metrics)
             except Exception:  # pragma: no cover — lag é advisory, nunca derruba o loop
@@ -1119,6 +1127,7 @@ async def run_dispatch_consumer(stop_event: Optional[threading.Event] = None) ->
 
         return await park(value, str(dest_id), reason)
 
+    _arm_stall_watchdog()
     lag_task = asyncio.create_task(_emit_lag())
     # UM cliente Redis para o processo (ADR-0018 Onda 3f). O despacho criava um
     # por lote — o padrão das tasks Celery, cujo loop morre a cada task — e cada
@@ -1483,6 +1492,7 @@ async def run_dispatch_consumer(stop_event: Optional[threading.Event] = None) ->
         if inflight:
             await asyncio.gather(*list(inflight), return_exceptions=True)
     finally:
+        stall_watchdog.disarm()  # o encerramento abaixo não tem quem rearme
         lag_task.cancel()
         try:
             await lag_task

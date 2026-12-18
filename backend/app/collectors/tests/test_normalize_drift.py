@@ -379,3 +379,72 @@ def test_sample_mode_none_persists_nothing() -> None:
 
 def test_sample_mode_raw_keeps_the_legacy_behaviour() -> None:
     assert drift_mod.build_sample_value("svc_backup", mode="raw") == "svc_backup"
+
+
+# ── classificação: custo linear, com qualquer valor do cliente ───────────────
+#
+# Incidente de 2026-12: o ``path_posix`` era ``^/(?:[^/\0]+/?)+$``. Repetição
+# dentro de repetição: um valor tipo caminho com ``//`` dobrava o custo a cada
+# caractere, e como o ``re`` não solta o GIL o raw processor inteiro congelou
+# por horas (sem heartbeat, sem log, sem tratar SIGTERM).
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("/", "<string len=1>"),
+        ("/var/log/syslog", "<path_posix>"),
+        ("/wp-content/plugins/abcdefghijklmnopqrstuvwxyz//x", "<path_posix>"),
+        ("/com\0nul", "<string len=8>"),
+        ("a@b.c", "<email>"),
+        ("a@b", "<string len=3>"),
+        ("a@.c", "<string len=4>"),
+        ("a@b.", "<string len=4>"),
+        ("a@b@c.d", "<string len=7>"),
+        ("a b@c.d", "<string len=7>"),
+        ("2001:db8::1", "<ipv6>"),
+        ("2026-07-23", "<date>"),
+        ("da39a3ee5e6b4b0d3255bfef95601890afd80709", "<sha1>"),
+        ("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "<sha256>"),
+        ("-12.50", "<number_str>"),
+        ("1" * 65, "<number_str>"),
+        ("a" * 65, "<string len=65>"),
+    ],
+)
+def test_classify_edge_cases(value, expected) -> None:
+    assert drift_mod.build_sample_value(value, mode="masked") == expected
+
+
+_N = 200_000
+_PATHOLOGICAL = [
+    "/" + "a" * _N + "//x",                 # o caso do incidente
+    "/" + "a/" * _N + "\0",
+    "u@" + "a." * _N + " ",                 # e-mail: quadrático na regex antiga
+    "u@" + "a" * _N,
+    "@" * _N,
+    "http://" + "a" * _N + " ",
+    "a" * _N + "://",
+    "1" * _N + "x",
+    "1" * _N + "." + "1" * _N + "x",
+    "2026-07-23T10:00:00" + "9" * _N,
+    "C:\\" + "a\\" * _N,
+    ":" * _N,
+    "0" * _N,
+    "a.b@" * (_N // 4),
+    " " * _N,
+]
+
+
+@pytest.mark.parametrize("idx", range(len(_PATHOLOGICAL)))
+def test_classify_is_linear_on_hostile_values(idx: int) -> None:
+    """Nenhum formato pode custar mais que tempo linear: 200 mil caracteres em
+    bem menos de um segundo. Com backtracking, 40 caracteres já levam horas."""
+    import time
+
+    value = _PATHOLOGICAL[idx]
+    start = time.perf_counter()
+    label = drift_mod.build_sample_value(value, mode="masked")
+    elapsed = time.perf_counter() - start
+
+    assert label and label.startswith("<") and label.endswith(">")
+    assert value[:32] not in label
+    assert elapsed < 1.0, f"classificação levou {elapsed:.2f}s"

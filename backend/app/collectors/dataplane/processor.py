@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from ...core.config import settings
+from . import stall_watchdog
 from .raw import decode_raw, raw_topic
 
 logger = logging.getLogger(__name__)
@@ -130,6 +131,12 @@ async def process_group(
     return await pipeline.process_raw_events(
         integration_id, stream, events, ids=ids, dedupe=_window_for(partition),
         historical=historical,
+    )
+
+
+def _arm_watchdog() -> None:
+    stall_watchdog.arm(
+        settings.DATAPLANE_STALL_WATCHDOG_SECONDS, settings.KAFKA_LAG_REFRESH_SECONDS
     )
 
 
@@ -252,6 +259,7 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
         while True:
             await asyncio.sleep(max(1, settings.KAFKA_LAG_REFRESH_SECONDS))
             _touch(_HEARTBEAT_FILE)
+            _arm_watchdog()
             try:
                 assigned = consumer.assignment()
                 if not assigned:
@@ -267,6 +275,7 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
             except Exception:  # pragma: no cover — lag é advisory
                 pass
 
+    _arm_watchdog()
     lag_task = asyncio.create_task(_lag())
     try:
         while not (stop_event is not None and stop_event.is_set()):
@@ -289,6 +298,7 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
                     if not done:
                         break  # seek feito: o resto desta partição é relido depois
     finally:
+        stall_watchdog.disarm()  # o drain abaixo não tem quem rearme
         lag_task.cancel()
         try:
             await lag_task
