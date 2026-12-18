@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.26.1](https://github.com/SEGARK-oficial/CentralOps/compare/v2.26.0...v2.26.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **dataplane:** classificação do drift em tempo linear e watchdog de laço travado ([#163](https://github.com/SEGARK-oficial/CentralOps/issues/163)) ([c49aa4b](https://github.com/SEGARK-oficial/CentralOps/commit/c49aa4b4eba5e58001a3e1655caa8de443de4844))
+
 ## [2.26.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.25.1...v2.26.0) (2026-12-18)
 
 
