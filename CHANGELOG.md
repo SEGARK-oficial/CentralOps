@@ -1,5 +1,31 @@
 # Changelog
 
+## [2.26.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.25.1...v2.26.0) (2026-12-18)
+
+
+### Features
+
+* **dataplane:** segmentos menores, retenção explícita do deliver e reconciliação de tópico existente ([859d3e8](https://github.com/SEGARK-oficial/CentralOps/commit/859d3e81959fe0e3019220ced1850ad099ba072b))
+
+
+### Bug Fixes
+
+* **api:** Argon2 fora de cada request com PAT e contadores de observabilidade que encolhem ([1f85523](https://github.com/SEGARK-oficial/CentralOps/commit/1f85523da53ffac2f11060e61280425abbeabf35))
+* **api:** tira o Argon2 de cada request com PAT e limita a concorrência ([5f989fa](https://github.com/SEGARK-oficial/CentralOps/commit/5f989faf914dbf3f5da2432f9276fedce9c33517))
+* **collectors:** ciclo sem progresso vira falha visível em vez de "collection ok" ([#156](https://github.com/SEGARK-oficial/CentralOps/issues/156)) ([e012ce2](https://github.com/SEGARK-oficial/CentralOps/commit/e012ce2277d668276a7fd090409cf561268cab1f))
+* **compose:** dimensionamento por perfil, sem swap por container e liveness por heartbeat ([c5058fa](https://github.com/SEGARK-oficial/CentralOps/commit/c5058fa90cfc96b14971d5096da084ff9127fab0))
+* **compose:** dimensionamento por variável, sem swap por container e checagem no boot ([ff86826](https://github.com/SEGARK-oficial/CentralOps/commit/ff868267ccca151df91d1751fe6b74130a195242))
+* **compose:** passa a retenção dos tópicos de entrega e de estacionamento aos serviços ([4720338](https://github.com/SEGARK-oficial/CentralOps/commit/4720338e0682469630832ff06192c3a231fd67de))
+* **compose:** sem perfis pré-definidos nem checagem extra no boot ([69bd6a2](https://github.com/SEGARK-oficial/CentralOps/commit/69bd6a28992ffead6dea471e46c13d88cf9c427f))
+* **dataplane:** destino marcado lento só estaciona o que excede a concorrência dele ([95f91bd](https://github.com/SEGARK-oficial/CentralOps/commit/95f91bdf42528756c202cb60ff359e9f5becd1e7))
+* **dataplane:** drenador do estacionamento não pula lote e tem teto de tentativas ([098d671](https://github.com/SEGARK-oficial/CentralOps/commit/098d6714e5cbab577791054872e8c14fac478911))
+* **dataplane:** estacionamento que não pula lote, destino lento sem desvio em massa e retenção explícita dos tópicos ([fc42d68](https://github.com/SEGARK-oficial/CentralOps/commit/fc42d68e645380d6d2b95b8577898e9d00b6ce81))
+* **frontend:** React Router 7 sem startTransition (input controlado pela URL) ([361795c](https://github.com/SEGARK-oficial/CentralOps/commit/361795ca811f689338570ccfc2435e3244ff1a7c))
+* **observabilidade:** limita os hashes de contador na escrita e na leitura ([e271b60](https://github.com/SEGARK-oficial/CentralOps/commit/e271b60de4bc34a0456f015621167ae750315d2e))
+* **security:** zera os 36 alertas do Dependabot do frontend ([a7ece5a](https://github.com/SEGARK-oficial/CentralOps/commit/a7ece5a690f83c670f521b43be31b59e183f672f))
+* **security:** zera os 36 alertas do Dependabot do frontend ([6262cb8](https://github.com/SEGARK-oficial/CentralOps/commit/6262cb8ceb106eaf02c829c9349b23e1013d6fa8))
+* **workers:** liveness por heartbeat em arquivo e teto de memória por filho ([f01b6af](https://github.com/SEGARK-oficial/CentralOps/commit/f01b6aff581a491dd3dd3de14ab6f7390ff48c3f))
+
 ## [2.25.1](https://github.com/SEGARK-oficial/CentralOps/compare/v2.25.0...v2.25.1) (2026-12-11)
 
 
