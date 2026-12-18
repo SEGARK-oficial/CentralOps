@@ -70,7 +70,12 @@ from ..cursor_boundary import BoundaryKeys
 from ..metrics import API_LATENCY
 from ._cursor_selfheal import is_stale_cursor_response, log_stale_cursor
 from ._sophos_common import resolve_sophos_domain
-from .sophos import _normalize_ts, _safe_cursor_ts  # timestamp compartilhado
+from .sophos import (  # timestamp e rate limit compartilhados
+    SophosRateLimitedError,
+    _normalize_ts,
+    _parse_retry_after,
+    _safe_cursor_ts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +132,12 @@ _MAX_RESIZES_PER_CYCLE = 3
 
 # Folga da redução proporcional (densidade nunca é uniforme).
 _SHRINK_SAFETY = 0.8
+
+# Menor página que pedimos depois de um 413 (dez/2026). A Sophos recusa com 413 a
+# página cujo CORPO passa do limite dela — detecções com ``raw`` grande. Página de
+# 50 que estoura estoura em toda releitura; a saída é pedir menos itens por página.
+# Abaixo disto, 413 é erro de verdade e sobe.
+_MIN_PAGE_SIZE = 5
 
 # Timeout duro por requisição de poll (segundos). Previne que uma
 # resposta travada do endpoint de status prenda o loop indefinidamente.
@@ -310,12 +321,31 @@ class SophosDetectionsCollector(BaseCollector):
 
             request_started = time.monotonic()
             stale_run = False
+            too_large = False
             payload: Dict[str, Any] = {}
             async with self.ctx.domain_limiter.slot(self.domain):
                 async with self.ctx.session.get(
                     results_url, headers=self.ctx.headers, params=params
                 ) as resp:
-                    if is_stale_cursor_response(resp.status, has_opaque_token=bool(run_id)):
+                    if resp.status == 429:
+                        # Cota, não token: esperar e repetir a MESMA página com o
+                        # run intacto (o pipeline regrava o cursor do início do
+                        # ciclo, que ainda aponta para este run).
+                        retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
+                        await self.ctx.rate_limiter.backoff(self.platform, retry_after)
+                        raise SophosRateLimitedError(retry_after)
+                    if resp.status == 413 and page_size > _MIN_PAGE_SIZE:
+                        # A página é grande demais — e continuará sendo em toda
+                        # releitura do mesmo run. Antes isto caía na auto-cura de
+                        # token e relia a janela para sempre (produção, dez/2026:
+                        # semanas parado em 413 na página 2).
+                        too_large = True
+                        logger.warning(
+                            "sophos detections: HTTP 413 na página %d com pageSize=%d — "
+                            "refazendo a janela de %s com páginas menores (integration=%s)",
+                            page, page_size, from_ts, ctx.integration_id,
+                        )
+                    elif is_stale_cursor_response(resp.status, has_opaque_token=bool(run_id)):
                         # O run do Data Lake expirou ou foi invalidado. Encerramos
                         # o ciclo SEM levantar: no caminho de exceção o pipeline
                         # regrava ``cursor_before``, o ``run_id`` morto voltaria e
@@ -334,17 +364,36 @@ class SophosDetectionsCollector(BaseCollector):
                     else:
                         resp.raise_for_status()
                         payload = await resp.json()
+            if too_large:
+                # Metade da página, FIXADA para este tenant (``max_page_size``) e
+                # run novo desde a página 1 — a numeração depende do tamanho. As
+                # páginas já lidas voltam; o dedupe absorve.
+                size_hint = max(_MIN_PAGE_SIZE, page_size // 2)
+                ctx.cursor = _build_cursor(
+                    None, from_ts, 1,
+                    span_s=span_s, size_hint=size_hint, memory=boundary.carry(),
+                )
+                return
             if stale_run:
                 # Recomeça a MESMA janela com run novo. O watermark NÃO anda: as
                 # páginas que faltavam deste run não foram lidas, e avançar para
                 # o máximo visto as pularia (a ordem dos resultados não é
                 # garantida). Reler custa duplicata; pular custa detecção.
-                if page == 1 and page_size != _RESULTS_PAGE_SIZE:
+                if page == 1 and page_size > _RESULTS_PAGE_SIZE:
                     # 4xx logo na 1ª página de um run com página maior que o
                     # padrão: a suspeita é o tamanho. Volta ao padrão e FIXA —
                     # senão o próximo run reaprenderia o máximo e bateria no
-                    # mesmo 4xx, ciclo sim, ciclo não.
+                    # mesmo 4xx, ciclo sim, ciclo não. (Só para CIMA do padrão:
+                    # uma página já encolhida por 413 não volta a crescer aqui.)
                     size_hint = _RESULTS_PAGE_SIZE
+                elif page == 1 and polling:
+                    # 4xx na 1ª página com tamanho que não é suspeito: a suspeita
+                    # passa a ser a JANELA (produção, dez/2026: 400 "Invalid
+                    # operation" em janela de semanas, todo ciclo).
+                    # Metade dela no próximo run; se ainda falhar, metade de novo.
+                    # A cura continua anotada — se nem a menor janela passar, o
+                    # detector de progresso do pipeline transforma isso em erro.
+                    span_s = _halved_span(from_ts, to_ts, span_s)
                 ctx.cursor = _build_cursor(
                     None, from_ts, 1,
                     span_s=span_s, size_hint=size_hint, memory=boundary.carry(),
@@ -700,6 +749,22 @@ def _shrunk_span(
     target = int(span * _MAX_RESULTS_PER_RUN / result_count * _SHRINK_SAFETY)
     target = max(_MIN_WINDOW_SECONDS, target)
     return target if target < span else None
+
+
+def _halved_span(from_ts: str, to_ts: Optional[str], span_s: Optional[int]) -> Optional[int]:
+    """Metade da janela que acabou de falhar, nunca abaixo do mínimo.
+
+    A largura de referência é a da janela REAL do run: ``to_ts − from_ts`` quando
+    ela foi truncada, senão "até agora". Sem como medir, mantém o que havia.
+    """
+    start = _parse_canonical(from_ts)
+    end = _parse_canonical(to_ts) if to_ts else datetime.now(timezone.utc)
+    if start is None or end is None:
+        return span_s
+    current = int((end - start).total_seconds())
+    if current <= _MIN_WINDOW_SECONDS:
+        return span_s or _MIN_WINDOW_SECONDS
+    return max(_MIN_WINDOW_SECONDS, current // 2)
 
 
 def _default_lookback_iso() -> str:

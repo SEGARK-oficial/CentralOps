@@ -230,6 +230,10 @@ class TestCoberturaDaAuditoria:
         ("crowdstrike", "after"),
         ("okta", "next_url"),
         ("entra_id", "@odata.nextLink"),
+        ("azure", "nextLink"),
+        ("google_workspace", "pageToken"),
+        ("microsoft_365", "NextPageUri"),
+        ("akamai", "offset"),
     ]
 
     @pytest.mark.source_only
@@ -248,10 +252,15 @@ class TestCoberturaDaAuditoria:
         mod = importlib.import_module(f"..vendors.{module}", package=__package__)
         src = Path(mod.__file__).read_text(encoding="utf-8")
         assert field in src, f"{module} deixou de usar {field}? atualize este inventário"
-        # Sophos alerts/siem trazem a cura inline (nasceram antes da primitiva);
-        # os demais usam o helper. Qualquer uma das duas satisfaz o contrato.
         tem_cura = "is_stale_cursor_response" in src or "stale_page_key" in src or "stale_cursor" in src
         assert tem_cura, (
             f"{module} persiste o token opaco {field!r} mas não trata 4xx — um token "
             f"expirado travaria o stream até reset manual"
+        )
+        # A cura PRECISA passar por ``log_stale_cursor``: é ele que a anota no
+        # ciclo, e sem a anotação o pipeline não vê a cura que se repete — o 4xx
+        # determinístico vira loop silencioso (``collectors/progress.py``).
+        assert "log_stale_cursor(" in src, (
+            f"{module} cura o cursor sem ``log_stale_cursor`` — uma cura que se repete "
+            f"no mesmo ponto ficaria invisível para o detector de progresso"
         )

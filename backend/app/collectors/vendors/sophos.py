@@ -30,6 +30,7 @@ from ..capabilities import (
 )
 from ..metrics import API_LATENCY
 from ._sophos_common import MissingApiHostError, resolve_sophos_domain
+from ._cursor_selfheal import log_stale_cursor
 
 logger = logging.getLogger(__name__)
 
@@ -158,11 +159,12 @@ class SophosAlertsCollector(BaseCollector):
                         # re-leitura).
                         if resp.status == 400 and page_key:
                             stale_page_key = True
-                            logger.warning(
-                                "sophos alerts: 400 com pageFromKey — chave "
-                                "descartada, próximo ciclo reinicia de from=%s "
-                                "(integration=%s)",
-                                from_ts, self.ctx.integration_id,
+                            log_stale_cursor(
+                                "sophos alerts",
+                                status=resp.status,
+                                integration_id=self.ctx.integration_id,
+                                token_field="pageFromKey",
+                                resume_from=from_ts,
                             )
                     if not stale_page_key:
                         resp.raise_for_status()

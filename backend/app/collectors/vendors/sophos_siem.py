@@ -63,6 +63,7 @@ from typing import Any, AsyncIterator, Dict, Optional
 from ..base import BaseCollector
 from ..cursor_boundary import BoundaryKeys
 from ..metrics import API_LATENCY
+from ._cursor_selfheal import log_stale_cursor
 from ._rate_limit import VendorRateLimitedError
 from ._sophos_common import resolve_sophos_domain
 from .sophos import _parse_retry_after, _safe_cursor_ts
@@ -215,11 +216,12 @@ class SophosSiemEventsCollector(BaseCollector):
                         # voltaria a cada ciclo, exigindo reset manual.
                         if resp.status == 400 and page_cursor:
                             stale_cursor = True
-                            logger.warning(
-                                "sophos siem events: 400 com cursor de paginação — "
-                                "descartado, próximo ciclo reinicia de from=%s "
-                                "(integration=%s)",
-                                from_ts, self.ctx.integration_id,
+                            log_stale_cursor(
+                                "sophos siem events",
+                                status=resp.status,
+                                integration_id=self.ctx.integration_id,
+                                token_field="cursor",
+                                resume_from=from_ts,
                             )
                     if not stale_cursor:
                         resp.raise_for_status()

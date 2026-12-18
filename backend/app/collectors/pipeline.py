@@ -37,7 +37,7 @@ from sqlalchemy.orm import selectinload
 from ..core.config import settings
 from ..db import database, models
 
-from . import config_snapshot, quarantine
+from . import config_snapshot, progress, quarantine
 from .auth.oauth_cache import get_or_refresh_token, invalidate as invalidate_token
 from .base import CollectorContext
 # Import no TOPO, não dentro da função: ``likely_no_session`` é chamado POR EVENTO
@@ -1063,13 +1063,28 @@ async def _commit_cycle(
     integration_id: int,
     stream: str,
     events_count: int,
-) -> None:
-    """Fim de ciclo bem-sucedido: grava o cursor e só então confirma à fonte.
+    *,
+    cursor_before: Optional[Dict[str, Any]] = None,
+    heals: Optional[list] = None,
+) -> bool:
+    """Fim de ciclo sem exceção: grava o cursor e só então confirma à fonte.
 
     A série obs:source:{id}:ingested é gravada INCREMENTALMENTE, junto de
     cada flush de lote, para cair no minuto em que o evento realmente fluiu —
     não há gravação de total aqui, que era o que deslocava um ciclo inteiro
-    para o minuto de encerramento."""
+    para o minuto de encerramento.
+
+    **Sem exceção não quer dizer sem problema.** Um coletor que cura o mesmo 4xx
+    a cada ciclo, ou relê a mesma janela, termina "bem" para sempre sem sair do
+    lugar (``progress.py``). Quando o detector reconhece isso, o cursor que o
+    coletor devolveu É gravado — ele é o certo, voltar ao ``cursor_before``
+    traria de volta o token morto —, mas como FALHA: ``last_error`` preenchido e
+    ``consecutive_failures`` contando, que é o que a Saúde do Pipeline lê.
+    Devolve ``True`` nesse caso."""
+    stall_error = await _assess_progress(
+        cursor_store, collector_cls, ctx, integration_id, stream, events_count,
+        cursor_before=cursor_before, heals=heals or [],
+    )
     # ── 5. Persiste cursor final (RF02) ───────────────────────────
     # Atraso REAL do stream: até onde o cursor consumiu na linha do tempo do
     # FORNECEDOR. Só o coletor sabe traduzir o cursor (que é opaco ao core);
@@ -1088,7 +1103,7 @@ async def _commit_cycle(
         stream,
         ctx.cursor or {},
         events_collected=events_count,
-        error=None,
+        error=stall_error,
         watermark_at=_watermark,
         last_run_capped=bool(ctx.hit_cycle_cap),
     )
@@ -1104,19 +1119,75 @@ async def _commit_cycle(
         WATERMARK_TIMESTAMP.labels(
             integration_id=str(integration_id), stream=stream
         ).set(_epoch_seconds(_watermark))
-    logger.info(
-        "collection ok",
-        extra={
-            "event": "collection.complete",
-            "integration_id": integration_id,
-            "stream": stream,
-            "events_count": events_count,
-        },
-    )
+    if stall_error:
+        logger.error(
+            "collection sem progresso: %s",
+            stall_error,
+            extra={
+                "event": "collection.stalled",
+                "integration_id": integration_id,
+                "stream": stream,
+                "events_count": events_count,
+            },
+        )
+    else:
+        logger.info(
+            "collection ok",
+            extra={
+                "event": "collection.complete",
+                "integration_id": integration_id,
+                "stream": stream,
+                "events_count": events_count,
+            },
+        )
     # Por último: só depois do cursor gravado a fonte pode esquecer o que
     # entregou (ack). Antes disso, uma falha deixaria a fila sem o evento e o
-    # cursor sem a posição.
+    # cursor sem a posição. Vale também para o ciclo sem progresso: o que ele
+    # emitiu foi despachado, e o cursor gravado é o curado.
     await _notify_cycle_committed(collector, integration_id, stream)
+    return stall_error is not None
+
+
+async def _assess_progress(
+    cursor_store: CursorStore,
+    collector_cls: Any,
+    ctx: CollectorContext,
+    integration_id: int,
+    stream: str,
+    events_count: int,
+    *,
+    cursor_before: Optional[Dict[str, Any]],
+    heals: list,
+) -> Optional[str]:
+    """Consulta o detector de ciclo sem progresso. Nunca derruba o ciclo: na
+    dúvida (Redis fora, watermark ilegível), devolve ``None`` e o ciclo segue
+    como sempre foi gravado."""
+    try:
+        def _wm(cursor: Optional[Dict[str, Any]]) -> Optional[datetime]:
+            try:
+                return collector_cls.watermark_at(cursor)
+            except Exception:  # noqa: BLE001 — watermark é métrica, não contrato
+                return None
+
+        state = await progress.load_state(cursor_store.redis, integration_id, stream)
+        state, error = progress.assess_cycle(
+            state,
+            cursor_before=cursor_before,
+            cursor_after=ctx.cursor,
+            watermark_before=_wm(cursor_before),
+            watermark_after=_wm(ctx.cursor),
+            events=events_count,
+            heals=heals,
+            capped=bool(ctx.hit_cycle_cap),
+        )
+        await progress.save_state(cursor_store.redis, integration_id, stream, state)
+        return error
+    except Exception:  # pragma: no cover — o detector nunca derruba a coleta
+        logger.warning(
+            "collect: detector de progresso falhou (integration=%s stream=%s)",
+            integration_id, stream, exc_info=True,
+        )
+        return None
 
 
 def _epoch_seconds(moment: datetime) -> float:
@@ -2276,6 +2347,9 @@ async def _run_collection_once(integration_id: int, stream: str) -> None:
                 filters=_load_collection_filters(view.integration, registration, stream),
             )
             collector = registration.collector_cls(ctx)
+            # Curas de cursor deste ciclo (``progress.py``): quem descarta um
+            # token e relê a janela anota aqui, e o commit decide se é loop.
+            heals = progress.open_heal_ledger()
             try:
                 async for raw_event in collector.collect():
                     await producer.process(raw_event, _resolve_message_id(collector, raw_event))
@@ -2284,13 +2358,15 @@ async def _run_collection_once(integration_id: int, stream: str) -> None:
             await producer.flush()
             events_count = producer.events_count
 
-        await _commit_cycle(
+        stalled = await _commit_cycle(
             cursor_store, registration.collector_cls, ctx, collector,
             integration_id, stream, events_count,
+            cursor_before=cursor_before, heals=heals,
         )
         _record_cycle_outcome(
             view, registration, integration_id, stream,
-            "capped" if ctx.hit_cycle_cap else "ok", cycle_started,
+            "stalled" if stalled else ("capped" if ctx.hit_cycle_cap else "ok"),
+            cycle_started,
         )
     except Exception as exc:
         if measured is not None:
