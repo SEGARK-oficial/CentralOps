@@ -34,7 +34,7 @@ export function useEntraSync(): UseEntraSyncReturn {
       setLoadingStatus(true)
       const status = await api.getEntraSyncStatus()
       setSyncStatus(status)
-    } catch (err) {
+    } catch {
       // Falha silenciosa — o painel apenas não exibe dados anteriores
       setSyncStatus(null)
     } finally {
