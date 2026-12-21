@@ -2124,6 +2124,73 @@ class McpConfigUpdate(StrictUpdateModel):
     response_mode: Optional[Literal["json", "sse"]] = None
 
 
+# ── Identidade AWS do coletor (/api/aws/collector-identity) ──────────
+
+
+class AwsCollectorIdentityRead(BaseModel):
+    """A identidade com que o CentralOps assume os papéis AWS dos clientes.
+
+    Admin de plataforma. Nunca devolve a Secret Access Key nem o Access Key ID
+    inteiro: só a máscara (``AKIA…1234``), que basta para achar a chave no
+    console da AWS.
+    """
+
+    #: ``database``: salva nesta tela. ``environment``: sem identidade salva, há
+    #: credencial visível no ambiente do servidor. ``none``: nenhuma das duas
+    #: (um instance profile da EC2 só aparece no teste).
+    source: Literal["database", "environment", "none"]
+    #: De onde a cadeia do SDK tira a credencial quando não há identidade salva.
+    environment_source: Optional[Literal["env", "profile", "web_identity", "container"]] = None
+    is_persisted: bool = False
+    access_key_id_masked: Optional[str] = None
+    secret_configured: bool = False
+    principal_arn_override: Optional[str] = None
+    verified_arn: Optional[str] = None
+    verified_account_id: Optional[str] = None
+    verified_at: Optional[UtcDateTime] = None
+    last_check_at: Optional[UtcDateTime] = None
+    last_check_ok: Optional[bool] = None
+    last_check_detail: Optional[str] = None
+    #: O ARN que as trust policies dos clientes devem confiar, já resolvido.
+    trust_principal_arn: Optional[str] = None
+    trust_principal_error: Optional[str] = None
+    #: Integrações AWS em modo papel: quantas param se o principal mudar.
+    role_mode_integrations: int = 0
+    #: Política a anexar ao usuário IAM do coletor (só ``sts:AssumeRole``).
+    assume_role_policy: Dict[str, Any]
+    updated_at: Optional[UtcDateTime] = None
+
+
+class AwsCollectorIdentityUpdate(StrictUpdateModel):
+    #: Vazio/ausente ⇒ mantém a chave salva (para trocar só o ARN informado).
+    access_key_id: Optional[str] = None
+    #: Write-only. Vazio/ausente ⇒ mantém a salva, se a chave for a mesma.
+    secret_access_key: Optional[str] = None
+    #: ``""`` limpa; ausente mantém.
+    principal_arn_override: Optional[str] = None
+    #: Confirma a troca do principal quando já há papéis de clientes confiando
+    #: no atual (409 ``aws_identity.principal_change_requires_confirmation``).
+    confirm_principal_change: bool = False
+
+
+class AwsCollectorIdentityTestRequest(StrictUpdateModel):
+    """Sem campos: testa a identidade em uso (e grava o resultado). Com campos:
+    testa a credencial digitada, sem salvar nada."""
+
+    access_key_id: Optional[str] = None
+    secret_access_key: Optional[str] = None
+
+
+class AwsCollectorIdentityTestResult(BaseModel):
+    ok: bool
+    detail: str
+    arn: Optional[str] = None
+    account_id: Optional[str] = None
+    #: Campo do formulário que a falha aponta (``access_key_id`` etc.).
+    field: Optional[str] = None
+    latency_ms: Optional[float] = None
+
+
 class McpStatusRead(BaseModel):
     """O que o PRÓPRIO analista precisa para configurar um cliente MCP.
 

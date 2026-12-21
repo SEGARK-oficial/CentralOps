@@ -1,8 +1,9 @@
 import type React from "react"
 import { useEffect, useState } from "react"
-import { BotIcon, CrownIcon, ExternalLinkIcon, KeyRoundIcon, MailIcon, RadioIcon, SettingsIcon, ShieldCheckIcon, SparklesIcon, ZapIcon } from "lucide-react"
+import { BotIcon, CloudIcon, CrownIcon, ExternalLinkIcon, KeyRoundIcon, MailIcon, RadioIcon, SettingsIcon, ShieldCheckIcon, SparklesIcon, ZapIcon } from "lucide-react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
+import { AwsCollectorIdentityPanel } from "@/components/config/AwsCollectorIdentityPanel"
 import { CapturePanel } from "@/components/config/CapturePanel"
 import { EditionInfoCard } from "@/components/config/EditionInfoCard"
 import { CollectorConfigForm } from "@/components/config/CollectorConfigForm"
@@ -22,13 +23,14 @@ import { useIdentityConfig } from "@/hooks/useIdentityConfig"
 import { useMcpConfig } from "@/hooks/useMcpConfig"
 import * as api from "@/services/api"
 
-type ConfigTab = "email" | "collector" | "identity" | "capture" | "enrichment" | "mcp" | "licensing"
+type ConfigTab = "email" | "collector" | "identity" | "aws" | "capture" | "enrichment" | "mcp" | "licensing"
 
 /** Fonte única das abas válidas — usada para validar o parâmetro da URL. */
 const CONFIG_TABS: ConfigTab[] = [
   "email",
   "collector",
   "identity",
+  "aws",
   "capture",
   "enrichment",
   "mcp",
@@ -200,6 +202,9 @@ export const ConfigPage: React.FC = () => {
           <TabsTrigger value="identity" icon={<KeyRoundIcon size={16} />}>
             {t("page.tabs.identity")}
           </TabsTrigger>
+          <TabsTrigger value="aws" icon={<CloudIcon size={16} />}>
+            {t("page.tabs.aws")}
+          </TabsTrigger>
           <TabsTrigger value="capture" icon={<RadioIcon size={16} />}>
             {t("page.tabs.capture")}
           </TabsTrigger>
@@ -300,6 +305,18 @@ export const ConfigPage: React.FC = () => {
                 onSave={saveIdentityConfig}
                 onTest={testIdentityConnection}
               />
+            </CardContent>
+          </Card>
+        </TabsPanel>
+
+        <TabsPanel value="aws">
+          <Card className="shadow-sm">
+            <CardHeader>
+              <CardTitle>{t("page.aws.cardTitle")}</CardTitle>
+              <CardDescription>{t("page.aws.cardDescription")}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <AwsCollectorIdentityPanel />
             </CardContent>
           </Card>
         </TabsPanel>

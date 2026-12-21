@@ -26,7 +26,7 @@ from .db.database import SessionLocal
 from .collectors.celery_app import celery_app  # noqa: F401
 from .mcp.gateway import MCP_ENDPOINT_PATH, McpGateway, mcp_runtime
 from .routers import (
-    api_tokens, auth, backfill, collector_config, collectors, config_bundle,
+    api_tokens, auth, aws_collector_identity, backfill, collector_config, collectors, config_bundle,
     dashboard, destinations, detections, drift, emails, enrichment, enrichment_config, health, history, identity_config,
     ingest, integrations, internal, iris, mappings, mcp_config, ocsf, organizations, pipeline_health, providers,
     quarantine, queries, results, routes, scheduled_queries,
@@ -94,6 +94,8 @@ AUDIT_REDACTED_FIELDS = {
     # geram fingerprint do estoque de tenants. Em uma imagem pública +
     # log shipping para SIEM externo, vale redactar.
     "client_id",
+    #: Access Key ID da identidade AWS do coletor (/api/aws/collector-identity).
+    "access_key_id",
     "external_id",
     "iris_customer_id",
     "tenant_id",
@@ -483,6 +485,7 @@ app.include_router(identity_config.router, prefix="/api", dependencies=protected
 # não se aplica porque aceitaria cookie de sessão.
 app.add_route(MCP_ENDPOINT_PATH, McpGateway(app), methods=["GET", "POST", "DELETE"])
 app.include_router(mcp_config.router, prefix="/api", dependencies=protected_api)
+app.include_router(aws_collector_identity.router, prefix="/api", dependencies=protected_api)
 app.include_router(providers.router, prefix="/api", dependencies=protected_api)
 app.include_router(mappings.router, prefix="/api", dependencies=protected_api)
 app.include_router(quarantine.router, prefix="/api", dependencies=protected_api)

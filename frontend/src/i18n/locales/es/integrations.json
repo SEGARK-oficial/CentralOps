@@ -325,7 +325,7 @@
       "principal": "Principal de CentralOps",
       "principalHelp": "La identidad de AWS de CentralOps en la que el rol debe confiar.",
       "principalMissingTitle": "No se encontró la identidad de AWS de CentralOps",
-      "principalMissing": "El servidor no tiene credenciales de AWS propias para asumir roles. Configúrelas en el entorno del servidor (o AWS_TRUST_PRINCIPAL_ARN) antes de usar el modo rol.",
+      "principalMissing": "CentralOps todavía no tiene identidad AWS propia para asumir roles. Un administrador de la plataforma la configura en Configuración › Identidad AWS.",
       "step1": "En la cuenta de AWS del cliente, cree la stack con la <strong>plantilla de CloudFormation</strong> (External ID y principal ya vienen completos):",
       "downloadTemplate": "Descargar plantilla",
       "cliLabel": "Copiar comando de AWS CLI",
@@ -335,7 +335,8 @@
       "manualHelp": "Use esta política de confianza en el rol y adjunte permisos de solo lectura para las fuentes que va a recolectar.",
       "legacyNote": "Access Key ID + Secret Access Key de un usuario IAM siguen aceptados, pero son credenciales de larga duración: prefiera el rol.",
       "orgNoticeBody": " al guardar, CentralOps lista las cuentas de la AWS Organization. Cada cuenta aprobada se convierte en una integración en ESTA organización, con el rol del mismo nombre en esa cuenta (o, en CloudTrail, el rol y el bucket del trail central).",
-      "orgEnterpriseNote": "Crear las integraciones de las cuentas requiere Enterprise. En Community puede crear el padre, pero no se importa ninguna cuenta."
+      "orgEnterpriseNote": "Crear las integraciones de las cuentas requiere Enterprise. En Community puede crear el padre, pero no se importa ninguna cuenta.",
+      "configureIdentity": "Configurar la identidad AWS"
     }
   },
   "ingest": {

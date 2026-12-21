@@ -325,7 +325,7 @@
       "principal": "CentralOps principal",
       "principalHelp": "The CentralOps AWS identity the role must trust.",
       "principalMissingTitle": "CentralOps AWS identity not found",
-      "principalMissing": "The server has no AWS credentials of its own to assume roles. Configure them in the server environment (or AWS_TRUST_PRINCIPAL_ARN) before using role mode.",
+      "principalMissing": "CentralOps has no AWS identity of its own to assume roles yet. A platform administrator sets it under Settings › AWS identity.",
       "step1": "In the customer's AWS account, create the stack with the <strong>CloudFormation template</strong> (External ID and principal are pre-filled):",
       "downloadTemplate": "Download template",
       "cliLabel": "Copy AWS CLI command",
@@ -335,7 +335,8 @@
       "manualHelp": "Use this trust policy on the role and attach read-only permissions for the sources you will collect.",
       "legacyNote": "An IAM user's Access Key ID + Secret Access Key is still accepted, but it is a long-lived credential: prefer the role.",
       "orgNoticeBody": " on save, CentralOps lists the AWS Organization's accounts. Each approved account becomes an integration in THIS organization, using the same-named role in that account (or, for CloudTrail, the central trail's role and bucket).",
-      "orgEnterpriseNote": "Creating the account integrations requires Enterprise. In Community you can create the parent, but no account is imported."
+      "orgEnterpriseNote": "Creating the account integrations requires Enterprise. In Community you can create the parent, but no account is imported.",
+      "configureIdentity": "Configure the AWS identity"
     }
   },
   "ingest": {

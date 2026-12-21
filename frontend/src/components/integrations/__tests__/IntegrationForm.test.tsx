@@ -11,6 +11,7 @@
 
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest"
+import { MemoryRouter } from "react-router-dom"
 import { IntegrationForm } from "@/components/integrations/IntegrationForm"
 import * as api from "@/services/api"
 import i18n from "@/i18n"
@@ -134,7 +135,12 @@ const ORGS: Organization[] = [
 ]
 
 function renderForm(onSubmit = vi.fn().mockResolvedValue(undefined)) {
-  render(<IntegrationForm mode="create" organizations={ORGS} onSubmit={onSubmit} />)
+  // MemoryRouter: o onboarding AWS tem um <Link> para a aba da identidade.
+  render(
+    <MemoryRouter>
+      <IntegrationForm mode="create" organizations={ORGS} onSubmit={onSubmit} />
+    </MemoryRouter>,
+  )
   return onSubmit
 }
 
@@ -799,6 +805,11 @@ describe("IntegrationForm — AWS com papel cross-account", () => {
     fireEvent.change(screen.getByLabelText(/Organização/), { target: { value: "10" } })
     expect(await screen.findByText(/Identidade AWS do CentralOps não encontrada/)).toBeInTheDocument()
     expect(screen.getByText(/NoCredentialsError/)).toBeInTheDocument()
+    // Leva direto à aba onde o admin de plataforma informa a identidade.
+    expect(screen.getByRole("link", { name: /Configurar a identidade AWS/ })).toHaveAttribute(
+      "href",
+      "/config?tab=aws",
+    )
   })
 
   it("o teste de conexão leva a organização (o backend usa o External ID dela)", async () => {
