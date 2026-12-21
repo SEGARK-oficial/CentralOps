@@ -15,6 +15,7 @@ import logging
 from datetime import datetime
 from typing import Optional
 
+from . import ee_hooks
 from .crypto import decrypt, encrypt
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,7 @@ def load_active_token() -> Optional[str]:
         return decrypt(row.license_token)
 
 
-def save_token(token: str, *, actor: Optional[str] = None) -> None:
+def save_token(token: str, *, actor: Optional[str] = None, sync_enabled: bool = True) -> None:
     """Encrypt + persist the token in the singleton (upsert id=1)."""
     from ..db.database import SessionLocal  # noqa: PLC0415
     from ..db.models import LicenseConfig  # noqa: PLC0415
@@ -54,6 +55,9 @@ def save_token(token: str, *, actor: Optional[str] = None) -> None:
         row.activated_by = actor
         row.activated_at = now
         row.updated_at = now
+        hook = ee_hooks.get_license_sync()
+        if hook:
+            hook(db, sync_enabled, True)
         db.commit()
 
 
@@ -70,6 +74,9 @@ def clear_token(*, actor: Optional[str] = None) -> None:
         row.activated_by = actor
         row.activated_at = None
         row.updated_at = datetime.utcnow()
+        hook = ee_hooks.get_license_sync()
+        if hook:
+            hook(db, False, True)
         db.commit()
 
 
@@ -92,3 +99,16 @@ def activation_info() -> dict:
     except Exception as exc:  # noqa: BLE001 — never break the status endpoint
         logger.warning("license activation_info lookup failed: %r", exc)
     return {"source": None, "activated_by": None, "activated_at": None}
+
+
+def sync_status(enabled: Optional[bool] = None) -> Optional[dict]:
+    hook = ee_hooks.get_license_sync()
+    if not hook:
+        return None
+    from ..db.database import SessionLocal
+
+    with SessionLocal() as db:
+        state = hook(db, enabled, False)
+        if enabled is not None:
+            db.commit()
+        return state

@@ -542,6 +542,27 @@
     }
   },
   "licensing": {
+    "sync": {
+      "label": "Sync the license with the SEGARK portal",
+      "hint": "At activation and every 6 hours, the server sends the license, installation ID, public key and counts of active organizations and accounts, including how many signed in during the last 30 days. Names and events stay on the server.",
+      "offline": "Local validation. This installation will not send licensing data to the portal.",
+      "disabled": "Sync disabled by the server",
+      "save": "Save preference",
+      "saved": "Preference saved.",
+      "failed": "Could not access licensing. Try again.",
+      "refresh": "Refresh status",
+      "state": "Current status • {{state}}",
+      "last": "Last confirmation • {{date}}",
+      "next": "Next attempt • {{date}}",
+      "states": {
+        "offline": "Local only",
+        "connected": "Confirmed",
+        "pending": "Waiting to send",
+        "retry": "No confirmation. The server will retry.",
+        "refused": "The portal declined the license. Check the subscription and installation binding.",
+        "invalid": "Check license validity and server time."
+      }
+    },
     "cardTitle": "Licensing",
     "cardDescription": "Paste the key to activate Enterprise. <strong>Validated offline</strong>, it survives updates and restarts.",
     "graceTitle": "License expired, in grace period",

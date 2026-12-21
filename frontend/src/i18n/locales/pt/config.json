@@ -542,6 +542,27 @@
     }
   },
   "licensing": {
+    "sync": {
+      "label": "Sincronizar a licença com o portal SEGARK",
+      "hint": "Ao ativar e a cada 6 horas, o servidor envia a licença, o identificador da instalação, a chave pública e os totais de organizações e contas ativas, incluindo quantas acessaram nos últimos 30 dias. Nomes e eventos ficam no servidor.",
+      "offline": "Validação local. A instalação não enviará dados de licenciamento ao portal.",
+      "disabled": "Sincronização desativada no servidor",
+      "save": "Salvar preferência",
+      "saved": "Preferência salva.",
+      "failed": "Não foi possível acessar o licenciamento. Tente novamente.",
+      "refresh": "Atualizar estado",
+      "state": "Estado atual • {{state}}",
+      "last": "Última confirmação • {{date}}",
+      "next": "Próxima tentativa • {{date}}",
+      "states": {
+        "offline": "Somente local",
+        "connected": "Confirmada",
+        "pending": "Aguardando envio",
+        "retry": "Sem confirmação. O servidor tentará novamente.",
+        "refused": "O portal recusou a licença. Confira a assinatura e o vínculo da instalação.",
+        "invalid": "Confira a validade da licença e a hora do servidor."
+      }
+    },
     "cardTitle": "Licenciamento",
     "cardDescription": "Cole a chave para ativar o Enterprise. <strong>Validada offline</strong>, sobrevive a atualizações e reinícios.",
     "graceTitle": "Licença expirada, em carência",

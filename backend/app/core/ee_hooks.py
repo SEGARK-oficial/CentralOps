@@ -415,3 +415,27 @@ def reset_hierarchy_materializer() -> None:
     global _hierarchy_materializer
     with _lock:
         _hierarchy_materializer = None
+
+
+# Optional Enterprise sync. Community never sends or schedules anything.
+# mode=None reads, a bool writes atomically with the local license in the caller's transaction.
+LicenseSync = Callable[["Session", Optional[bool], bool], dict[str, Any]]
+_license_sync: Optional[LicenseSync] = None
+
+
+def register_license_sync(fn: LicenseSync) -> None:
+    global _license_sync
+    with _lock:
+        if _license_sync is not None and _license_sync is not fn:
+            raise RuntimeError("license sync already registered")
+        _license_sync = fn
+
+
+def get_license_sync() -> Optional[LicenseSync]:
+    return _license_sync
+
+
+def reset_license_sync() -> None:
+    global _license_sync
+    with _lock:
+        _license_sync = None

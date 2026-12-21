@@ -93,6 +93,7 @@ data:
   {{- with .Values.config.editionRefreshSeconds }}
   CENTRALOPS_EDITION_REFRESH_SECONDS: {{ . | quote }}
   {{- end }}
+  CENTRALOPS_LICENSE_SYNC_ENABLED: {{ .Values.config.licenseSyncEnabled | quote }}
   {{- with .Values.config.licenseGraceDays }}
   CENTRALOPS_LICENSE_GRACE_DAYS: {{ . | quote }}
   {{- end }}
