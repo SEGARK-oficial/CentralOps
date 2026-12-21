@@ -1170,8 +1170,10 @@ class Settings(BaseSettings):
 
     # ── Coletores AWS: papel cross-account (AssumeRole) ──────────────
     # O CentralOps assume, na conta do CLIENTE, um papel que confia na identidade
-    # AWS do próprio CentralOps. Essa identidade vem da cadeia PADRÃO do SDK (env
-    # AWS_ACCESS_KEY_ID/…, perfil, instance profile, IRSA). Este campo só existe
+    # AWS do próprio CentralOps. Essa identidade é a salva pela UI (Configuração ›
+    # Identidade AWS, tabela ``aws_collector_identity``) e, sem ela, a da cadeia
+    # PADRÃO do SDK (env AWS_ACCESS_KEY_ID/…, perfil, instance profile, IRSA).
+    # Com identidade salva, este campo é IGNORADO (a tela tem o seu). Ele só existe
     # para o template de onboarding: é o ARN que a trust policy do cliente deve
     # confiar. Vazio ⇒ descoberto por ``sts:GetCallerIdentity`` (sessão de papel
     # assumido vira o ARN do papel). Preencha quando o papel do CentralOps tem

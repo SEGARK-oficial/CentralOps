@@ -1,7 +1,11 @@
 import { ADMIN_REDIRECT_PATH, V1_ACCEPT_HEADER, apiRequest } from "./_core"
 import type {
   AutoApprovePolicyResponse,
+  AwsCollectorIdentity,
+  AwsCollectorIdentityTestRequest,
+  AwsCollectorIdentityTestResult,
   AwsRoleSetup,
+  UpdateAwsCollectorIdentityRequest,
   CreateIntegrationRequest,
   DiscoveredTenant,
   HealthResponse,
@@ -267,6 +271,33 @@ export async function getAwsRoleSetup(organizationId: number) {
   return apiRequest<AwsRoleSetup>(
     `/providers/aws/role-setup?organization_id=${encodeURIComponent(organizationId)}`,
   )
+}
+
+// ── Identidade AWS do coletor (admin de plataforma) ───────────────────
+// Quem assume os papéis só-leitura dos clientes. O PUT só grava depois de a
+// STS confirmar a credencial; a secret é write-only.
+export async function getAwsCollectorIdentity() {
+  return apiRequest<AwsCollectorIdentity>("/aws/collector-identity")
+}
+
+export async function saveAwsCollectorIdentity(data: UpdateAwsCollectorIdentityRequest) {
+  return apiRequest<AwsCollectorIdentity>("/aws/collector-identity", {
+    method: "PUT",
+    body: JSON.stringify(data),
+  })
+}
+
+/** Sem corpo: testa a identidade em uso (e grava o resultado). Com corpo: testa
+ *  a credencial digitada, sem salvar. */
+export async function testAwsCollectorIdentity(data?: AwsCollectorIdentityTestRequest) {
+  return apiRequest<AwsCollectorIdentityTestResult>("/aws/collector-identity/test", {
+    method: "POST",
+    body: JSON.stringify(data ?? {}),
+  })
+}
+
+export async function deleteAwsCollectorIdentity() {
+  return apiRequest<AwsCollectorIdentity>("/aws/collector-identity", { method: "DELETE" })
 }
 
 /** Testa credenciais CRUAS (pré-save) de uma plataforma — stateless, não persiste. */
