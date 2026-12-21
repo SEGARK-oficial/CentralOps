@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.27.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.26.1...v2.27.0) (2026-12-21)
+
+
+### Features
+
+* **aws:** identidade AWS do coletor configurável pela UI ([#167](https://github.com/SEGARK-oficial/CentralOps/issues/167)) ([95cb96b](https://github.com/SEGARK-oficial/CentralOps/commit/95cb96bfd67f9240ba5c87550cc68d8d20b62267))
+* **licensing:** persist the optional EE portal sync preference with activation ([6810815](https://github.com/SEGARK-oficial/CentralOps/commit/68108152bb285fd014831ae117152d71810fc691))
+* **licensing:** salvar a preferência de sincronização na ativação ([12ec0a5](https://github.com/SEGARK-oficial/CentralOps/commit/12ec0a551235636d06e458be51421e4bb6b4140b))
+
+
+### Bug Fixes
+
+* **compose:** propagate the local-only license override to the EE development stack ([f3317d0](https://github.com/SEGARK-oficial/CentralOps/commit/f3317d0b06b71f2f0f09c95404fbce87ffd62c37))
+* **integrations:** criar integração respeita o escopo de tenant ([#168](https://github.com/SEGARK-oficial/CentralOps/issues/168)) ([ea366b3](https://github.com/SEGARK-oficial/CentralOps/commit/ea366b338b98902620547e3fc901dcf7fa739d6c))
+
 ## [2.26.1](https://github.com/SEGARK-oficial/CentralOps/compare/v2.26.0...v2.26.1) (2026-12-18)
 
 
