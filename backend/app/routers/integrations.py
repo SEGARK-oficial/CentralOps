@@ -600,6 +600,12 @@ def create_integration(
             headers={"Retry-After": str(retry_after)},
         )
 
+    # Escopo de tenant ANTES de tudo: um admin-de-org só cria integração na
+    # própria subárvore. Antes, o ``organization_id`` do corpo não era conferido
+    # e o admin da Org A criava integração na Org B. Vem antes da busca da org
+    # para não revelar, pelo 404, quais ids existem fora do escopo.
+    tenant.require_subtree_access(current_user, data.organization_id, db)
+
     org = org_repo.get(data.organization_id)
     if not org:
         raise ApiError(
