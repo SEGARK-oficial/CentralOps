@@ -193,7 +193,7 @@ describe("AwsCollectorIdentityPanel", () => {
     fill(KEY, SECRET)
     fireEvent.click(screen.getByRole("button", { name: /Testar sem salvar/ }))
     const result = screen.getByTestId("aws-identity-test-result")
-    expect(await within(result).findByText(new RegExp(USER_ARN.replace(/[/]/g, "\\/")))).toBeInTheDocument()
+    await waitFor(() => expect(result).toHaveTextContent(USER_ARN))
     expect(mockedApi.testAwsCollectorIdentity).toHaveBeenCalledWith({ access_key_id: KEY, secret_access_key: SECRET })
     expect(mockedApi.saveAwsCollectorIdentity).not.toHaveBeenCalled()
   })
