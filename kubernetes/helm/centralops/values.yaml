@@ -173,6 +173,8 @@ config:
   # values.ee.yaml (overlay Enterprise) e o runbook de upgrade CE→EE.
   editionRefreshSeconds: ""
   licenseGraceDays: ""
+  # EE only. Set false before first boot in an isolated network.
+  licenseSyncEnabled: true
 
 secrets:
   # Em produção, gerencie estes valores FORA do values.yaml (ExternalSecrets,

@@ -9,6 +9,7 @@ rejected (400) and never stored; the edition stays Community.
 Routes (registered under ``/api`` with the authenticated dependency):
   GET    /api/licenses/status    — current edition + activation metadata (any user)
   POST   /api/licenses/activate  — validate + persist + refresh (admin)
+  PUT    /api/licenses/sync      — change the Enterprise sync preference (global admin)
   DELETE /api/licenses           — deactivate + refresh (admin)
 """
 from __future__ import annotations
@@ -32,7 +33,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/licenses", tags=["licenses"])
 
 
+class LicenseSyncStatus(BaseModel):
+    allowed: bool
+    enabled: bool
+    state: str
+    last_success: Optional[str] = None
+    next_attempt: Optional[str] = None
+
+
 class LicenseStatus(BaseModel):
+    sync: Optional[LicenseSyncStatus] = None
     edition: str
     features: List[str]
     plan: Optional[str] = None
@@ -48,7 +58,12 @@ class LicenseStatus(BaseModel):
     expired_in_grace: bool = False
 
 
+class SyncPreference(BaseModel):
+    enabled: bool
+
+
 class ActivateLicenseRequest(BaseModel):
+    sync_enabled: Optional[bool] = None
     token: str = Field(min_length=16, description="The signed EdDSA license token (JWT).")
 
 
@@ -68,6 +83,7 @@ def _status() -> LicenseStatus:
         # No DB token. If we still resolved Enterprise, it came from env/file.
         source = "environment" if fs.is_enterprise else "none"
     return LicenseStatus(
+        sync=license_store.sync_status(),
         edition=fs.edition,
         features=sorted(fs.features),
         plan=fs.plan,
@@ -130,7 +146,12 @@ def activate_license(
                 "es": "No fue posible verificar la licencia.",
             },
         )
-    license_store.save_token(token, actor=actor)
+    enabled = payload.sync_enabled
+    if enabled is None:
+        # A replacement from a legacy CLI must not undo an explicit local-only choice.
+        previous = license_store.sync_status()
+        enabled = bool(previous and previous["enabled"]) if edition_core._load_token() else True
+    license_store.save_token(token, actor=actor, sync_enabled=enabled)
     fs = edition_core.refresh()  # re-resolve from the new DB token, update the cache
     logger.info("license activated by %s → edition=%s plan=%s", actor, fs.edition, fs.plan)
     return _status()
@@ -146,4 +167,20 @@ def deactivate_license(
     license_store.clear_token(actor=actor)
     edition_core.refresh()
     logger.info("license deactivated by %s", actor)
+    return _status()
+
+
+@router.put("/sync", response_model=LicenseStatus)
+def configure_license_sync(
+    payload: SyncPreference,
+    user: models.AppUser = Depends(app_auth.require_admin_user),
+) -> LicenseStatus:
+    tenant.require_global_scope(user)
+    current = license_store.sync_status()
+    if current is None or not current["allowed"] or (payload.enabled and not edition_core.current().is_enterprise):
+        raise ApiError("license.sync_unavailable", 409, messages={
+            "pt": "Sincronização indisponível.", "en": "Sync unavailable.", "es": "Sincronización no disponible.",
+        })
+    license_store.sync_status(payload.enabled)
+    logger.info("license sync set by admin id=%s enabled=%s", user.id, payload.enabled)
     return _status()

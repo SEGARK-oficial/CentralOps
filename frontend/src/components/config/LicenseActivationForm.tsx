@@ -36,6 +36,24 @@ export const LicenseActivationForm: React.FC = () => {
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<Feedback>(null)
 
+  const [choice, setChoice] = useState<boolean | null>(null)
+  const sync = status?.sync
+  const enabled = !!sync?.allowed && (choice ?? (status?.source === "none" || sync.enabled))
+
+  async function savePreference() {
+    setBusy(true)
+    setFeedback(null)
+    try {
+      setStatus(await api.configureLicenseSync(enabled))
+      setChoice(null)
+      setFeedback({ type: "success", message: t("licensing.sync.saved") })
+    } catch {
+      setFeedback({ type: "danger", message: t("licensing.sync.failed") })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function load() {
     setLoading(true)
     try {
@@ -53,12 +71,13 @@ export const LicenseActivationForm: React.FC = () => {
 
   async function activate(e: React.FormEvent) {
     e.preventDefault()
-    if (!token.trim()) return
+    if (!status || !token.trim()) return
     setBusy(true)
     setFeedback(null)
     try {
-      const next = await api.activateLicense(token.trim())
+      const next = await api.activateLicense(token.trim(), sync ? enabled : undefined)
       setStatus(next)
+      setChoice(null)
       setToken("")
       setFeedback({
         type: "success",
@@ -84,6 +103,7 @@ export const LicenseActivationForm: React.FC = () => {
     try {
       const next = await api.deactivateLicense()
       setStatus(next)
+      setChoice(null)
       setFeedback({ type: "success", message: t("licensing.deactivateSuccess") })
       await refreshEdition()
     } catch (err) {
@@ -121,7 +141,12 @@ export const LicenseActivationForm: React.FC = () => {
 
         {/* Estado atual */}
         {loading ? (
-          <div className="h-6 w-56 animate-pulse rounded bg-surface-tertiary" />
+          <div className="h-6 w-56 motion-safe:animate-pulse rounded bg-surface-tertiary" />
+        ) : !status ? (
+          <Notice variant="danger">
+            {t("licensing.sync.failed")}
+            <Button type="button" variant="ghost" onClick={() => void load()}>{t("licensing.sync.refresh")}</Button>
+          </Notice>
         ) : (
           <div className="space-y-2 rounded-lg border border-border bg-surface-secondary/40 p-4">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
@@ -165,6 +190,38 @@ export const LicenseActivationForm: React.FC = () => {
 
         {/* Ativação */}
         <form onSubmit={activate} className="space-y-3">
+          {sync && (
+            <div className="space-y-2 text-sm">
+              {sync.allowed ? (
+                <label className="flex min-h-11 items-center gap-3 font-medium">
+                  <input type="checkbox" className="size-5 shrink-0" checked={enabled} disabled={busy}
+                    aria-describedby="license-sync-hint" onChange={(event) => setChoice(event.target.checked)} />
+                  {t("licensing.sync.label")}
+                </label>
+              ) : <strong>{t("licensing.sync.disabled")}</strong>}
+              <p id="license-sync-hint" className="text-text-secondary">
+                {enabled ? t("licensing.sync.hint") : t("licensing.sync.offline")}
+              </p>
+              {(isEnterprise || sync.enabled) && sync.allowed && (
+                <>
+                  <div role="status" className="space-y-1">
+                    <p>{t("licensing.sync.state", { state: t(`licensing.sync.states.${sync.state}`) })}</p>
+                    {sync.last_success && <p>{t("licensing.sync.last", { date: formatDateTime(sync.last_success) })}</p>}
+                    {sync.next_attempt && <p>{t("licensing.sync.next", { date: formatDateTime(sync.next_attempt) })}</p>}
+                  </div>
+                  {enabled !== sync.enabled ? (
+                    <Button type="button" disabled={busy} onClick={() => void savePreference()}>
+                      {t("licensing.sync.save")}
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="ghost" disabled={busy} onClick={() => void load()}>
+                      {t("licensing.sync.refresh")}
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           <Textarea
             label={t("licensing.form.label")}
             placeholder={t("licensing.form.placeholder")}
@@ -176,7 +233,7 @@ export const LicenseActivationForm: React.FC = () => {
             helperText={t("licensing.form.helper")}
           />
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" size="sm" loading={busy} disabled={busy || !token.trim()}>
+            <Button type="submit" size="sm" loading={busy} disabled={loading || !status || busy || !token.trim()}>
               {t("licensing.form.activate")}
             </Button>
             {fromDb && (

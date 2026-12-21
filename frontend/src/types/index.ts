@@ -1411,6 +1411,13 @@ export interface EditionStatus {
 
 /** Edição + metadados de ativação da licença (/api/licenses/status). */
 export interface LicenseStatus extends EditionStatus {
+  sync?: {
+    enabled: boolean
+    allowed: boolean
+    state: "offline" | "connected" | "pending" | "retry" | "refused" | "invalid"
+    last_success: string | null
+    next_attempt: string | null
+  } | null
   /** Origem do token ativo: 'database' (ativado pela UI), 'environment' (env/arquivo) ou 'none'. */
   source: "database" | "environment" | "none"
   activated_by?: string | null

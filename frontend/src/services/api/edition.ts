@@ -16,10 +16,17 @@ export async function getLicenseStatus() {
   return apiRequest<LicenseStatus>("/licenses/status")
 }
 
-export async function activateLicense(token: string) {
+export async function activateLicense(token: string, syncEnabled?: boolean) {
   return apiRequest<LicenseStatus>("/licenses/activate", {
     method: "POST",
-    body: JSON.stringify({ token }),
+    body: JSON.stringify({ token, sync_enabled: syncEnabled }),
+  })
+}
+
+export async function configureLicenseSync(enabled: boolean) {
+  return apiRequest<LicenseStatus>("/licenses/sync", {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
   })
 }
 
