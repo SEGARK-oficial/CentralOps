@@ -40,6 +40,7 @@
 # < 2.24 o !reset não é suportado: NUNCA use `--build` com esta overlay.
 
 x-ee-license-env: &ee-license-env
+  - CENTRALOPS_LICENSE_SYNC_ENABLED=${CENTRALOPS_LICENSE_SYNC_ENABLED:-true}
   - CENTRALOPS_LICENSE_TOKEN=${CENTRALOPS_LICENSE_TOKEN:-}
   - CENTRALOPS_LICENSE_KEYS_DIR=/licensing
 
