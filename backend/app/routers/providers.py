@@ -266,7 +266,7 @@ async def aws_role_setup(
                 "es": "Organización no encontrada.",
             },
         ) from None
-    principal, principal_error = await aws_auth.trust_principal_arn()
+    principal, principal_error = await aws_auth.trust_principal_arn(db)
     return AwsRoleSetupRead(
         organization_id=organization_id,
         external_id=external_id,

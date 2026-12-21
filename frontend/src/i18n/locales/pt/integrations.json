@@ -325,7 +325,7 @@
       "principal": "Principal do CentralOps",
       "principalHelp": "A identidade AWS do CentralOps em que o papel deve confiar.",
       "principalMissingTitle": "Identidade AWS do CentralOps não encontrada",
-      "principalMissing": "O servidor não tem credenciais AWS próprias para assumir papéis. Configure-as no ambiente do servidor (ou AWS_TRUST_PRINCIPAL_ARN) antes de usar o modo papel.",
+      "principalMissing": "O CentralOps ainda não tem identidade AWS própria para assumir papéis. Um administrador da plataforma configura em Configuração › Identidade AWS.",
       "step1": "Na conta AWS do cliente, crie a stack com o <strong>template CloudFormation</strong> (External ID e principal já vêm preenchidos):",
       "downloadTemplate": "Baixar template",
       "cliLabel": "Copiar comando da AWS CLI",
@@ -335,7 +335,8 @@
       "manualHelp": "Use esta trust policy no papel e anexe permissões só de leitura para as fontes que vai coletar.",
       "legacyNote": "Access Key ID + Secret Access Key de um usuário IAM continuam aceitos, mas são credenciais de longa duração: prefira o papel.",
       "orgNoticeBody": " ao salvar, o CentralOps lista as contas da AWS Organization. Cada conta aprovada vira uma integração NESTA organização, com o papel de mesmo nome na conta (ou, no CloudTrail, o papel e o bucket da trail central).",
-      "orgEnterpriseNote": "Criar as integrações das contas exige Enterprise. Na Community você cria o pai, mas nenhuma conta é importada."
+      "orgEnterpriseNote": "Criar as integrações das contas exige Enterprise. Na Community você cria o pai, mas nenhuma conta é importada.",
+      "configureIdentity": "Configurar a identidade AWS"
     }
   },
   "ingest": {

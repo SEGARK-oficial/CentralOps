@@ -25,6 +25,7 @@ pré-preenche a coluna de sempre e nenhuma coluna nova entra no ``Integration``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -234,12 +235,28 @@ async def assumed_credentials(auth: AwsAuth, region: str) -> Dict[str, str]:
     return creds
 
 
+async def _server_session_kwargs() -> Dict[str, str]:
+    """kwargs do ``aioboto3.Session`` com a identidade PRÓPRIA do CentralOps.
+
+    A salva pela UI (Configuração › Identidade AWS) vence; sem ela, ``{}`` deixa
+    a cadeia padrão do SDK decidir (ambiente do servidor), como antes."""
+    from . import aws_identity
+
+    try:
+        ident = await asyncio.to_thread(aws_identity.load_fresh)
+    except aws_identity.IdentityUnavailable as exc:
+        raise AwsAuthError(str(exc)) from None
+    return ident.session_kwargs() if ident is not None else {}
+
+
 async def _assume_role(auth: AwsAuth, region: str) -> Dict[str, Any]:
     """Seam mockável: a chamada STS com a identidade PRÓPRIA do CentralOps
-    (cadeia padrão do SDK). Import tardio, igual aos coletores."""
+    (a salva pela UI ou, sem ela, a cadeia padrão do SDK). Import tardio, igual
+    aos coletores."""
     import aioboto3  # noqa: PLC0415
 
-    async with aioboto3.Session().client("sts", region_name=region or None) as sts:
+    session_kwargs = await _server_session_kwargs()
+    async with aioboto3.Session(**session_kwargs).client("sts", region_name=region or None) as sts:
         return await sts.assume_role(
             RoleArn=auth.role_arn,
             RoleSessionName=auth.session_name,
@@ -281,8 +298,9 @@ def describe_error(exc: BaseException, *, operation: str = "") -> str:
     if name in ("NoCredentialsError", "PartialCredentialsError", "NoRegionError"):
         if operation == "AssumeRole":
             return (
-                f"{prefix}o servidor do CentralOps não tem identidade AWS própria para "
-                "assumir o papel (configure as credenciais do SDK no ambiente do servidor)."
+                f"{prefix}o CentralOps não tem identidade AWS própria para assumir o "
+                "papel. Um administrador da plataforma deve configurá-la em "
+                "Configuração › Identidade AWS (ou nas credenciais do SDK do servidor)."
             )
         return f"{prefix}credenciais AWS ausentes ({name})."
     response = getattr(exc, "response", None)
@@ -318,9 +336,43 @@ def _iam_arn_from_caller(arn: str) -> str:
     return arn
 
 
-async def trust_principal_arn() -> Tuple[Optional[str], Optional[str]]:
-    """(ARN que o cliente deve confiar, erro). Configuração explícita vence."""
+async def trust_principal_arn(db: Any = None) -> Tuple[Optional[str], Optional[str]]:
+    """(ARN que o cliente deve confiar, erro).
+
+    Ordem: identidade salva pela UI (ARN informado à mão > ARN verificado ao
+    salvar > descoberta com a credencial salva) e, sem ela, o ambiente do
+    servidor (``AWS_TRUST_PRINCIPAL_ARN`` > descoberta pela cadeia do SDK).
+    ``db`` é a sessão da requisição; sem ela, abre uma própria.
+    """
     from ...core.config import settings
+    from . import aws_identity
+
+    try:
+        if db is not None:
+            ident = aws_identity.load(db)
+        else:
+            ident = await asyncio.to_thread(aws_identity.load_fresh)
+    except aws_identity.IdentityUnavailable as exc:
+        return None, str(exc)
+
+    if ident is not None:
+        if ident.principal_arn_override:
+            return ident.principal_arn_override, None
+        if ident.verified_arn:
+            return _iam_arn_from_caller(ident.verified_arn), None
+        key = f"db:{ident.version}"
+        cached = _PRINCIPAL_CACHE.get(key)
+        if cached:
+            return cached, None
+        try:
+            got = await _get_caller_identity(**ident.session_kwargs())
+        except Exception as exc:  # noqa: BLE001
+            return None, describe_error(exc, operation="GetCallerIdentity")
+        arn = _iam_arn_from_caller(str(got.get("Arn") or ""))
+        if not arn:
+            return None, "GetCallerIdentity não devolveu ARN."
+        _PRINCIPAL_CACHE[key] = arn
+        return arn, None
 
     configured = (getattr(settings, "AWS_TRUST_PRINCIPAL_ARN", None) or "").strip()
     if configured:
@@ -329,21 +381,74 @@ async def trust_principal_arn() -> Tuple[Optional[str], Optional[str]]:
     if cached:
         return cached, None
     try:
-        ident = await _get_caller_identity()
+        got = await _get_caller_identity()
     except Exception as exc:  # noqa: BLE001
         return None, describe_error(exc, operation="GetCallerIdentity")
-    arn = _iam_arn_from_caller(str(ident.get("Arn") or ""))
+    arn = _iam_arn_from_caller(str(got.get("Arn") or ""))
     if not arn:
         return None, "GetCallerIdentity não devolveu ARN."
     _PRINCIPAL_CACHE["arn"] = arn
     return arn, None
 
 
-async def _get_caller_identity() -> Dict[str, Any]:
+async def _get_caller_identity(**session_kwargs: str) -> Dict[str, Any]:
+    """Seam mockável. Sem kwargs, usa a cadeia padrão do SDK."""
     import aioboto3  # noqa: PLC0415
 
-    async with aioboto3.Session().client("sts") as sts:
+    async with aioboto3.Session(**session_kwargs).client("sts") as sts:
         return await sts.get_caller_identity()
+
+
+class IdentityCheckError(AwsAuthError):
+    """A credencial candidata não passou na STS; ``field`` diz qual campo culpar."""
+
+    def __init__(self, message: str, field_name: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.field = field_name
+
+
+#: Código de erro da STS → campo do formulário que a pessoa deve corrigir.
+_FIELD_BY_CODE = {
+    "InvalidClientTokenId": "access_key_id",
+    "SignatureDoesNotMatch": "secret_access_key",
+}
+
+
+async def verify_server_identity(access_key_id: str, secret_access_key: str) -> Dict[str, str]:
+    """``sts:GetCallerIdentity`` com a credencial CANDIDATA (nada é salvo).
+
+    Prova que a chave existe, está ativa e assina certo, e devolve o ARN em que
+    os clientes vão confiar. A chave do usuário root é recusada: ela não tem
+    limite de permissão e não deveria nem existir.
+    """
+    from . import aws_identity
+
+    kwargs = aws_identity.ServerIdentity(access_key_id, secret_access_key).session_kwargs()
+    try:
+        got = await _get_caller_identity(**kwargs)
+    except Exception as exc:  # noqa: BLE001 — traduzido para mensagem segura
+        response = getattr(exc, "response", None)
+        code = ""
+        if isinstance(response, dict):
+            code = str((response.get("Error") or {}).get("Code") or "")
+        raise IdentityCheckError(
+            describe_error(exc, operation="GetCallerIdentity"), _FIELD_BY_CODE.get(code)
+        ) from None
+    arn = str(got.get("Arn") or "")
+    if not arn:
+        raise IdentityCheckError("GetCallerIdentity não devolveu ARN.")
+    if aws_identity.is_root_arn(arn):
+        raise IdentityCheckError(
+            "Esta é a chave do usuário root da conta. Crie um usuário IAM dedicado "
+            "ao coletor, só com permissão de sts:AssumeRole, e use a chave dele.",
+            "access_key_id",
+        )
+    return {"arn": arn, "account": str(got.get("Account") or "")}
+
+
+def reset_principal_cache() -> None:
+    """Esquece o principal descoberto (após salvar ou remover a identidade)."""
+    _PRINCIPAL_CACHE.clear()
 
 
 def cloudformation_template(external_id: str, principal_arn: Optional[str]) -> Dict[str, Any]:

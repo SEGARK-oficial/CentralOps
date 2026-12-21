@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { CheckIcon, CopyIcon, DownloadIcon } from "lucide-react"
 import { Trans, useTranslation } from "react-i18next"
+import { Link } from "react-router-dom"
 import * as api from "@/services/api"
 import type { AwsRoleSetup } from "@/types"
 import { Button } from "@/components/ui/Button/Button"
@@ -168,6 +169,14 @@ export function AwsRoleSetupPanel({ organizationId }: AwsRoleSetupPanelProps) {
               {setup.principal_error && (
                 <span className="mt-1 block text-xs text-text-secondary">{setup.principal_error}</span>
               )}
+              {/* Navegação, não ação: link para a aba onde o admin de plataforma
+                  informa a identidade. Quem não é admin global recebe 403 lá. */}
+              <Link
+                to="/config?tab=aws"
+                className="mt-2 inline-block text-xs font-medium text-primary-700 underline underline-offset-2"
+              >
+                {t("form.awsRole.configureIdentity")}
+              </Link>
             </Notice>
           )}
 

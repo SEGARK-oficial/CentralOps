@@ -732,6 +732,46 @@ class McpConfig(Base):
     )
 
 
+class AwsCollectorIdentity(Base):
+    """Singleton (id=1): a identidade AWS PRÓPRIA do CentralOps, operada pela UI.
+
+    É quem chama ``sts:AssumeRole`` nos papéis só-leitura que os clientes criam
+    nas contas deles (modo papel + External ID, inclusive as contas filhas do
+    modo AWS Organization). Por-DEPLOY, não por-org: todas as trust policies dos
+    clientes confiam neste mesmo principal.
+
+    Sem linha ⇒ vale a cadeia padrão do SDK no ambiente do servidor (variáveis
+    ``AWS_*``, perfil, instance profile, IRSA), como antes. A
+    ``secret_access_key`` é guardada **cifrada** (``core.crypto.encrypt``) e nunca
+    volta em claro pela API.
+
+    ``verified_*`` é o resultado do ``sts:GetCallerIdentity`` feito ao salvar: o
+    ARN em que os clientes devem confiar sai daqui, sem rede a cada leitura.
+    """
+
+    __tablename__ = "aws_collector_identity"
+
+    id = Column(Integer, primary_key=True)
+    access_key_id = Column(String, nullable=False)
+    secret_access_key = Column(String, nullable=False)  # cifrado (enc::...)
+    #: ARN exibido aos clientes quando difere do que a STS devolve (papel com
+    #: path, por exemplo). Vazio ⇒ ``verified_arn``.
+    principal_arn_override = Column(String, nullable=True)
+    verified_arn = Column(String, nullable=True)
+    verified_account_id = Column(String, nullable=True)
+    verified_at = Column(DateTime, nullable=True)
+    #: Última verificação (ao salvar ou pelo botão "Testar"): instante, resultado
+    #: e mensagem segura (sem segredo), para a tela distinguir "nunca testada" de
+    #: "falhou" de "ok".
+    last_check_at = Column(DateTime, nullable=True)
+    last_check_ok = Column(Boolean, nullable=True)
+    last_check_detail = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+
 class LicenseConfig(Base):
     """Singleton (id=1) da licença Enterprise ATIVADA pela UI.
 

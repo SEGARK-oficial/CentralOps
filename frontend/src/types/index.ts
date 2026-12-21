@@ -509,6 +509,57 @@ export interface AwsRoleSetup {
   template_filename: string
 }
 
+/** Identidade AWS própria do CentralOps: quem assume os papéis dos clientes. */
+export type AwsCollectorIdentitySource = "database" | "environment" | "none"
+export type AwsEnvironmentSource = "env" | "profile" | "web_identity" | "container"
+
+export interface AwsCollectorIdentity {
+  source: AwsCollectorIdentitySource
+  environment_source: AwsEnvironmentSource | null
+  is_persisted: boolean
+  /** Só a máscara (`AKIA…1234`); a chave inteira e a secret nunca voltam. */
+  access_key_id_masked: string | null
+  secret_configured: boolean
+  principal_arn_override: string | null
+  verified_arn: string | null
+  verified_account_id: string | null
+  verified_at: string | null
+  last_check_at: string | null
+  last_check_ok: boolean | null
+  last_check_detail: string | null
+  /** ARN que as trust policies dos clientes devem confiar. */
+  trust_principal_arn: string | null
+  trust_principal_error: string | null
+  /** Integrações AWS em modo papel: param se o principal mudar. */
+  role_mode_integrations: number
+  assume_role_policy: Record<string, unknown>
+  updated_at: string | null
+}
+
+export interface UpdateAwsCollectorIdentityRequest {
+  access_key_id?: string
+  secret_access_key?: string
+  /** `""` limpa; ausente mantém. */
+  principal_arn_override?: string
+  confirm_principal_change?: boolean
+}
+
+export interface AwsCollectorIdentityTestRequest {
+  access_key_id?: string
+  secret_access_key?: string
+}
+
+export type AwsIdentityField = "access_key_id" | "secret_access_key" | "principal_arn_override"
+
+export interface AwsCollectorIdentityTestResult {
+  ok: boolean
+  detail: string
+  arn: string | null
+  account_id: string | null
+  field: AwsIdentityField | null
+  latency_ms: number | null
+}
+
 export interface TestConnectionResponse {
   status: string
   details: Record<string, unknown>

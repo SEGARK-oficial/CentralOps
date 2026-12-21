@@ -26,7 +26,8 @@
       "capture": "Captura en vivo",
       "licensing": "Licenciamiento",
       "enrichment": "Enriquecimiento",
-      "mcp": "Asistentes (MCP)"
+      "mcp": "Asistentes (MCP)",
+      "aws": "Identidad AWS"
     },
     "email": {
       "loadError": "Error al cargar la configuración de correo",
@@ -121,6 +122,10 @@
       "loadError": "No se pudo cargar la configuración del servidor MCP",
       "cardTitle": "Servidor MCP para asistentes de IA",
       "cardDescription": "Expone las herramientas de CentralOps a asistentes (Claude, Cursor, etc.) mediante el protocolo MCP, en /api/mcp. Cada analista se conecta con su propia clave de API y actúa con sus propios permisos."
+    },
+    "aws": {
+      "cardTitle": "Identidad AWS del colector",
+      "cardDescription": "La identidad con la que CentralOps asume, en las cuentas AWS de los clientes, el rol de solo lectura de cada uno (AssumeRole + External ID). Una por instalación: todos los clientes confían en el mismo principal, y el External ID de cada organización es lo que los separa."
     }
   },
   "collectorsPage": {
@@ -749,5 +754,104 @@
   },
   "entraSyncHook": {
     "triggerError": "Error al iniciar la sincronización"
+  },
+  "awsIdentity": {
+    "loadError": "Error al cargar la identidad AWS del colector",
+    "saveError": "No se pudo guardar la identidad.",
+    "testError": "No se pudo probar la identidad.",
+    "removeError": "No se pudo eliminar la identidad.",
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "saved": "Identidad verificada en AWS y guardada. Los colectores la usan la próxima vez que asuman un rol.",
+    "removed": "Identidad eliminada. Los colectores vuelven a la identidad del entorno del servidor, si existe.",
+    "envSource": {
+      "env": "variables AWS_ACCESS_KEY_ID y AWS_SECRET_ACCESS_KEY",
+      "profile": "perfil del SDK (~/.aws o AWS_PROFILE)",
+      "web_identity": "web identity (IRSA en EKS)",
+      "container": "rol de la tarea (ECS)"
+    },
+    "status": {
+      "title": "Situación",
+      "state": "Estado",
+      "loading": "Cargando…",
+      "verified": "Verificada",
+      "failed": "Falló la última verificación",
+      "unverified": "Sin verificar",
+      "environment": "Entorno del servidor",
+      "missing": "Sin configurar",
+      "source": "Origen",
+      "sourceDatabase": "Guardada en CentralOps (clave {{key}})",
+      "sourceEnvironment": "Entorno del servidor: {{source}}",
+      "sourceNone": "Ninguna credencial visible en el servidor",
+      "lastCheck": "Última verificación",
+      "never": "Nunca",
+      "failedTitle": "AWS rechazó la identidad guardada en la última verificación"
+    },
+    "principal": {
+      "label": "Principal en el que confían los clientes",
+      "copyLabel": "Copiar el ARN del principal",
+      "help": "Este ARN va en la plantilla de CloudFormation y en la trust policy del rol de cada cliente.",
+      "helpWithIntegrations_one": "Este ARN va en la plantilla y en la trust policy de cada cliente. {{count}} integración en modo rol depende de él.",
+      "helpWithIntegrations_other": "Este ARN va en la plantilla y en la trust policy de cada cliente. {{count}} integraciones en modo rol dependen de él.",
+      "missingTitle": "Todavía no hay principal en el que confíen los clientes",
+      "missing": "Ingrese abajo la clave del usuario IAM del colector. Sin ella, y sin credencial en el entorno del servidor, el modo rol no funciona."
+    },
+    "testInUse": "Probar la identidad en uso",
+    "testOk": "AWS reconoció la credencial: {{arn}} (cuenta {{account}}).",
+    "form": {
+      "titleNew": "Ingresar la clave del usuario IAM",
+      "titleReplace": "Cambiar la clave",
+      "intro": "Use un usuario IAM dedicado al colector, solo con permiso de sts:AssumeRole. La clave se verifica en AWS antes de guardarse.",
+      "accessKeyId": "Access Key ID",
+      "accessKeyIdHelp": "20 caracteres, empieza con AKIA.",
+      "keepCurrent": "Actual: {{key}}. En blanco se mantiene",
+      "secret": "Secret Access Key",
+      "secretSaved": "•••••••• guardada",
+      "secretHelp": "Se guarda cifrada y no se vuelve a mostrar.",
+      "secretHelpSaved": "En blanco se mantiene la actual. Al cambiar la clave, ingrese la secret de la clave nueva.",
+      "advanced": "Avanzado: un ARN distinto para los clientes",
+      "override": "ARN mostrado a los clientes",
+      "overrideHelp": "Solo cuando la trust policy debe citar un ARN distinto del que AWS devuelve para esta clave. Debe ser de la misma cuenta. En blanco usa el ARN verificado.",
+      "testTyped": "Probar sin guardar",
+      "save": "Verificar y guardar"
+    },
+    "errors": {
+      "temporaryKey": "Clave temporal (ASIA…): expira y requiere session token. Use una clave de usuario IAM (AKIA…).",
+      "accessKeyFormat": "Access Key ID inválido: son 20 caracteres que empiezan con AKIA.",
+      "accessKeyRequired": "Ingrese el Access Key ID.",
+      "secretFormat": "Secret Access Key inválida: son 40 caracteres (letras, números, / y +).",
+      "secretRequired": "Ingrese la Secret Access Key de esta clave.",
+      "principalFormat": "Use arn:aws:iam::<cuenta>:user/<nombre> o arn:aws:iam::<cuenta>:role/<nombre>."
+    },
+    "guide": {
+      "title": "Cómo crear el usuario IAM del colector",
+      "preferInstanceRole": "Si CentralOps se ejecuta en la propia AWS (EC2, ECS o EKS), prefiera el rol de la instancia o de la tarea: deje esta pantalla sin clave y el servidor usa la identidad del entorno, sin clave de larga duración.",
+      "step1": "En la cuenta AWS de su empresa (no en la del cliente), cree un usuario IAM sin acceso a la consola, por ejemplo {{user}}.",
+      "step2": "Adjunte solo la política de abajo: solo permite asumir los roles CentralOpsReadOnly. La trust policy del rol sigue exigiendo el External ID de cada cliente.",
+      "step3": "En Credenciales de seguridad, cree una clave de acceso del tipo \"Aplicación que se ejecuta fuera de AWS\".",
+      "step4": "Pegue el Access Key ID y la Secret Access Key arriba y haga clic en Verificar y guardar.",
+      "policyLabel": "Política del usuario ({{file}})",
+      "policyHelp": "Si los clientes usan otro nombre de rol, cambie el final del Resource. Si el usuario se borra y se vuelve a crear, las trust policies de los clientes dejan de reconocerlo, aunque tenga el mismo nombre.",
+      "cliLabel": "Con la AWS CLI"
+    },
+    "remove": {
+      "title": "Eliminar la identidad guardada",
+      "description": "Borra la clave guardada en CentralOps. No desactiva la clave en AWS.",
+      "action": "Eliminar identidad",
+      "confirmTitle": "¿Eliminar la identidad AWS del colector?",
+      "confirmWithEnv": "Los colectores AWS en modo rol vuelven a usar la identidad del entorno del servidor ({{source}}). Si es otro principal, los roles de los clientes no la aceptarán.",
+      "confirmWithoutEnv": "No hay credencial visible en el entorno del servidor: los colectores AWS en modo rol se detienen con error de credencial.",
+      "affected_one": "{{count}} integración en modo rol se ve afectada.",
+      "affected_other": "{{count}} integraciones en modo rol se ven afectadas.",
+      "deactivateKey": "Las sesiones ya abiertas siguen válidas hasta expirar (hasta 1 hora). Desactive también la clave en IAM si ya no se usa."
+    },
+    "confirmChange": {
+      "title": "¿Cambiar el principal en el que confían los clientes?",
+      "body_one": "{{count}} integración en modo rol confía en el principal actual y se detendrá hasta que el cliente actualice la trust policy del rol (o vuelva a aplicar la plantilla).",
+      "body_other": "{{count}} integraciones en modo rol confían en el principal actual y se detendrán hasta que cada cliente actualice la trust policy del rol (o vuelva a aplicar la plantilla).",
+      "current": "Principal actual",
+      "next": "Principal nuevo",
+      "confirm": "Cambiar el principal"
+    }
   }
 }

@@ -26,7 +26,8 @@
       "capture": "Live capture",
       "licensing": "Licensing",
       "enrichment": "Enrichment",
-      "mcp": "Assistants (MCP)"
+      "mcp": "Assistants (MCP)",
+      "aws": "AWS identity"
     },
     "email": {
       "loadError": "Failed to load email configuration",
@@ -121,6 +122,10 @@
       "loadError": "Failed to load the MCP server configuration",
       "cardTitle": "MCP server for AI assistants",
       "cardDescription": "Exposes CentralOps tools to assistants (Claude, Cursor, etc.) over the MCP protocol at /api/mcp. Each analyst connects with their own API key and acts with their own permissions."
+    },
+    "aws": {
+      "cardTitle": "Collector AWS identity",
+      "cardDescription": "The identity CentralOps uses to assume each customer's read-only role in their AWS accounts (AssumeRole + External ID). One per installation: every customer trusts the same principal, and each organization's External ID keeps them apart."
     }
   },
   "collectorsPage": {
@@ -749,5 +754,104 @@
   },
   "entraSyncHook": {
     "triggerError": "Failed to trigger sync"
+  },
+  "awsIdentity": {
+    "loadError": "Failed to load the collector AWS identity",
+    "saveError": "Could not save the identity.",
+    "testError": "Could not test the identity.",
+    "removeError": "Could not remove the identity.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "saved": "Identity verified with AWS and saved. Collectors use it the next time they assume a role.",
+    "removed": "Identity removed. Collectors fall back to the server environment identity, if any.",
+    "envSource": {
+      "env": "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY variables",
+      "profile": "SDK profile (~/.aws or AWS_PROFILE)",
+      "web_identity": "web identity (IRSA on EKS)",
+      "container": "task role (ECS)"
+    },
+    "status": {
+      "title": "Status",
+      "state": "State",
+      "loading": "Loading…",
+      "verified": "Verified",
+      "failed": "Last check failed",
+      "unverified": "Not verified",
+      "environment": "Server environment",
+      "missing": "Not configured",
+      "source": "Source",
+      "sourceDatabase": "Saved in CentralOps (key {{key}})",
+      "sourceEnvironment": "Server environment: {{source}}",
+      "sourceNone": "No credential visible on the server",
+      "lastCheck": "Last check",
+      "never": "Never",
+      "failedTitle": "AWS rejected the saved identity on the last check"
+    },
+    "principal": {
+      "label": "Principal customers trust",
+      "copyLabel": "Copy the principal ARN",
+      "help": "This ARN goes into the CloudFormation template and into the trust policy of each customer's role.",
+      "helpWithIntegrations_one": "This ARN goes into each customer's template and trust policy. {{count}} role-mode integration depends on it.",
+      "helpWithIntegrations_other": "This ARN goes into each customer's template and trust policy. {{count}} role-mode integrations depend on it.",
+      "missingTitle": "No principal for customers to trust yet",
+      "missing": "Enter the collector IAM user key below. Without it, and without a credential in the server environment, role mode does not work."
+    },
+    "testInUse": "Test the identity in use",
+    "testOk": "AWS recognized the credential: {{arn}} (account {{account}}).",
+    "form": {
+      "titleNew": "Enter the IAM user key",
+      "titleReplace": "Replace the key",
+      "intro": "Use an IAM user dedicated to the collector, allowed only sts:AssumeRole. The key is checked with AWS before it is saved.",
+      "accessKeyId": "Access Key ID",
+      "accessKeyIdHelp": "20 characters, starts with AKIA.",
+      "keepCurrent": "Current: {{key}}. Leave blank to keep",
+      "secret": "Secret Access Key",
+      "secretSaved": "•••••••• saved",
+      "secretHelp": "Stored encrypted and never shown again.",
+      "secretHelpSaved": "Leave blank to keep the current one. When replacing the key, enter the new key's secret.",
+      "advanced": "Advanced: a different ARN for customers",
+      "override": "ARN shown to customers",
+      "overrideHelp": "Only when the trust policy must name an ARN other than the one AWS returns for this key. Must be in the same account. Blank uses the verified ARN.",
+      "testTyped": "Test without saving",
+      "save": "Verify and save"
+    },
+    "errors": {
+      "temporaryKey": "Temporary key (ASIA…): it expires and needs a session token. Use an IAM user key (AKIA…).",
+      "accessKeyFormat": "Invalid Access Key ID: 20 characters starting with AKIA.",
+      "accessKeyRequired": "Enter the Access Key ID.",
+      "secretFormat": "Invalid Secret Access Key: 40 characters (letters, digits, / and +).",
+      "secretRequired": "Enter this key's Secret Access Key.",
+      "principalFormat": "Use arn:aws:iam::<account>:user/<name> or arn:aws:iam::<account>:role/<name>."
+    },
+    "guide": {
+      "title": "How to create the collector IAM user",
+      "preferInstanceRole": "If CentralOps runs on AWS itself (EC2, ECS or EKS), prefer the instance or task role: leave this screen without a key and the server uses the environment identity, with no long-lived key.",
+      "step1": "In your company's AWS account (not the customer's), create an IAM user without console access, for example {{user}}.",
+      "step2": "Attach only the policy below: it only allows assuming the CentralOpsReadOnly roles. Each customer's External ID is still required by the role's trust policy.",
+      "step3": "Under Security credentials, create an access key of type \"Application running outside AWS\".",
+      "step4": "Paste the Access Key ID and Secret Access Key above and click Verify and save.",
+      "policyLabel": "User policy ({{file}})",
+      "policyHelp": "If customers use another role name, change the end of the Resource. If the user is deleted and recreated, customers' trust policies stop recognizing it, even with the same name.",
+      "cliLabel": "With the AWS CLI"
+    },
+    "remove": {
+      "title": "Remove the saved identity",
+      "description": "Deletes the key stored in CentralOps. It does not deactivate the key in AWS.",
+      "action": "Remove identity",
+      "confirmTitle": "Remove the collector AWS identity?",
+      "confirmWithEnv": "Role-mode AWS collectors fall back to the server environment identity ({{source}}). If that is a different principal, customers' roles will not accept it.",
+      "confirmWithoutEnv": "There is no credential visible in the server environment: role-mode AWS collectors stop with a credential error.",
+      "affected_one": "{{count}} role-mode integration is affected.",
+      "affected_other": "{{count}} role-mode integrations are affected.",
+      "deactivateKey": "Sessions already open stay valid until they expire (up to 1 hour). Also deactivate the key in IAM if it is no longer used."
+    },
+    "confirmChange": {
+      "title": "Change the principal customers trust?",
+      "body_one": "{{count}} role-mode integration trusts the current principal and will stop until the customer updates the role's trust policy (or reapplies the template).",
+      "body_other": "{{count}} role-mode integrations trust the current principal and will stop until each customer updates the role's trust policy (or reapplies the template).",
+      "current": "Current principal",
+      "next": "New principal",
+      "confirm": "Change principal"
+    }
   }
 }
