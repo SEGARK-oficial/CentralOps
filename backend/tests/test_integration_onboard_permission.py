@@ -358,7 +358,7 @@ def test_put_rejects_wrong_type(env, portal, value) -> None:
 
 
 @pytest.mark.parametrize(
-    "create, secret_key",
+    "create, field",
     [
         ({"platform": "okta", "base_url": "https://a.example.com"}, "api_token"),
         (
@@ -371,19 +371,19 @@ def test_put_rejects_wrong_type(env, portal, value) -> None:
         ),
     ],
 )
-def test_put_rotates_vendor_specific_secret(env, create, secret_key) -> None:
+def test_put_rotates_vendor_specific_secret(env, create, field) -> None:
     admin = env["global_admin"]
-    body = {"organization_id": env["org_a"], "name": "x", secret_key: "antigo", **create}
+    body = {"organization_id": env["org_a"], "name": "x", field: "antigo", **create}
     r = admin.post("/api/integrations/", json=body)
     assert r.status_code == 200, r.text
     integration_id = r.json()["id"]
 
-    r = admin.put(f"/api/integrations/{integration_id}", json={secret_key: "novo"})
+    r = admin.put(f"/api/integrations/{integration_id}", json={field: "novo"})
     assert r.status_code == 200, r.text
-    assert _secret(env, integration_id, secret_key) == "novo"
+    assert _secret(env, integration_id, field) == "novo"
     # Vazio mantém.
-    assert admin.put(f"/api/integrations/{integration_id}", json={secret_key: ""}).status_code == 200
-    assert _secret(env, integration_id, secret_key) == "novo"
+    assert admin.put(f"/api/integrations/{integration_id}", json={field: ""}).status_code == 200
+    assert _secret(env, integration_id, field) == "novo"
 
 
 def test_put_null_revokes_only_optional_secret(env) -> None:
