@@ -1594,7 +1594,9 @@ class StreamProcessor:
         # RNF07 — idempotência. Aplicada SOBRE o raw, antes
         # da normalização, para evitar reprocessar evento
         # já visto mesmo que o mapping tenha mudado. Janela da partição.
-        if not self._dedupe.claim(integration_id, msg_id):
+        if not self._dedupe.claim(integration_id, msg_id) and not (
+            self._dedupe.reclaim_rejected(integration_id, msg_id, self._rejection_rules())
+        ):
             DEDUPE_DROPS.labels(vendor=platform, stream=stream).inc()
             # TAP DE DEDUPE. Antes disto o evento sumia SEM registro
             # nenhum: o ``continue`` acontece antes de qualquer tap e
@@ -2150,6 +2152,25 @@ class StreamProcessor:
         self.last_flush = time.monotonic()
         await self._flush_side_effects()
 
+    def _rejection_rules(self) -> Tuple[Any, Any]:
+        """O que decide se um evento é rejeitado: a versão do mapping e a política
+        OCSF da org. Mudou uma delas, o mesmo evento merece nova tentativa."""
+        mapping = self.mapping_current
+        return (mapping[0] if mapping is not None else None, self._ocsf_enforcement)
+
+    def finish(self) -> None:
+        """Fecha um lote que terminou SEM exceção, depois do último ``flush``.
+
+        O que ainda está em ``unsettled_claims`` foi para a quarentena ou caiu por
+        política OCSF. São desfechos finais: liquidar aqui evita que a borda do
+        cursor, re-buscada no ciclo seguinte, gere outra quarentena do mesmo
+        evento. Num lote que falhou isto não roda, e o ``close`` devolve tudo."""
+        if self.unsettled_claims:
+            self._dedupe.settle_rejected(
+                self.integration_id, self.unsettled_claims, self._rejection_rules()
+            )
+            self.unsettled_claims.clear()
+
     async def _flush_side_effects(self) -> None:
         """Gravações best-effort do lote, UMA de cada (ADR-0018 Onda 3c). Rodam
         depois do hand-off: nenhuma delas pode atrasar nem derrubar a entrega."""
@@ -2213,7 +2234,7 @@ class StreamProcessor:
         except Exception:  # noqa: BLE001
             logger.exception("inflight: flush falhou no encerramento do ciclo")
         # Devolve à janela as claims NÃO LIQUIDADAS (ADR-0015 Fase 2): num lote
-        # bem-sucedido o conjunto está vazio; num lote que falhou, os eventos
+        # bem-sucedido o ``finish`` já esvaziou o conjunto; num lote que falhou, os eventos
         # voltam a ser processados quando o Kafka reentregar o registro, em vez
         # de descartados como duplicados.
         self._dedupe.release(integration_id, self.unsettled_claims)
@@ -2430,6 +2451,7 @@ async def process_raw_events(
                     raw_event, msg_id or _resolve_message_id(id_source, raw_event)
                 )
             await processor.flush()
+            processor.finish()
         return True
     finally:
         await processor.close()
