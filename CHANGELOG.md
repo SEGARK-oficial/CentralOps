@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.28.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.27.0...v2.28.0) (2026-12-22)
+
+
+### Features
+
+* **integrations:** Idempotency-Key e recusa de fonte já conectada no cadastro ([ba9dd52](https://github.com/SEGARK-oficial/CentralOps/commit/ba9dd52a203fb18ea3d5e85c395acb63f8d96872))
+* **integrations:** Idempotency-Key e recusa de fonte já conectada no cadastro ([9febeaa](https://github.com/SEGARK-oficial/CentralOps/commit/9febeaab8ec180ee8f7f1603af778c01674e969e))
+* **integrations:** network_scope impede o cadastro delegado de alcançar a rede interna ([0b90556](https://github.com/SEGARK-oficial/CentralOps/commit/0b905566ffe777f8afaf36768e00fdc81a89c47a))
+* **integrations:** network_scope impede o chamador restrito de alcançar a rede interna ([c0d6baa](https://github.com/SEGARK-oficial/CentralOps/commit/c0d6baad09df83ece4a4d1d021ead1cd237e48f9))
+* **integrations:** permissão integration.onboard para cadastro delegado ([4782f2b](https://github.com/SEGARK-oficial/CentralOps/commit/4782f2b783dedb6862e24833dbb1f1b19f1358f5))
+* **integrations:** permissão integration.onboard para cadastro delegado ([bee1899](https://github.com/SEGARK-oficial/CentralOps/commit/bee18999bf1c73abc984e72159a9812860b170d7))
+
+
+### Bug Fixes
+
+* **secrets:** reencrypt_secrets cobre todas as colunas cifradas ([493abbe](https://github.com/SEGARK-oficial/CentralOps/commit/493abbeb08d97236e05f0a17f4e44f5309040799))
+* **secrets:** reencrypt_secrets cobre todas as colunas cifradas ([4d8b7ef](https://github.com/SEGARK-oficial/CentralOps/commit/4d8b7efb0fdd609e249ae45f2f26d7ac9ea24ccd))
+
 ## [2.27.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.26.1...v2.27.0) (2026-12-21)
 
 
