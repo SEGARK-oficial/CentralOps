@@ -114,6 +114,8 @@ export interface Integration {
   /** Coleta pausada pelo operador (`integration.pause`); cursor e credencial intactos. */
   collection_paused?: boolean
   collection_paused_at?: string | null
+  /** `public_only`: só conecta em endereço da internet pública. */
+  network_scope?: 'any' | 'public_only'
 }
 
 /** Erro por item dos endpoints de lote do backend (`{id, code, message}`). */

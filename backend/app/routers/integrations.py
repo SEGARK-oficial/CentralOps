@@ -21,6 +21,7 @@ from ..api import schemas
 from ..api.bulk import BulkItemError
 from ..core import auth as app_auth
 from ..core import ee_hooks
+from ..core import network_guard
 from ..core import tenant
 from ..core.errors import ApiError
 from ..core.rate_limiter import integration_rate_limiter
@@ -101,6 +102,7 @@ def _serialize(
         auto_managed=bool(integration.auto_managed),
         collection_paused=bool(getattr(integration, "collection_paused", False)),
         collection_paused_at=getattr(integration, "collection_paused_at", None),
+        network_scope=network_guard.scope_of(integration),
         created_at=integration.created_at,
         updated_at=integration.updated_at,
     )
@@ -498,7 +500,7 @@ def _declared_auth_fields(platform: str) -> Dict[str, Any]:
 
 
 # Chaves do corpo do PUT que não são credencial nem conexão.
-_UPDATE_BASE_FIELDS = frozenset({"name", "is_active"})
+_UPDATE_BASE_FIELDS = frozenset({"name", "is_active", "network_scope"})
 
 
 def _validate_update_fields(payload: Dict[str, Any], declared: Dict[str, Any]) -> None:
@@ -606,6 +608,55 @@ def _raise_onboard_kind_not_allowed(kind: str) -> None:
     )
 
 
+def _raise_onboard_field_not_allowed(fields: List[str]) -> None:
+    raise ApiError(
+        "integration.onboard_field_not_allowed",
+        403,
+        messages={
+            "pt": "A permissão integration.onboard não pode alterar: {fields}.",
+            "en": "The integration.onboard permission cannot change: {fields}.",
+            "es": "El permiso integration.onboard no puede cambiar: {fields}.",
+        },
+        params={"fields": ", ".join(sorted(fields))},
+    )
+
+
+#: Colunas que dizem ONDE conectar, mesmo quando o fabricante as declara ``string``
+#: (na AWS e na Azure, ``base_url`` é bucket ou namespace).
+_ADDRESS_COLUMNS = frozenset({"base_url", "manager_url", "indexer_url"})
+
+
+def _next_network_scope(
+    integration: models.Integration,
+    payload: Dict[str, Any],
+    declared: Dict[str, Any],
+    *,
+    restricted: bool,
+) -> str:
+    """Escopo de rede depois do PUT; recusa endereço que o escopo não admite.
+
+    Chamador restrito que troca o endereço leva a integração para ``public_only``.
+    Em ``public_only`` o endereço é conferido quando ele OU o escopo mudou: nome ou
+    credencial não dependem de o DNS responder na hora.
+    """
+    current = network_guard.scope_of(integration)
+    address_changed = any(
+        declared[key].type == "url" or key in _ADDRESS_COLUMNS
+        for key in _changed_connection_fields(integration, payload, declared)
+    )
+    target = payload.get("network_scope") or current
+    if restricted and address_changed:
+        target = network_guard.SCOPE_PUBLIC_ONLY
+    if target == network_guard.SCOPE_PUBLIC_ONLY and (address_changed or target != current):
+        values = {
+            key: payload[key] if key in payload else _current_field_value(integration, field)
+            for key, field in declared.items()
+            if field.type == "url"
+        }
+        network_guard.require_public_urls(declared.values(), values)
+    return target
+
+
 def _enforce_restricted_update(
     integration: models.Integration,
     payload: Dict[str, Any],
@@ -625,20 +676,11 @@ def _enforce_restricted_update(
     if (integration.kind or "tenant") != "tenant":
         _raise_onboard_kind_not_allowed(integration.kind)
 
-    blocked = [k for k in payload if k == "is_active"]
+    blocked = [k for k in payload if k in ("is_active", "network_scope")]
     if integration.parent_integration_id is not None:
         blocked = [k for k in payload if k != "name"]
     if blocked:
-        raise ApiError(
-            "integration.onboard_field_not_allowed",
-            403,
-            messages={
-                "pt": "A permissão integration.onboard não pode alterar: {fields}.",
-                "en": "The integration.onboard permission cannot change: {fields}.",
-                "es": "El permiso integration.onboard no puede cambiar: {fields}.",
-            },
-            params={"fields": ", ".join(sorted(blocked))},
-        )
+        _raise_onboard_field_not_allowed(blocked)
 
     if not _changed_connection_fields(integration, payload, declared):
         return
@@ -949,7 +991,8 @@ def create_integration(
             },
             params={"kind": requested_kind},
         )
-    if requested_kind != "tenant" and app_auth.is_restricted_onboarder(permissions):
+    restricted = app_auth.is_restricted_onboarder(permissions)
+    if requested_kind != "tenant" and restricted:
         # Pai MSSP descobre e materializa OUTRAS organizações: não é cadastro de
         # fonte de um cliente.
         _raise_onboard_kind_not_allowed(requested_kind)
@@ -964,15 +1007,28 @@ def create_integration(
             },
         )
 
+    if restricted and data.network_scope == network_guard.SCOPE_ANY:
+        _raise_onboard_field_not_allowed(["network_scope"])
+
     integration = models.Integration(
         organization_id=data.organization_id,
         name=data.name,
         platform=effective_platform,
         kind=requested_kind,
+        network_scope=(
+            network_guard.SCOPE_PUBLIC_ONLY
+            if restricted
+            else data.network_scope or network_guard.SCOPE_ANY
+        ),
     )
 
     # Atribuição genérica de credenciais (plugin-driven) — sem branch por vendor.
     _assign_credentials(integration, data, plat_reg, requested_kind)
+    if integration.network_scope == network_guard.SCOPE_PUBLIC_ONLY:
+        network_guard.require_public_urls(
+            plat_reg.auth_fields,
+            {f.key: _current_field_value(integration, f) for f in plat_reg.auth_fields if f.type == "url"},
+        )
 
     integration = repo.add(integration)
 
@@ -2179,8 +2235,12 @@ def update_integration(
             },
         )
 
-    if app_auth.is_restricted_onboarder(permissions):
+    restricted = app_auth.is_restricted_onboarder(permissions)
+    if restricted:
         _enforce_restricted_update(integration, payload, declared)
+    network_scope = _next_network_scope(integration, payload, declared, restricted=restricted)
+    if network_scope != network_guard.scope_of(integration):
+        update_kwargs["network_scope"] = network_scope
 
     reactivating = payload.get("is_active") is True and not integration.is_active
     if reactivating:

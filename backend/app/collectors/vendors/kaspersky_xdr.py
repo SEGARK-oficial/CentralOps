@@ -79,6 +79,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
+from ...core import network_guard
 from ..base import BaseCollector, CollectorContext, _parse_iso_utc_naive
 from ..cursor_boundary import BoundaryKeys
 from ..metrics import API_LATENCY
@@ -1005,7 +1006,7 @@ async def _kaspersky_xdr_probe(cfg: Dict[str, Any]) -> Any:
     states: List[str] = []
     failed = False
     try:
-        async with aiohttp.ClientSession(timeout=_PROBE_TIMEOUT) as session:
+        async with network_guard.client_session(timeout=_PROBE_TIMEOUT) as session:
             async def get(path: str, params: Sequence[Tuple[str, str]]) -> Any:
                 return await _get(session, base, token, path, params, ssl=ssl, timeout=_PROBE_TIMEOUT)
 

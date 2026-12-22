@@ -18,6 +18,7 @@ from typing import Any, Dict
 
 import aiohttp
 
+from ...core import network_guard
 from ..output.base import TestResult
 
 # URLs de token OAuth (client_credentials).
@@ -44,7 +45,7 @@ async def oauth_client_credentials_probe(
         "scope": scope,
     }
     try:
-        async with aiohttp.ClientSession(timeout=_TIMEOUT) as session:
+        async with network_guard.client_session(timeout=_TIMEOUT) as session:
             async with session.post(token_url, data=data) as r:
                 body = await r.text()
                 ms = (time.perf_counter() - t0) * 1000.0
@@ -54,7 +55,7 @@ async def oauth_client_credentials_probe(
                 hint = "Verifique client_id/secret." if r.status in (400, 401) else "Verifique o endpoint/rede."
                 return TestResult.failed(f"Falha de autenticação (HTTP {r.status}). {hint}")
     except Exception as exc:  # rede/DNS/timeout
-        return TestResult.failed(f"Não foi possível conectar: {exc}")
+        return TestResult.failed(f"Não foi possível conectar: {network_guard.connection_error_text(exc)}")
 
 
 # ── Probes por vendor (referenciados em PlatformRegistration.test_fn) ──────────

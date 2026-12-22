@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from ...core import network_guard
 from ...db.models import Integration
 from ...services import integration_secrets
 from ..base import (
@@ -84,6 +85,7 @@ class WazuhProvider(BaseProvider):
                 username=self._manager_username(),
                 password=self._manager_password(),
                 verify_ssl=self.integration.verify_ssl if self.integration.verify_ssl is not None else True,
+                network_scope=network_guard.scope_of(self.integration),
             )
         return self._manager
 
@@ -99,6 +101,7 @@ class WazuhProvider(BaseProvider):
                 username=self._indexer_username(),
                 password=self._indexer_password(),
                 verify_ssl=self.integration.verify_ssl if self.integration.verify_ssl is not None else True,
+                network_scope=network_guard.scope_of(self.integration),
             )
         return self._indexer
 

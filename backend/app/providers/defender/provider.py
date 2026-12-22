@@ -18,6 +18,7 @@ from typing import List
 
 from ..base import BaseProvider, HealthResult, QueryResult
 from ..errors import ProviderConfigurationError, ProviderError, ProviderQueryError
+from ...core import network_guard
 from ...services import integration_secrets
 
 logger = logging.getLogger(__name__)
@@ -36,9 +37,7 @@ class DefenderProvider(BaseProvider):
     # ── seams ────────────────────────────────────────────────────────────
     def _client(self):
         """Seam HTTP mockável (httpx.Client sync). Testes patcham ESTE método."""
-        import httpx
-
-        return httpx.Client(timeout=60.0)
+        return network_guard.httpx_client(self.integration, timeout=60.0)
 
     def _credentials(self) -> tuple[str, str, str]:
         tenant = (self.integration.tenant_id or "").strip()

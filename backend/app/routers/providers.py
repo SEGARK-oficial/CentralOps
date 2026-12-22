@@ -20,6 +20,7 @@ onboarding da AWS exigem ``integration.onboard`` ou ``integration.write``.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import List, Literal, Optional
 
@@ -29,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from ..api import schemas
 from ..core import auth as app_auth
+from ..core import network_guard
 from ..core.errors import ApiError
 from ..core.rate_limiter import integration_rate_limiter
 from ..db import database, models
@@ -251,8 +253,6 @@ async def aws_role_setup(
     tenant ANTES de tudo: o External ID é o que separa um cliente do outro, então
     só quem administra integrações daquela org pode vê-lo.
     """
-    import asyncio
-
     from ..collectors.auth import aws as aws_auth
     from ..core import tenant
 
@@ -291,6 +291,7 @@ async def test_provider_connection(
             app_auth.Permission.INTEGRATION_WRITE,
         )
     ),
+    permissions: frozenset[str] = Depends(app_auth.get_request_permissions),
 ) -> ProviderTestResponse:
     """Testa as credenciais CRUAS (pré-save) de uma plataforma — stateless, NÃO
     persiste nada. Plugin-driven: roda o ``test_fn`` self-describing do vendor
@@ -348,7 +349,14 @@ async def test_provider_connection(
 
             tenant.require_subtree_access(current_user, org_id)
             config["organization_id"] = org_id
-    result = await plat.test_fn(config)
+    if app_auth.is_restricted_onboarder(permissions):
+        network_scope = network_guard.SCOPE_PUBLIC_ONLY
+        # Mesma recusa do cadastro, antes de abrir conexão. ``to_thread``: resolve DNS.
+        await asyncio.to_thread(network_guard.require_public_urls, plat.auth_fields, config)
+    else:
+        network_scope = network_guard.SCOPE_ANY
+    with network_guard.scope(network_scope):
+        result = await plat.test_fn(config)
     return ProviderTestResponse(
         ok=bool(getattr(result, "ok", False)),
         detail=str(getattr(result, "detail", "")),

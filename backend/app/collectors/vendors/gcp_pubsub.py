@@ -57,6 +57,7 @@ from typing import Any, AsyncIterator, Dict, Iterator, List, Optional, Tuple
 
 import aiohttp
 
+from ...core import network_guard
 from ..base import BaseCollector
 from ..cursor_boundary import is_later
 from ..metrics import API_LATENCY
@@ -282,7 +283,7 @@ class GcpPubSubAuditCollector(BaseCollector):
         failed = 0
         # A sessão do ciclo já fechou quando o pipeline chama os ganchos de fim
         # de ciclo — por isso uma sessão própria.
-        async with aiohttp.ClientSession(timeout=_SETTLE_TIMEOUT) as session:
+        async with network_guard.client_session(timeout=_SETTLE_TIMEOUT) as session:
             for chunk in _chunks(ack_ids, _ACK_BATCH):
                 try:
                     await self._post(session, verb, {"ackIds": chunk, **extra})
@@ -449,6 +450,12 @@ def parse_credential_info(text: str) -> Dict[str, Any]:
                 "credential_source de arquivo/executável não é aceito — use a "
                 "identidade da nuvem (url de metadata) ou uma chave de service account"
             )
+        if network_guard.is_public_only():
+            # Trocar a identidade da nuvem exige ler o metadata do host do worker.
+            raise GcpCredentialError(
+                "configuração WIF não é aceita nesta integração (só alcança endereços "
+                "públicos) — use a chave JSON de uma service account"
+            )
         for key in ("url", "region_url", "imdsv2_session_token_url"):
             value = source.get(key)
             if value and not _auth_url_allowed(value, allow_metadata=True):
@@ -506,7 +513,7 @@ def _guarded_request():
 
     class _Request(ga_transport.Request):
         def __call__(self, url, method="GET", body=None, headers=None, timeout=None, **kwargs):
-            if not _auth_url_allowed(url, allow_metadata=True):
+            if not _auth_url_allowed(url, allow_metadata=not network_guard.is_public_only()):
                 raise ga_exceptions.TransportError(
                     f"destino de autenticação não permitido: {urllib.parse.urlsplit(url).hostname}"
                 )
@@ -617,7 +624,7 @@ async def _gcp_pubsub_probe(cfg: Dict[str, Any]):
     states: List[str] = []
     ready = 0
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+        async with network_guard.client_session(timeout=aiohttp.ClientTimeout(total=30)) as session:
             for collector_cls in _COLLECTORS:
                 sub = _subscription_path(project, prefix, collector_cls._SUBSCRIPTION_SUFFIX)
                 state = await _probe_subscription(session, headers, sub)

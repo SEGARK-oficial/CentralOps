@@ -311,6 +311,10 @@ class Integration(Base):
     )
     collection_paused_at = Column(DateTime, nullable=True)
 
+    # Alcance de rede: "any" ou "public_only" (só endereço da internet pública).
+    # Conferido em cada conexão por ``core/network_guard.py``. Revisão Alembic 0003.
+    network_scope = Column(String, nullable=False, default="any", server_default="any")
+
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 

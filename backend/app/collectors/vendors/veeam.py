@@ -65,6 +65,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Dict, Optional
 from urllib.parse import urlparse
 
+from ...core import network_guard
 from ..base import BaseCollector
 from ..cursor_boundary import BoundaryKeys
 from ..metrics import API_LATENCY
@@ -419,7 +420,7 @@ async def _veeam_probe(cfg: Dict[str, Any]):
     t0 = time.perf_counter()
     timeout = aiohttp.ClientTimeout(total=20)
     try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with network_guard.client_session(timeout=timeout) as session:
             async with session.post(
                 f"{base}/api/oauth2/token",
                 data={"grant_type": "password", "username": username, "password": password},
@@ -456,7 +457,7 @@ async def _veeam_probe(cfg: Dict[str, Any]):
                     f"Verifique o x-api-version ({api_version}) e as permissões do usuário."
                 )
     except Exception as exc:  # noqa: BLE001
-        return TestResult.failed(f"Não foi possível conectar: {exc}")
+        return TestResult.failed(f"Não foi possível conectar: {network_guard.connection_error_text(exc)}")
 
 
 def _register() -> None:

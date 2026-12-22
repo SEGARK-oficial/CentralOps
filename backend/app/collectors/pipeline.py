@@ -34,6 +34,7 @@ import aiohttp
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from ..core import network_guard
 from ..core.config import settings
 from ..db import database, models
 
@@ -118,13 +119,11 @@ async def _aiohttp_session() -> AsyncIterator[aiohttp.ClientSession]:
     # RNF06: TLS 1.2+ estrito, certificação validada.
     ssl_ctx = ssl.create_default_context()
     ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    connector = aiohttp.TCPConnector(
-        ssl=ssl_ctx,
-        limit=100,
-        limit_per_host=20,
-    )
     timeout = aiohttp.ClientTimeout(total=60, connect=10, sock_read=30)
-    async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
+    async with network_guard.client_session(
+        connector_options={"ssl": ssl_ctx, "limit": 100, "limit_per_host": 20},
+        timeout=timeout,
+    ) as session:
         yield session
 
 
@@ -2306,6 +2305,8 @@ async def _run_collection_once(integration_id: int, stream: str) -> None:
         view = _load_cycle_integration(integration_id, stream, skip_paused=True)
         if view is None:
             return
+        # Antes de qualquer I/O com o fornecedor (o refresh do token já é um).
+        network_guard.activate(view.integration)
         platform = view.platform
         registration = _registration_for(platform, stream)
         if registration is None:

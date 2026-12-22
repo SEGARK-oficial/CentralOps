@@ -31,6 +31,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from .celery_app import celery_app
+from ..core import network_guard
 from ..db import database, models
 
 logger = logging.getLogger(__name__)
@@ -159,6 +160,7 @@ async def run_backfill_collection_once(
         view = _pl._load_cycle_integration(integration_id, stream)
         if view is None:
             return skipped
+        network_guard.activate(view.integration)
         registration = _pl._registration_for(view.platform, stream)
         if registration is None:
             return skipped
