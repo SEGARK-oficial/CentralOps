@@ -168,6 +168,14 @@ class Permission(StrEnum):
     MAPPING_ROLLBACK = "mapping.rollback"
     INTEGRATION_READ = "integration.read"
     INTEGRATION_WRITE = "integration.write"
+    # Cadastro delegado: um sistema externo (portal, automação) conecta fontes em
+    # nome de uma organização. É um RECORTE de ``integration.write``: cria, testa e
+    # troca credencial, e NÃO remove, não desativa em lote, não mexe em descoberta
+    # de tenants, filtros nem backfill. Só o admin a tem, porque o uso previsto é
+    # token de Service Account admin com ``scopes`` restritos (a interseção papel ∩
+    # scopes é o que reduz o poder). Quem a tem sem ``integration.write`` é o
+    # "chamador restrito" (ver :func:`is_restricted_onboarder`).
+    INTEGRATION_ONBOARD = "integration.onboard"
     INTEGRATION_PAUSE = "integration.pause"
     QUARANTINE_READ = "quarantine.read"
     QUARANTINE_DISCARD = "quarantine.discard"
@@ -329,41 +337,70 @@ def effective_scopes(
     return frozenset(role_perms & token_set)
 
 
-def require_permission(perm: str | Permission) -> Callable[..., models.AppUser]:
-    """Factory de dependência FastAPI: lança 403 se o user não tem a permissão.
+def request_permissions(request: Request, user: models.AppUser) -> frozenset[str]:
+    """Permissões EFETIVAS deste request: papel do usuário ∩ ``scopes`` do token.
+
+    Única leitura correta de "o que este chamador pode". Consultar
+    ``ROLE_PERMISSIONS`` pelo papel ignora o token: um PAT de admin restrito a
+    ``integration.read`` seria tratado como admin pleno.
+    """
+    # Token associado ao request (None pra cookie sessions).
+    api_token: models.ApiToken | None = getattr(
+        request.state, "authenticated_token", None
+    )
+    token_scopes: list[str] | None = None
+    if api_token is not None:
+        # Import local: services.api_tokens importa core.auth — circular.
+        from ..services.api_tokens import parse_scopes
+        parsed = parse_scopes(api_token.scopes_json)
+        # parsed = [] significa "full inherit"; só passamos lista quando
+        # há restrição de fato.
+        token_scopes = parsed if parsed else None
+    return effective_scopes(user.role, token_scopes)
+
+
+def is_restricted_onboarder(permissions: frozenset[str]) -> bool:
+    """"Chamador restrito": tem ``integration.onboard`` e NÃO ``integration.write``.
+
+    Quem tem as duas é operador pleno, e nenhuma restrição do cadastro delegado
+    se aplica.
+    """
+    return (
+        Permission.INTEGRATION_ONBOARD in permissions
+        and Permission.INTEGRATION_WRITE not in permissions
+    )
+
+
+def require_any_permission(*perms: str | Permission) -> Callable[..., models.AppUser]:
+    """Factory de dependência FastAPI: 403 se o user não tem NENHUMA das permissões.
 
     Também respeita ``scopes_json`` do PAT quando o request veio
     via Bearer. O check final é INTERSEÇÃO(role.permissions, token.scopes).
     """
 
-    perm_str = str(perm)
+    accepted = tuple(str(p) for p in perms)
 
     def _check(
         request: Request,
         current_user: models.AppUser = Depends(get_current_user),
     ) -> models.AppUser:
-        # Token associado ao request (None pra cookie sessions).
-        api_token: models.ApiToken | None = getattr(
-            request.state, "authenticated_token", None
-        )
-        token_scopes: list[str] | None = None
-        if api_token is not None:
-            # Import local: services.api_tokens importa core.auth — circular.
-            from ..services.api_tokens import parse_scopes
-            parsed = parse_scopes(api_token.scopes_json)
-            # parsed = [] significa "full inherit"; só passamos lista quando
-            # há restrição de fato.
-            token_scopes = parsed if parsed else None
-
-        allowed = effective_scopes(current_user.role, token_scopes)
-        if perm_str not in allowed:
+        allowed = request_permissions(request, current_user)
+        if not any(p in allowed for p in accepted):
+            wanted = " ou ".join(f"'{p}'" for p in accepted)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Permissão '{perm_str}' necessária",
+                detail=f"Permissão {wanted} necessária",
             )
         return current_user
 
+    # Exposto para o teste que trava QUAIS rotas aceitam cada permissão.
+    _check.accepted_permissions = accepted  # type: ignore[attr-defined]
     return _check
+
+
+def require_permission(perm: str | Permission) -> Callable[..., models.AppUser]:
+    """:func:`require_any_permission` com uma permissão só."""
+    return require_any_permission(perm)
 
 
 # ── Repositórios ──────────────────────────────────────────────────────
@@ -640,6 +677,14 @@ def get_current_user(
         api_token=None,
     )
     return user
+
+
+def get_request_permissions(
+    request: Request,
+    current_user: models.AppUser = Depends(get_current_user),
+) -> frozenset[str]:
+    """:func:`request_permissions` como dependência de rota."""
+    return request_permissions(request, current_user)
 
 
 def require_authenticated_user(

@@ -1984,6 +1984,7 @@ export type ScopeName =
   | "mapping.rollback"
   | "integration.read"
   | "integration.write"
+  | "integration.onboard"
   | "integration.pause"
   | "quarantine.read"
   | "quarantine.discard"

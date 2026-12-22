@@ -750,6 +750,37 @@ describe("IntegrationForm — edição de plataforma dinâmica", () => {
   })
 })
 
+describe("IntegrationForm — verify_ssl de plataforma dinâmica (edição)", () => {
+  // O PUT passou a gravar verify_ssl de fabricante genérico. A caixa precisa
+  // refletir o valor salvo: desmarcada com a verificação LIGADA, um clique para
+  // "ligar" não mudaria nada e o operador acharia que ela estava desligada.
+  it.each([true, false])("abre com o valor gravado (%s) e o reenvia", async (saved) => {
+    mockedApi.getIntegrationCollectionFilters.mockResolvedValue({
+      integration_id: 58, platform: "azure", filters: {}, available_filters: {},
+    })
+    mockedApi.getProviderPlatforms.mockResolvedValue(
+      CATALOG.map((p) =>
+        p.platform === "azure"
+          ? {
+              ...p,
+              auth_fields: [
+                ...p.auth_fields,
+                { key: "verify_ssl", label: "Verificar SSL", type: "bool" as const, required: false },
+              ],
+            }
+          : p,
+      ),
+    )
+    const onSubmit = renderDynamicEdit({ ...AZURE_INTEGRATION, id: 58, verify_ssl: saved })
+    const box = await screen.findByRole("checkbox", { name: /Verificar SSL/ })
+    expect((box as HTMLInputElement).checked).toBe(saved)
+    fireEvent.click(screen.getByRole("button", { name: /Salvar alterações/i }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ verify_ssl: saved })
+  })
+})
+
 describe("IntegrationForm — AWS com papel cross-account", () => {
   const AWS: ProviderPlatformRead = {
     platform: "aws_cloudtrail",

@@ -97,6 +97,9 @@ function dynamicPrefill(
     const value = integration[key as PrefillableKey]
     if (typeof value === "string" && value) values[key] = value
   }
+  // O backend só devolve verify_ssl para a plataforma que o declara; sem isto a
+  // caixa aparecia desmarcada na edição mesmo com a verificação ligada.
+  if (typeof integration.verify_ssl === "boolean") values.verify_ssl = integration.verify_ssl
   return values
 }
 

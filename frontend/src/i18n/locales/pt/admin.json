@@ -506,6 +506,7 @@
       "drift.ignore": "Marcar um campo novo como ignorado de propósito",
       "drift.mark_mapped": "Marcar um campo novo como já mapeado",
       "drift.read": "Ver campos novos que a origem passou a enviar",
+      "integration.onboard": "Cadastrar integrações por um sistema externo: criar, testar e trocar credencial, sem remover nem desativar",
       "integration.pause": "Pausar e retomar a coleta de uma integração",
       "integration.read": "Ver integrações conectadas, saúde e capacidades",
       "integration.reset": "Zerar o cursor de coleta para re-coletar do início da janela",

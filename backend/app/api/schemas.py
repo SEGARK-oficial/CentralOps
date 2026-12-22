@@ -447,6 +447,19 @@ class IntegrationUpdate(StrictUpdateModel):
         return v
 
 
+class IntegrationUpdateBody(IntegrationUpdate):
+    """Corpo do ``PUT /integrations/{id}``.
+
+    Aceita chave fora de ``IntegrationUpdate`` porque o schema fixo não conhece as
+    credenciais que cada fabricante declara (``api_token``, ``secret_access_key``,
+    ``password``…). Quem decide se a chave vale são os ``auth_fields`` da
+    plataforma: o router devolve 422 para tudo que ela não declara, então o
+    contrato continua estrito; só a lista do que é aceito passou a ser do plugin.
+    """
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
 class IntegrationHealthRead(BaseModel):
     integration_id: int
     status: str

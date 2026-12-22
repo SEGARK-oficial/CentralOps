@@ -45,6 +45,7 @@ export const PERMISSION_CATEGORY_ORDER: PermissionCategory[] = [
 export const PERMISSION_CATALOG: Record<string, PermissionCategory> = {
   "integration.read": "integrations",
   "integration.write": "integrations",
+  "integration.onboard": "integrations",
   "integration.pause": "integrations",
   "integration.reset": "integrations",
 

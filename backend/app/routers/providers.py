@@ -14,21 +14,23 @@ os renderiza sozinha — um vendor que passe a filtrar na origem não custa uma
 linha de backend nem de frontend.
 
 Não expõe valores de credenciais (AuthFieldRead.type="secret" nunca carrega
-valor padrão). A autenticação exigida replica o padrão de /api/collectors/vendors
-(require_authenticated_user — sem restrição de role).
+valor padrão). Os GETs de catálogo replicam o padrão de /api/collectors/vendors
+(require_authenticated_user — sem restrição de role); o teste de conexão e o
+onboarding da AWS exigem ``integration.onboard`` ou ``integration.write``.
 """
 from __future__ import annotations
 
 import logging
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..api import schemas
 from ..core import auth as app_auth
 from ..core.errors import ApiError
+from ..core.rate_limiter import integration_rate_limiter
 from ..db import database, models
 from ..collectors import capabilities
 from ..collectors import registry as collector_registry
@@ -237,7 +239,10 @@ async def aws_role_setup(
     organization_id: int = Query(..., ge=1),
     db: Session = Depends(database.get_session),
     current_user: models.AppUser = Depends(
-        app_auth.require_permission(app_auth.Permission.INTEGRATION_WRITE)
+        app_auth.require_any_permission(
+            app_auth.Permission.INTEGRATION_ONBOARD,
+            app_auth.Permission.INTEGRATION_WRITE,
+        )
     ),
 ) -> AwsRoleSetupRead:
     """External ID da organização + principal do CentralOps + template do papel.
@@ -280,13 +285,30 @@ async def aws_role_setup(
 async def test_provider_connection(
     platform: str,
     body: ProviderTestRequest,
-    current_user: models.AppUser = Depends(app_auth.require_authenticated_user),
+    current_user: models.AppUser = Depends(
+        app_auth.require_any_permission(
+            app_auth.Permission.INTEGRATION_ONBOARD,
+            app_auth.Permission.INTEGRATION_WRITE,
+        )
+    ),
 ) -> ProviderTestResponse:
     """Testa as credenciais CRUAS (pré-save) de uma plataforma — stateless, NÃO
     persiste nada. Plugin-driven: roda o ``test_fn`` self-describing do vendor
     (probe de auth). 404 se a plataforma não existe; 422 se não suporta teste.
 
-    O probe nunca vaza o secret na mensagem. Same-shape do teste de destinos."""
+    O probe nunca vaza o secret na mensagem. Same-shape do teste de destinos.
+
+    Exige a mesma permissão de quem cadastra (antes bastava estar autenticado, e um
+    viewer fazia o servidor abrir conexão para o endereço que quisesse) e tem
+    limite por usuário."""
+    retry_after = integration_rate_limiter.check_test(current_user.id)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many connection test requests. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     plat = collector_registry.get_platform(platform)
     if plat is None:
         raise ApiError(
