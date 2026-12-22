@@ -78,6 +78,11 @@ const IntegrationsPage: React.FC = () => {
   const [testingId, setTestingId] = useState<number | null>(null)
   const [syncingId, setSyncingId] = useState<number | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  // Fonte já conectada (409): guarda o pedido para reenviar se o operador confirmar.
+  const [duplicateSource, setDuplicateSource] = useState<{
+    payload: CreateIntegrationRequest
+    message: string
+  } | null>(null)
   const [editingIntegration, setEditingIntegration] = useState<Integration | null>(null)
   // Partner cascade-delete confirmation: shows the list of children before
   // re-issuing the DELETE with ?force=true.
@@ -212,22 +217,33 @@ const IntegrationsPage: React.FC = () => {
   // Este handler só é passado ao Modal em `mode="create"`, então em runtime
   // o payload é sempre um CreateIntegrationRequest; o cast documenta essa
   // garantia (que o TS não deriva do discriminante `mode` de fora do form).
-  const handleCreate = async (payload: Parameters<typeof api.createIntegration>[0] | Parameters<typeof api.updateIntegration>[1]) => {
+  const submitCreate = async (payload: CreateIntegrationRequest, allowDuplicateSource = false) => {
     try {
       setSaving(true)
       setFeedback(null)
-      await api.createIntegration(payload as CreateIntegrationRequest)
+      await api.createIntegration(payload, { allowDuplicateSource })
+      setDuplicateSource(null)
       setCreateOpen(false)
       await Promise.all([loadIntegrations(), refreshData()])
       setFeedback({ type: "success", message: t("list.feedback.createSuccess") })
     } catch (createError) {
       const message = createError instanceof Error ? createError.message : t("list.feedback.createError")
+      const code = (createError as { code?: string } | null)?.code
+      if (code === "integration.source_already_connected") {
+        // Não é falha: o formulário fica aberto atrás do diálogo de confirmação.
+        setDuplicateSource({ payload, message })
+        return
+      }
+      setDuplicateSource(null)
       setFeedback({ type: "error", message })
       throw createError
     } finally {
       setSaving(false)
     }
   }
+
+  const handleCreate = (payload: Parameters<typeof api.createIntegration>[0] | Parameters<typeof api.updateIntegration>[1]) =>
+    submitCreate(payload as CreateIntegrationRequest)
 
   const handleUpdate = async (payload: Parameters<typeof api.updateIntegration>[1]) => {
     if (!editingIntegration) return
@@ -703,6 +719,24 @@ const IntegrationsPage: React.FC = () => {
           onSubmit={handleCreate}
         />
       </Modal>
+
+      <ConfirmDialog
+        open={!!duplicateSource}
+        title={t("list.duplicateSourceDialog.title")}
+        description={
+          <>
+            {duplicateSource?.message} {t("list.duplicateSourceDialog.description")}
+          </>
+        }
+        confirmLabel={t("list.duplicateSourceDialog.confirm")}
+        loading={saving}
+        data-testid="integration-duplicate-confirm"
+        onConfirm={() => {
+          // O erro já virou feedback em ``submitCreate``.
+          if (duplicateSource) submitCreate(duplicateSource.payload, true).catch(() => undefined)
+        }}
+        onClose={() => setDuplicateSource(null)}
+      />
 
       <Modal open={!!editingIntegration} onClose={() => setEditingIntegration(null)} title={t("list.editIntegration")} size="lg">
         <IntegrationForm

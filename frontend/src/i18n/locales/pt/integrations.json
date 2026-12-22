@@ -86,6 +86,11 @@
       "confirmTextLabel": "Para confirmar >10 itens, digite <0>{{text}}</0>",
       "confirmTextValue": "DESATIVAR {{count}}"
     },
+    "duplicateSourceDialog": {
+      "title": "Fonte já conectada",
+      "description": "Cadastrar de novo coleta os mesmos eventos em dobro.",
+      "confirm": "Cadastrar mesmo assim"
+    },
     "deactivateDialog": {
       "title": "Desativar integração?",
       "description": "<strong>{{name}}</strong> fica inativa e sai dos fluxos. O histórico fica."

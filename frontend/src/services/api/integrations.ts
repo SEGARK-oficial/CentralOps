@@ -99,8 +99,15 @@ export async function getIntegration(id: number) {
   return apiRequest<Integration>(`/integrations/${encodeURIComponent(id)}`)
 }
 
-export async function createIntegration(data: CreateIntegrationRequest) {
-  return apiRequest<Integration>("/integrations/", {
+/**
+ * `allowDuplicateSource` cadastra mesmo com a fonte já conectada na organização
+ * (o servidor responde 409 `integration.source_already_connected` sem ele).
+ */
+export async function createIntegration(
+  data: CreateIntegrationRequest,
+  { allowDuplicateSource = false }: { allowDuplicateSource?: boolean } = {},
+) {
+  return apiRequest<Integration>(`/integrations/${allowDuplicateSource ? "?allow_duplicate_source=true" : ""}`, {
     method: "POST",
     body: JSON.stringify(data),
     forbiddenRedirectTo: ADMIN_REDIRECT_PATH,

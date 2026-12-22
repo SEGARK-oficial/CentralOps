@@ -86,6 +86,11 @@
       "confirmTextLabel": "Para confirmar >10 elementos, escriba <0>{{text}}</0>",
       "confirmTextValue": "DESACTIVAR {{count}}"
     },
+    "duplicateSourceDialog": {
+      "title": "Fuente ya conectada",
+      "description": "Registrarla de nuevo recolecta los mismos eventos dos veces.",
+      "confirm": "Registrar de todos modos"
+    },
     "deactivateDialog": {
       "title": "¿Desactivar la integración?",
       "description": "<strong>{{name}}</strong> queda inactiva y sale de los flujos. El histórico queda."

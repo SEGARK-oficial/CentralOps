@@ -86,6 +86,11 @@
       "confirmTextLabel": "To confirm >10 items, type <0>{{text}}</0>",
       "confirmTextValue": "DEACTIVATE {{count}}"
     },
+    "duplicateSourceDialog": {
+      "title": "Source already connected",
+      "description": "Adding it again collects the same events twice.",
+      "confirm": "Add anyway"
+    },
     "deactivateDialog": {
       "title": "Deactivate integration?",
       "description": "<strong>{{name}}</strong> goes inactive and leaves the flows. History is kept."

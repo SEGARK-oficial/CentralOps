@@ -201,6 +201,14 @@ class DestinationCustomerMapping(Base):
 class Integration(Base):
     """A connection to a security platform (Sophos, Wazuh, etc.) within an organization."""
     __tablename__ = "integrations"
+    __table_args__ = (
+        # Uma chave de idempotência vale por organização. Sem chave (NULL) não colide.
+        Index(
+            "uq_integrations_org_idempotency_key",
+            "organization_id", "idempotency_key",
+            unique=True,
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(
@@ -314,6 +322,9 @@ class Integration(Base):
     # Alcance de rede: "any" ou "public_only" (só endereço da internet pública).
     # Conferido em cada conexão por ``core/network_guard.py``. Revisão Alembic 0003.
     network_scope = Column(String, nullable=False, default="any", server_default="any")
+
+    # ``Idempotency-Key`` do POST que criou a linha. Revisão Alembic 0004.
+    idempotency_key = Column(String(255), nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

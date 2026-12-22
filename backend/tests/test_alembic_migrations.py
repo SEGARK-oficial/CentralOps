@@ -162,6 +162,28 @@ def test_0003_existing_integration_becomes_any(temp_db):
         assert conn.execute(text("SELECT network_scope FROM integrations")).scalars().all() == ["any", "any"]
 
 
+def test_0004_adds_the_unique_key_and_downgrades(temp_db):
+    from alembic import command
+
+    index = "uq_integrations_org_idempotency_key"
+
+    def indexes() -> dict:
+        with temp_db.connect() as conn:
+            return {i["name"]: i for i in inspect(conn).get_indexes("integrations")}
+
+    database.initialize_database()
+    cfg = database._alembic_config()
+    command.downgrade(cfg, "0003_network_scope")
+    assert "idempotency_key" not in _columns(temp_db, "integrations")
+    assert index not in indexes()
+
+    database.initialize_database()
+    assert _alembic_version(temp_db) == _head_revision()
+    assert "idempotency_key" in _columns(temp_db, "integrations")
+    assert indexes()[index]["unique"]
+    assert indexes()[index]["column_names"] == ["organization_id", "idempotency_key"]
+
+
 def test_autogenerate_is_clean(temp_db):
     """GUARDA: ``Base.metadata`` (models) == schema do baseline. Se um model
     mudou sem uma revision Alembic, ``command.check`` levanta com o diff."""
