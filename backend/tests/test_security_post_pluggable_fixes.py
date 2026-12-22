@@ -173,13 +173,15 @@ class TestRateLimitHTTP:
                 test_limiter,
             )
 
+            # Mesma fonte em todos: o que se mede aqui é o limite, não o duplicado.
+            url = "/api/integrations/?allow_duplicate_source=true"
             # 3 requests devem passar
             for i in range(3):
-                r = client.post("/api/integrations/", json=wazuh_payload(org["id"], f"W{i}"))
+                r = client.post(url, json=wazuh_payload(org["id"], f"W{i}"))
                 assert r.status_code in (200, 201), f"request {i} falhou: {r.text}"
 
             # 4º request deve retornar 429
-            r = client.post("/api/integrations/", json=wazuh_payload(org["id"], "W_extra"))
+            r = client.post(url, json=wazuh_payload(org["id"], "W_extra"))
             assert r.status_code == 429, r.text
             assert "Retry-After" in r.headers
             assert int(r.headers["Retry-After"]) >= 1

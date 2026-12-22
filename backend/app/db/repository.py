@@ -525,6 +525,44 @@ class IntegrationRepository:
     def get(self, integration_id: int) -> models.Integration | None:
         return self.db.query(models.Integration).filter(models.Integration.id == integration_id).first()
 
+    def lock_organization(self, organization: models.Organization) -> None:
+        """Trava a organização até o fim da transação e relê a linha.
+
+        Dois cadastros na mesma organização passam um de cada vez pela checagem e
+        pelo insert. ``FOR NO KEY UPDATE`` (``key_share``) porque ``FOR UPDATE``
+        pararia também quem só insere linha que referencia a organização. O SQLite
+        não tem trava de linha e ignora a cláusula.
+        """
+        self.db.refresh(organization, with_for_update={"key_share": True})
+
+    def find_by_idempotency_key(
+        self, organization_id: int, key: str
+    ) -> models.Integration | None:
+        """Inclui a desativada: a chave continua apontando para o que ela criou."""
+        return (
+            self.db.query(models.Integration)
+            .filter(
+                models.Integration.organization_id == organization_id,
+                models.Integration.idempotency_key == key,
+            )
+            .first()
+        )
+
+    def list_active_siblings(
+        self, organization_id: int, platform: str
+    ) -> list[models.Integration]:
+        """Integrações ativas da MESMA organização e plataforma, mais antiga primeiro."""
+        return (
+            self.db.query(models.Integration)
+            .filter(
+                models.Integration.organization_id == organization_id,
+                models.Integration.platform == platform,
+                models.Integration.is_active.is_(True),
+            )
+            .order_by(models.Integration.id)
+            .all()
+        )
+
     def list(
         self,
         organization_id: int | None = None,

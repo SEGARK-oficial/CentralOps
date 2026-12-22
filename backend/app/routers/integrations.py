@@ -9,12 +9,14 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..api import schemas
@@ -880,9 +882,143 @@ def _assign_credentials(
     integration.id_type = kind
 
 
+def _validated_idempotency_key(raw: Optional[str]) -> Optional[str]:
+    if raw is None:
+        return None
+    key = raw.strip()
+    # ``isascii``: o servidor lê header como latin-1; fora do ASCII a chave gravada
+    # não seria a que o cliente mandou.
+    if key and len(key) <= 255 and key.isascii() and key.isprintable():
+        return key
+    raise ApiError(
+        "integration.idempotency_key_invalid",
+        400,
+        messages={
+            "pt": "Idempotency-Key deve ter de 1 a 255 caracteres ASCII visíveis.",
+            "en": "Idempotency-Key must have 1 to 255 printable ASCII characters.",
+            "es": "Idempotency-Key debe tener de 1 a 255 caracteres ASCII imprimibles.",
+        },
+    )
+
+
+def _replay_idempotent_create(
+    existing: models.Integration,
+    platform: str,
+    kind: str,
+    permissions: frozenset[str],
+    response: Response,
+) -> schemas.IntegrationRead:
+    """Resposta de uma chave já usada: a mesma integração, ou 409 se o pedido é outro."""
+    if existing.platform != platform or (existing.kind or "tenant") != kind:
+        raise ApiError(
+            "integration.idempotency_key_reused",
+            409,
+            messages={
+                "pt": "Esta Idempotency-Key já foi usada nesta organização para outra plataforma.",
+                "en": "This Idempotency-Key was already used in this organization for another platform.",
+                "es": "Esta Idempotency-Key ya se usó en esta organización para otra plataforma.",
+            },
+        )
+    response.headers["Idempotency-Replayed"] = "true"
+    return _serialize(existing, permissions)
+
+
+def _comparable_value(field, value: Any) -> Any:
+    """URL sem as diferenças que não mudam o destino (esquema omitido, caixa, porta
+    padrão, barra final). O resto é comparado como está."""
+    if field.type != "url" or not isinstance(value, str):
+        return value
+    text = value if "://" in value else f"https://{value}"
+    try:
+        parts = urlsplit(text)
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    except ValueError:
+        return value
+    return (parts.scheme, (parts.hostname or "").rstrip("."), port, parts.path.rstrip("/"))
+
+
+def _is_same_source(existing: models.Integration, new: models.Integration, auth_fields) -> bool:
+    """Os dois cadastros leem a mesma fonte?
+
+    Compara os campos de conexão que o pedido trouxe, fora segredo e booleano. Campo
+    opcional ausente num dos lados não diferencia. Precisa haver ao menos um igual:
+    fabricante sem campo comparável (as fontes push) não tem como afirmar que é a
+    mesma, e várias delas na mesma organização é o normal.
+    """
+    matched = False
+    for field in auth_fields:
+        if field.type in ("secret", "bool"):
+            continue
+        new_value = _current_field_value(new, field)
+        old_value = _current_field_value(existing, field)
+        if new_value is None or (old_value is None and not field.required):
+            continue
+        if _comparable_value(field, new_value) != _comparable_value(field, old_value):
+            return False
+        matched = True
+    return matched
+
+
+def _refuse_duplicate_source(
+    siblings: List[models.Integration],
+    new: models.Integration,
+    auth_fields,
+    *,
+    restricted: bool,
+    allow_duplicate_source: bool,
+) -> None:
+    """409 se a fonte já é coletada nesta organização.
+
+    ``siblings`` são só da organização do pedido: conflito com outra organização
+    nunca é procurado, então não tem como aparecer na resposta.
+    """
+    if restricted and any(s.parent_integration_id is not None for s in siblings):
+        raise ApiError(
+            "integration.managed_by_partner",
+            409,
+            messages={
+                "pt": "Esta organização já é coletada nesta plataforma pela integração do parceiro.",
+                "en": "This organization is already collected on this platform through the partner integration.",
+                "es": "Esta organización ya se recolecta en esta plataforma mediante la integración del partner.",
+            },
+        )
+    if allow_duplicate_source:
+        return
+    for sibling in siblings:
+        # A filha usa a credencial do pai: não tem os campos para comparar.
+        if sibling.parent_integration_id is not None or (sibling.kind or "tenant") != new.kind:
+            continue
+        if _is_same_source(sibling, new, auth_fields):
+            raise ApiError(
+                "integration.source_already_connected",
+                409,
+                messages={
+                    "pt": "Esta fonte já está conectada nesta organização (integração {integration_id}).",
+                    "en": "This source is already connected in this organization (integration {integration_id}).",
+                    "es": "Esta fuente ya está conectada en esta organización (integración {integration_id}).",
+                },
+                params={"integration_id": sibling.id},
+            )
+
+
 @router.post("/", response_model=schemas.IntegrationRead)
 def create_integration(
     data: schemas.IntegrationCreate,
+    response: Response,
+    idempotency_key: Optional[str] = Header(
+        default=None,
+        alias="Idempotency-Key",
+        description=(
+            "Opcional. Repetir a chave na mesma organização e plataforma devolve a "
+            "integração já criada, sem novo teste nem nova coleta."
+        ),
+    ),
+    allow_duplicate_source: bool = Query(
+        default=False,
+        description=(
+            "Cadastra mesmo com a mesma fonte já conectada. Exige integration.write."
+        ),
+    ),
     db: Session = Depends(database.get_session),
     repo: repository.IntegrationRepository = Depends(get_repo),
     org_repo: repository.OrganizationRepository = Depends(get_org_repo),
@@ -908,6 +1044,7 @@ def create_integration(
     # e o admin da Org A criava integração na Org B. Vem antes da busca da org
     # para não revelar, pelo 404, quais ids existem fora do escopo.
     tenant.require_subtree_access(current_user, data.organization_id, db)
+    key = _validated_idempotency_key(idempotency_key)
 
     org = org_repo.get(data.organization_id)
     if not org:
@@ -929,30 +1066,6 @@ def create_integration(
                 "en": "Organization is inactive.",
                 "es": "La organización está inactiva.",
             },
-        )
-
-    # limite por organização — impede proliferação irrestrita de integrações
-    from ..core.config import settings as _settings
-    active_count = repo.count_active(data.organization_id)
-    if active_count >= _settings.MAX_INTEGRATIONS_PER_ORG:
-        raise ApiError(
-            "integration.org_limit_reached",
-            400,
-            messages={
-                "pt": (
-                    "A organização atingiu o máximo de {max} integrações ativas. "
-                    "Desative integrações não usadas antes de criar novas."
-                ),
-                "en": (
-                    "Organization has reached the maximum of {max} active integrations. "
-                    "Deactivate unused integrations before creating new ones."
-                ),
-                "es": (
-                    "La organización alcanzó el máximo de {max} integraciones activas. "
-                    "Desactive integraciones no usadas antes de crear nuevas."
-                ),
-            },
-            params={"max": _settings.MAX_INTEGRATIONS_PER_ORG},
         )
 
     plat_reg = get_platform(data.platform)
@@ -1009,6 +1122,23 @@ def create_integration(
 
     if restricted and data.network_scope == network_guard.SCOPE_ANY:
         _raise_onboard_field_not_allowed(["network_scope"])
+    if restricted and allow_duplicate_source:
+        raise ApiError(
+            "integration.duplicate_source_not_allowed",
+            403,
+            messages={
+                "pt": "A permissão integration.onboard não pode usar allow_duplicate_source.",
+                "en": "The integration.onboard permission cannot use allow_duplicate_source.",
+                "es": "El permiso integration.onboard no puede usar allow_duplicate_source.",
+            },
+        )
+
+    if key is not None:
+        existing = repo.find_by_idempotency_key(org.id, key)
+        if existing is not None:
+            return _replay_idempotent_create(
+                existing, effective_platform, requested_kind, permissions, response
+            )
 
     integration = models.Integration(
         organization_id=data.organization_id,
@@ -1020,6 +1150,7 @@ def create_integration(
             if restricted
             else data.network_scope or network_guard.SCOPE_ANY
         ),
+        idempotency_key=key,
     )
 
     # Atribuição genérica de credenciais (plugin-driven) — sem branch por vendor.
@@ -1030,7 +1161,61 @@ def create_integration(
             {f.key: _current_field_value(integration, f) for f in plat_reg.auth_fields if f.type == "url"},
         )
 
-    integration = repo.add(integration)
+    # Daqui ao insert, um cadastro por vez em cada organização. A chave é procurada de
+    # novo: a requisição gêmea pode ter terminado enquanto esta esperava a trava.
+    repo.lock_organization(org)
+    if key is not None:
+        existing = repo.find_by_idempotency_key(org.id, key)
+        if existing is not None:
+            return _replay_idempotent_create(
+                existing, effective_platform, requested_kind, permissions, response
+            )
+    # limite por organização — impede proliferação irrestrita de integrações
+    from ..core.config import settings as _settings
+    active_count = repo.count_active(data.organization_id)
+    if active_count >= _settings.MAX_INTEGRATIONS_PER_ORG:
+        raise ApiError(
+            "integration.org_limit_reached",
+            400,
+            messages={
+                "pt": (
+                    "A organização atingiu o máximo de {max} integrações ativas. "
+                    "Desative integrações não usadas antes de criar novas."
+                ),
+                "en": (
+                    "Organization has reached the maximum of {max} active integrations. "
+                    "Deactivate unused integrations before creating new ones."
+                ),
+                "es": (
+                    "La organización alcanzó el máximo de {max} integraciones activas. "
+                    "Desactive integraciones no usadas antes de crear nuevas."
+                ),
+            },
+            params={"max": _settings.MAX_INTEGRATIONS_PER_ORG},
+        )
+
+    _refuse_duplicate_source(
+        repo.list_active_siblings(org.id, effective_platform),
+        integration,
+        plat_reg.auth_fields,
+        restricted=restricted,
+        allow_duplicate_source=allow_duplicate_source,
+    )
+
+    try:
+        integration = repo.add(integration)
+    except IntegrityError:
+        # Sem trava de linha (SQLite) a corrida chega até aqui e quem decide é o
+        # índice único.
+        db.rollback()
+        existing = (
+            repo.find_by_idempotency_key(data.organization_id, key) if key is not None else None
+        )
+        if existing is None:
+            raise
+        return _replay_idempotent_create(
+            existing, effective_platform, requested_kind, permissions, response
+        )
 
     # ── Hook on-create do provider (capability-gated) ───────────
     # Partner/Organization disparam a descoberta assíncrona de tenants via
