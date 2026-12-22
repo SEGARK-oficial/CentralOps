@@ -127,15 +127,16 @@ def test_unknown_scope_text_fails_closed() -> None:
 
 @pytest.fixture()
 def server():
-    """Servidor local. ``/redirect?<url>`` redireciona; o resto devolve 200."""
+    """Servidor local. ``/redirect`` leva a ``redirect_to``; o resto devolve 200."""
     hits: list[tuple[str, str]] = []
+    state = SimpleNamespace(port=0, hits=hits, redirect_to="")
 
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
             hits.append((self.path, self.headers.get("Host", "")))
-            if self.path.startswith("/redirect?"):
+            if self.path == "/redirect":
                 self.send_response(302)
-                self.send_header("Location", self.path.split("?", 1)[1])
+                self.send_header("Location", state.redirect_to)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
@@ -152,7 +153,8 @@ def server():
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
-    yield SimpleNamespace(port=httpd.server_address[1], hits=hits)
+    state.port = httpd.server_address[1]
+    yield state
     httpd.shutdown()
     httpd.server_close()
 
@@ -216,9 +218,9 @@ def test_public_only_refuses_redirect_inside(
 ) -> None:
     dns.records["fonte.example.com"] = ("127.0.0.1",)
     dns.records["interno.example.com"] = ("10.0.0.1",)
-    location = target.format(port=server.port)
+    server.redirect_to = target.format(port=server.port)
     with pytest.raises(error) as exc:
-        get(f"http://fonte.example.com:{server.port}/redirect?{location}", "public_only")
+        get(f"http://fonte.example.com:{server.port}/redirect", "public_only")
     assert "10.0.0.1" not in str(exc.value)
     assert len(server.hits) == 1  # só o primeiro salto
 
@@ -284,6 +286,7 @@ def test_httpx_pinned_connection_still_checks_the_certificate(
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Ok)
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ctx.load_cert_chain(pem)
     httpd.socket = server_ctx.wrap_socket(httpd.socket, server_side=True)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
