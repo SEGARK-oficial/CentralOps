@@ -72,6 +72,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
+from ...core import network_guard
 from ..base import BaseCollector, CollectorContext, _parse_iso_utc_naive
 from ..metrics import API_LATENCY
 from ._rate_limit import VendorRateLimitedError
@@ -952,7 +953,7 @@ async def _vicarius_probe(cfg: Dict[str, Any]) -> Any:
     failed = False
     scheme = _AUTH_TOKEN
     try:
-        async with aiohttp.ClientSession(timeout=_PROBE_TIMEOUT) as session:
+        async with network_guard.client_session(timeout=_PROBE_TIMEOUT) as session:
             async def get(path: str, params: Sequence[Tuple[str, str]], how: str) -> Any:
                 return await _get(session, base, token, how, path, params, ssl=ssl, timeout=_PROBE_TIMEOUT)
 

@@ -55,6 +55,7 @@ from urllib.parse import quote, unquote
 import aiohttp
 from yarl import URL
 
+from ...core import network_guard
 from ..base import BaseCollector
 from ..metrics import API_LATENCY
 from ._cursor_selfheal import log_stale_cursor
@@ -747,7 +748,7 @@ async def _akamai_probe(cfg: Dict[str, Any]):
     states: List[str] = []
     ok = 0
     try:
-        async with aiohttp.ClientSession(timeout=_PROBE_TIMEOUT) as session:
+        async with network_guard.client_session(timeout=_PROBE_TIMEOUT) as session:
             for config_id in config_ids:
                 good, state = await _probe_config(session, cred, config_id)
                 ok += int(good)

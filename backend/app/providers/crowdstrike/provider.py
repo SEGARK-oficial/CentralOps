@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 
 from ..base import BaseProvider, HealthResult, QueryResult
 from ..errors import ProviderConfigurationError, ProviderError, ProviderQueryError
+from ...core import network_guard
 from ...services import integration_secrets
 
 logger = logging.getLogger(__name__)
@@ -41,9 +42,7 @@ class CrowdStrikeProvider(BaseProvider):
 
     def _client(self):
         """Seam HTTP mockável (httpx.Client sync). Testes patcham ESTE método."""
-        import httpx
-
-        return httpx.Client(timeout=30.0)
+        return network_guard.httpx_client(self.integration, timeout=30.0)
 
     def _credentials(self) -> tuple[str, str]:
         client_id = (self.integration.client_id or "").strip()

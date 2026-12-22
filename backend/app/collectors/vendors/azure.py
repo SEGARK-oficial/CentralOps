@@ -77,6 +77,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import aiohttp
 
+from ...core import network_guard
 from ..base import BaseCollector
 from ..cursor_boundary import BoundaryKeys, is_later
 from ..metrics import API_LATENCY
@@ -363,7 +364,7 @@ async def _arm_refresher(integration_id: int) -> Dict[str, object]:
     token do Event Hubs eles mesmos (``_EventHubTokenProvider``).
     """
     cfg = await asyncio.to_thread(_load_settings, integration_id)
-    async with aiohttp.ClientSession() as session:
+    async with network_guard.client_session() as session:
         token, expires_in = await _client_credentials_token(
             session, cfg["tenant_id"], cfg["client_id"], cfg["client_secret"], _ARM_SCOPE
         )
@@ -1237,7 +1238,7 @@ class _TokenProvider:
     async def token(self) -> str:
         if self._token and time.monotonic() < self._expires_at:
             return self._token
-        async with aiohttp.ClientSession() as session:
+        async with network_guard.client_session() as session:
             token, expires_in = await _client_credentials_token(
                 session, self._tenant, self._client_id, self._secret, self._scope
             )
@@ -1354,6 +1355,7 @@ class AzureEventHubEntraCollector(_WorkspaceSource, BaseCollector):
 
         await self.ctx.rate_limiter.acquire(self.ctx.integration_id, self.platform)
         async with self.ctx.domain_limiter.slot(self.domain):
+            await network_guard.ensure_host_allowed(self._fqdn)
             consumer = _make_consumer(self._fqdn, provider)
             try:
                 # ``start`` dentro do ``try``: falhar no meio do handshake (token
@@ -1542,6 +1544,7 @@ def _decode_records(value: Any) -> List[Dict[str, Any]]:
 
 async def _probe_hubs(fqdn: str, provider: _EventHubTokenProvider) -> Dict[str, str]:
     """Estado de cada hub no namespace, sem ler mensagem."""
+    await network_guard.ensure_host_allowed(fqdn)
     consumer = _make_consumer(fqdn, provider)
     try:
         await consumer.start()
@@ -1574,7 +1577,7 @@ async def _azure_probe(cfg: Dict[str, Any]):
     states: List[str] = []
     ready = 0
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+        async with network_guard.client_session(timeout=aiohttp.ClientTimeout(total=30)) as session:
             token, _ = await _client_credentials_token(session, tenant, client_id, secret, _ARM_SCOPE)
             if kind == "workspace":
                 provider = _TokenProvider(tenant, client_id, secret, _LA_SCOPE)

@@ -21,11 +21,17 @@ from backend.app.core import auth as app_auth
 from backend.app.db import models
 from backend.app.services import integration_secrets
 from backend.tests._onboard_support import (
+    FakeDns,
     error_code,
     okta_body,
     service_account_client,
 )
 from backend.tests.test_aws_role_setup import env  # noqa: F401 — fixture
+
+
+@pytest.fixture(autouse=True)
+def _dns(monkeypatch):
+    FakeDns(monkeypatch)
 
 
 @pytest.fixture()

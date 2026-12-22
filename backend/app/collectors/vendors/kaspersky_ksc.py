@@ -64,6 +64,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
+from ...core import network_guard
 from ..base import BaseCollector, CollectorContext, _parse_iso_utc_naive
 from ..metrics import API_LATENCY
 from ._rate_limit import VendorRateLimitedError
@@ -702,7 +703,7 @@ async def _kaspersky_ksc_probe(cfg: Dict[str, Any]) -> Any:
     t0 = time.perf_counter()
     states: List[str] = []
     try:
-        async with aiohttp.ClientSession(timeout=_PROBE_TIMEOUT) as session:
+        async with network_guard.client_session(timeout=_PROBE_TIMEOUT) as session:
             client = KscClient(session, base, authorization, str(cfg.get("tenant_id") or "").strip(),
                                ssl=ssl, timeout=_PROBE_TIMEOUT, secrets=secrets)
             try:

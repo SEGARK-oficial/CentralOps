@@ -31,6 +31,7 @@ from urllib.parse import urlparse
 
 import aiohttp
 
+from ...core import network_guard
 from ..base import BaseCollector
 from ..capabilities import (
     CAP_QUERY_FQL,
@@ -271,7 +272,7 @@ async def _crowdstrike_refresher(integration_id: int) -> Dict[str, object]:
         )
 
     timeout = aiohttp.ClientTimeout(total=30)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with network_guard.client_session(timeout=timeout) as session:
         async with session.post(
             f"{base}/oauth2/token",
             data={"client_id": client_id, "client_secret": client_secret},

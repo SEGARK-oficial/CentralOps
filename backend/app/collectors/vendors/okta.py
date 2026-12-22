@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Dict, Optional
 from urllib.parse import urlparse
 
+from ...core import network_guard
 from ..base import BaseCollector
 from ..metrics import API_LATENCY
 from ._cursor_selfheal import is_stale_cursor_response, log_stale_cursor
@@ -256,7 +257,7 @@ async def _okta_probe(cfg: Dict[str, Any]):
     t0 = time.perf_counter()
     timeout = aiohttp.ClientTimeout(total=20)
     try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with network_guard.client_session(timeout=timeout) as session:
             async with session.get(
                 f"{base}/api/v1/logs?limit=1",
                 headers={"Authorization": f"SSWS {token}", "Accept": "application/json"},
@@ -267,7 +268,7 @@ async def _okta_probe(cfg: Dict[str, Any]):
                 hint = "Verifique o API Token." if r.status in (401, 403) else "Verifique a Org URL."
                 return TestResult.failed(f"Falha (HTTP {r.status}). {hint}")
     except Exception as exc:  # noqa: BLE001
-        return TestResult.failed(f"Não foi possível conectar: {exc}")
+        return TestResult.failed(f"Não foi possível conectar: {network_guard.connection_error_text(exc)}")
 
 
 def _register() -> None:

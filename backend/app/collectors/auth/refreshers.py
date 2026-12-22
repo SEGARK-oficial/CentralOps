@@ -33,6 +33,7 @@ from typing import Awaitable, Callable, Dict
 
 import aiohttp
 
+from ...core import network_guard
 from ...db import database, models
 from ...services import integration_secrets
 
@@ -243,7 +244,7 @@ async def defender_refresher(integration_id: int) -> Dict[str, object]:
     url = _GRAPH_TOKEN_URL.format(tenant=integ.tenant_id)
 
     timeout = aiohttp.ClientTimeout(total=30)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with network_guard.client_session(timeout=timeout) as session:
         async with session.post(url, data=data) as r:
             r.raise_for_status()
             payload = await r.json()
@@ -271,7 +272,7 @@ async def ninjaone_refresher(integration_id: int) -> Dict[str, object]:
     }
 
     timeout = aiohttp.ClientTimeout(total=30)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with network_guard.client_session(timeout=timeout) as session:
         async with session.post(_NINJA_TOKEN_URL, data=data) as r:
             r.raise_for_status()
             payload = await r.json()

@@ -877,6 +877,8 @@ class IntegrationRepository:
             auto_managed=True,
             auth_status="unknown",
             is_active=True,
+            # A filha usa a credencial e o destino do pai: herda o alcance dele.
+            network_scope=parent.network_scope or "any",
         )
         self.db.add(child)
         self.db.commit()

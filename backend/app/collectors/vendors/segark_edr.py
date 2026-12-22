@@ -63,6 +63,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
+from ...core import network_guard
 from ..base import BaseCollector, CollectorContext, _parse_iso_utc_naive
 from ..cursor_boundary import BoundaryKeys
 from ..metrics import API_LATENCY
@@ -660,7 +661,7 @@ async def _segark_edr_probe(cfg: Dict[str, Any]) -> Any:
     states = []
     failed = False
     try:
-        async with aiohttp.ClientSession(timeout=_PROBE_TIMEOUT) as session:
+        async with network_guard.client_session(timeout=_PROBE_TIMEOUT) as session:
             for stream in streams:
                 spec = ALERTS if stream == "alerts" else _event_spec(stream)
                 params: Dict[str, Any] = {"from": _iso(now - timedelta(minutes=5)), "to": _iso(now), "limit": "1"}

@@ -57,6 +57,7 @@ from typing import Any, AsyncIterator, Dict, Iterator, List, Optional, Tuple
 
 import aiohttp
 
+from ...core import network_guard
 from ..base import BaseCollector, _parse_iso_utc_naive
 from ..cursor_boundary import BoundaryKeys
 from ..metrics import API_LATENCY
@@ -733,7 +734,7 @@ async def _workspace_probe(cfg: Dict[str, Any]):
     states: List[str] = []
     ready = 0
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+        async with network_guard.client_session(timeout=aiohttp.ClientTimeout(total=30)) as session:
             for label, url, params in (
                 (f"activity ({app})", f"{_REPORTS_API}/{app}", activity_params),
                 ("alerts", _ALERTS_API, alert_params),

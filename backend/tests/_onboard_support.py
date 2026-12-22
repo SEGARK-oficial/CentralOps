@@ -6,6 +6,7 @@ token dela com ``scopes`` restritos.
 
 from __future__ import annotations
 
+import socket
 from typing import Any, Dict, Iterable
 
 from fastapi.testclient import TestClient
@@ -64,3 +65,39 @@ def okta_body(org_id: int, **over: Any) -> Dict[str, Any]:
 
 def error_code(response: Any) -> str | None:
     return (response.json().get("error") or {}).get("code")
+
+
+#: Endereço global de uso especial (PCP anycast, RFC 7723): conta como público e não
+#: é o host de ninguém. Os testes nunca conectam nele.
+PUBLIC_IP = "192.0.0.9"
+
+
+class FakeDns:
+    """DNS de teste: ``*.example.com`` é público, salvo o que ``records`` disser.
+
+    Troca ``socket.getaddrinfo``, por onde passam o httpx, o aiohttp e o
+    ``network_guard``. Nome fora de ``example.com`` segue para o resolvedor da suíte.
+    """
+
+    def __init__(self, monkeypatch) -> None:
+        self.records: Dict[str, tuple[str, ...]] = {}
+        self._real = socket.getaddrinfo
+        monkeypatch.setattr(socket, "getaddrinfo", self._getaddrinfo)
+
+    def _getaddrinfo(self, host, port, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        ips = self.records.get(name)
+        if ips is None and str(name).endswith(".example.com"):
+            ips = (PUBLIC_IP,)
+        if ips is None:
+            return self._real(host, port, *args, **kwargs)
+        return [
+            (
+                socket.AF_INET6 if ":" in ip else socket.AF_INET,
+                socket.SOCK_STREAM,
+                6,
+                "",
+                (ip, port or 0, 0, 0) if ":" in ip else (ip, port or 0),
+            )
+            for ip in ips
+        ]

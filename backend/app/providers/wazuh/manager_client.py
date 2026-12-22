@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+from ...core import network_guard
 from ...core.url_policy import normalize_service_url
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ class WazuhManagerClient:
         username: str,
         password: str,
         verify_ssl: bool = True,
+        network_scope: str = network_guard.SCOPE_ANY,
     ) -> None:
         normalized_url = normalize_service_url(base_url)
         if not normalized_url:
@@ -31,7 +33,8 @@ class WazuhManagerClient:
         self._username = username
         self._password = password
         self._token: Optional[str] = None
-        self._http = httpx.Client(
+        self._http = network_guard.httpx_client(
+            network_scope,
             timeout=httpx.Timeout(30.0, read=60.0),
             verify=verify_ssl,
             follow_redirects=False,

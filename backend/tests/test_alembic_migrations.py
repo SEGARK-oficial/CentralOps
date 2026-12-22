@@ -131,6 +131,37 @@ def test_0002_adds_pause_columns_to_baseline_db_and_downgrades(temp_db):
         assert conn.execute(text("SELECT collection_paused FROM integrations")).scalar() in (0, False)
 
 
+def test_0003_existing_integration_becomes_any(temp_db):
+    """Banco na 0002 com integração gravada: a coluna nasce ``any`` nela, e quem
+    insere sem conhecer a coluna também recebe ``any``."""
+    from alembic import command
+
+    database.initialize_database()
+    cfg = database._alembic_config()
+    command.downgrade(cfg, "0002_pause_flags")
+    assert "network_scope" not in _columns(temp_db, "integrations")
+
+    insert = text(
+        "INSERT INTO integrations(organization_id, name, platform, is_active, kind, "
+        "auth_status, auto_managed, created_at, updated_at) "
+        "VALUES (1, 'i', 'okta', 1, 'tenant', 'unknown', 0, datetime('now'), datetime('now'))"
+    )
+    with temp_db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO organizations(name, slug, is_active, created_at, updated_at, auto_managed) "
+                "VALUES ('Org', 'org', 1, datetime('now'), datetime('now'), 0)"
+            )
+        )
+        conn.execute(insert)
+
+    database.initialize_database()
+    assert _alembic_version(temp_db) == _head_revision()
+    with temp_db.begin() as conn:
+        conn.execute(insert)
+        assert conn.execute(text("SELECT network_scope FROM integrations")).scalars().all() == ["any", "any"]
+
+
 def test_autogenerate_is_clean(temp_db):
     """GUARDA: ``Base.metadata`` (models) == schema do baseline. Se um model
     mudou sem uma revision Alembic, ``command.check`` levanta com o diff."""

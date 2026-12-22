@@ -56,6 +56,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import aiohttp
 
+from ...core import network_guard
 from ..base import BaseCollector, CollectorContext, _parse_iso_utc_naive
 from ..cursor_boundary import BoundaryKeys
 from ..metrics import API_LATENCY
@@ -789,7 +790,7 @@ async def _cloudflare_probe(cfg: Dict[str, Any]) -> Any:
     t0 = time.perf_counter()
     notes: List[str] = []
     try:
-        async with aiohttp.ClientSession(timeout=_PROBE_TIMEOUT) as session:
+        async with network_guard.client_session(timeout=_PROBE_TIMEOUT) as session:
             try:
                 body = await _call(
                     session, "GET", _VERIFY_URL, token, timeout=_PROBE_TIMEOUT,

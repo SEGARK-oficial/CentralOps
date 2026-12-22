@@ -62,6 +62,7 @@ import aiohttp
 from multidict import CIMultiDict, CIMultiDictProxy
 from yarl import URL
 
+from ...core import network_guard
 from ..base import BaseCollector
 from ..cursor_boundary import BoundaryKeys
 from ..metrics import API_LATENCY
@@ -151,7 +152,7 @@ def _load_settings(integration_id: int) -> Dict[str, str]:
 async def _m365_refresher(integration_id: int) -> Dict[str, object]:
     """Token da Management API; o framework o guarda no cache da integração."""
     cfg = await asyncio.to_thread(_load_settings, integration_id)
-    async with aiohttp.ClientSession() as session:
+    async with network_guard.client_session() as session:
         token, expires_in = await _client_credentials_token(
             session,
             validated_tenant_guid(cfg["tenant_id"]),
@@ -638,7 +639,7 @@ async def _m365_probe(cfg: Dict[str, Any]):
 
     t0 = time.perf_counter()
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+        async with network_guard.client_session(timeout=aiohttp.ClientTimeout(total=30)) as session:
             token, _ = await _client_credentials_token(session, tenant, client_id, secret, _SCOPE)
             async with session.get(
                 f"{_feed_base(tenant)}/subscriptions/list",

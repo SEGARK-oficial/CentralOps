@@ -27,6 +27,7 @@ PlatformType = Literal["sophos", "wazuh"]
 # Sophos hierarchy: "tenant" (single cred per integration — default & legacy),
 # "partner" (Partner Account that owns N tenants), "organization" (Org tier).
 IntegrationKind = Literal["partner", "organization", "tenant"]
+NetworkScope = Literal["any", "public_only"]
 # "enterprise_required": edição Community não tem o dispatcher de partner-sync
 # registrado (feature paga) — sinaliza honestamente em vez de fingir "ok".
 # "license_required": o artefato EE ESTÁ presente, mas a licença ativa não concede a
@@ -262,6 +263,10 @@ class IntegrationCreate(BaseModel):
     indexer_password: Optional[str] = None
     verify_ssl: Optional[bool] = True
 
+    # Alcance de rede. Ausente: ``any``; para o chamador restrito
+    # (``integration.onboard``) sempre ``public_only``.
+    network_scope: Optional[NetworkScope] = None
+
     # ``extra="allow"`` deixa o vendor declarar chaves de
     # credencial INÉDITAS (ex.: okta ``api_token``, cloudtrail ``secret_access_key``)
     # que o cliente posta por key no topo do body — sem editar este schema fixo.
@@ -365,6 +370,8 @@ class IntegrationRead(BaseModel):
     #: Coleta pausada (``POST /integrations/bulk/pause``). NÃO é desativação.
     collection_paused: bool = False
     collection_paused_at: Optional[UtcDateTime] = None
+    #: ``any`` ou ``public_only`` (só conecta em endereço da internet pública).
+    network_scope: str = "any"
 
     # Sophos visible fields
     client_id: Optional[str] = None
@@ -393,6 +400,7 @@ class IntegrationRead(BaseModel):
 class IntegrationUpdate(StrictUpdateModel):
     name: Optional[str] = None
     is_active: Optional[bool] = None
+    network_scope: Optional[NetworkScope] = None
 
     # OAuth/client-credentials genérico
     client_id: Optional[str] = None
