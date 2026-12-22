@@ -28,7 +28,7 @@ from .mcp.gateway import MCP_ENDPOINT_PATH, McpGateway, mcp_runtime
 from .routers import (
     api_tokens, auth, aws_collector_identity, backfill, collector_config, collectors, config_bundle,
     dashboard, destinations, detections, drift, emails, enrichment, enrichment_config, health, history, identity_config,
-    ingest, integrations, internal, iris, mappings, mcp_config, ocsf, organizations, pipeline_health, providers,
+    ingest, integration_daily_counts, integrations, internal, iris, mappings, mcp_config, ocsf, organizations, pipeline_health, providers,
     quarantine, queries, results, routes, scheduled_queries,
     service_accounts, sso,
     syslog_sources,
@@ -439,6 +439,10 @@ app.include_router(dashboard.router, prefix="/api", dependencies=protected_api)
 app.include_router(organizations.router, prefix="/api", dependencies=protected_api)
 app.include_router(iris.router, prefix="/api", dependencies=protected_api)
 app.include_router(pipeline_health.router, prefix="/api", dependencies=protected_api)
+# ANTES de integrations: ``/{integration_id}`` capturaria ``/daily-counts`` (422).
+app.include_router(
+    integration_daily_counts.router, prefix="/api", dependencies=protected_api
+)
 app.include_router(ocsf.router, prefix="/api", dependencies=protected_api)
 app.include_router(integrations.router, prefix="/api", dependencies=protected_api)
 # Internal service-to-service router — auth via X-Internal-Api-Key, NOT cookie/session.

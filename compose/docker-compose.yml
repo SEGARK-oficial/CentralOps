@@ -1084,6 +1084,9 @@ services:
       # Declaradas aqui porque não há `env_file:`: o que não está na lista do
       # serviço não chega ao processo, mesmo estando no `.env`.
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      # Contagem diária por integração (GET /api/integrations/daily-counts): dias
+      # mantidos. Só este serviço faz a limpeza. Menor que 90 vira 90.
+      - INTEGRATION_DAILY_COUNTS_RETENTION_DAYS=${INTEGRATION_DAILY_COUNTS_RETENTION_DAYS:-120}
       # Espera LIMITADA pela API antes de subir: ela migra o schema uma vez e
       # os workers pulam a própria migração. Falha aberta — passou do prazo, o
       # worker migra sozinho e sobe (ver scripts/start-collector.sh). 0 desliga.

@@ -30,7 +30,9 @@ from celery import shared_task
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
+from ..core.config import settings
 from ..db import database, models
+from .daily_counts import utc_today
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +46,8 @@ _DEFAULT_AUDIT_LOG_DAYS = 365
 #: inteiro, e o valor forense de um evento não entregue cai rápido. Ver o
 #: docstring de ``prune_expired_destination_dlq``.
 _DEFAULT_DLQ_DAYS = 30
+#: Piso da contagem diária: quem consome compara com os últimos 90 dias.
+_MIN_DAILY_COUNTS_DAYS = 90
 
 # Diretório onde o audit master de deleção é gravado.
 _DELETION_AUDIT_DIR = Path(
@@ -415,6 +419,24 @@ def prune_expired_search_results(self: Any) -> dict[str, int]:
 
 
 @shared_task(bind=True, queue="maintenance")
+def prune_expired_daily_counts(self: Any) -> dict[str, int]:
+    """Deleta contagens diárias além de ``INTEGRATION_DAILY_COUNTS_RETENTION_DAYS``.
+
+    Uma retenção só para a instalação: ``counted_from`` é global, e cortes
+    diferentes por organização fariam o dia mais antigo de uma valer pela outra."""
+    days = max(_MIN_DAILY_COUNTS_DAYS, settings.INTEGRATION_DAILY_COUNTS_RETENTION_DAYS)
+    cutoff = utc_today() - timedelta(days=days)
+    with database.SessionLocal() as db:
+        deleted = db.execute(
+            delete(models.IntegrationDailyCount).where(
+                models.IntegrationDailyCount.day < cutoff
+            )
+        ).rowcount
+        db.commit()
+    return {"deleted": deleted} if deleted else {}
+
+
+@shared_task(bind=True, queue="maintenance")
 def enforce_destination_retention(self: Any) -> dict[str, int]:
     """Expira dados nos destinos de ARMAZENAMENTO (tiering) por
     ``delivery.retention_days``.
@@ -541,6 +563,7 @@ def prune_all(self: Any) -> dict[str, dict[str, int]]:
         # DLQ de destino: era a única tabela de crescimento ilimitado fora
         # deste wrapper, e a que mais cresce durante incidente de entrega.
         ("destination_dlq", prune_expired_destination_dlq),
+        ("integration_daily_counts", prune_expired_daily_counts),
         # tiering: expira objetos em destinos de armazenamento (S3) por
         # retention_days. Roda no mesmo ciclo diário.
         ("destination_retention", enforce_destination_retention),
@@ -648,6 +671,15 @@ def execute_data_deletion(self: Any, job_id: str) -> dict[str, Any]:
                     )
                 )
                 rows["collection_state"] = r.rowcount
+
+            # Contagem diária: o CASCADE a levaria, mas o relatório ficaria sem ela.
+            if integration_ids:
+                r = db.execute(
+                    delete(models.IntegrationDailyCount).where(
+                        models.IntegrationDailyCount.integration_id.in_(integration_ids)
+                    )
+                )
+                rows["integration_daily_counts"] = r.rowcount
 
             # 5. BackfillJob
             if integration_ids:

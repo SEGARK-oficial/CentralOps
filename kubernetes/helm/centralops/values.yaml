@@ -167,6 +167,9 @@ config:
   # worker novo reabre a janela dos N eventos. Some com driftSampleRate: "0" e
   # o resultado é continuar gravando drift depois de todo rollout.
   driftLearningEvents: "200"
+  # Dias mantidos da contagem diária por integração
+  # (GET /api/integrations/daily-counts). Menor que "90" vira 90.
+  integrationDailyCountsRetentionDays: "120"
   # ── Edição/licença  — tuning OPCIONAL, só p/ deploy EE ──
   # Vazio = usa os defaults do core (refresh 300s de re-resolução da edição em
   # runtime; grace 7d após expirar). Sobrescreva só se quiser afinar. Ver

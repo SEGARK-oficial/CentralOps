@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     # o limite de concorrência acima).
     PAT_VERIFY_CACHE_TTL_SECONDS: int = 60
     AUDIT_LOG_RETENTION_DAYS: int = 90
+    # Dias de contagem diária por integração (``integration_daily_counts``) que o
+    # ``prune_all`` mantém. Menor que 90 vira 90.
+    INTEGRATION_DAILY_COUNTS_RETENTION_DAYS: int = 120
     OUTBOUND_URL_ALLOWED_HOSTS: str = ""
     OUTBOUND_URL_ALLOWED_CIDRS: str = ""
 
