@@ -35,6 +35,14 @@ Colunas cifradas por modelo
 - ``IntegrationCredential``: secret_ref (store vendor-neutro de fonte
 - ``Destination``: secret_ref (store vendor-neutro de destino
 - ``EmailConfig``: smtp_password.
+- ``IdentityConfig``: entra_client_secret.
+- ``AwsCollectorIdentity``: secret_access_key.
+- ``EnrichmentSource``: secret_ref.
+- ``EnrichmentConfig``: redis_secret_ref.
+- ``LicenseConfig``: license_token.
+
+Coluna cifrada nova entra em ``_ENCRYPTED_COLUMNS`` e no teste que varre o banco
+(``backend/tests/test_reencrypt_secrets_script.py``).
 
 F1.5 (P0): SEM ``IntegrationCredential``/``Destination`` aqui, uma
 rotação de key Transit re-cifrava só as colunas legadas e deixava os stores
@@ -145,6 +153,10 @@ _ENCRYPTED_COLUMNS: dict[str, list[str]] = {
     # rotação Transit deixava o segredo de login Entra ID indecifrável ao retirar
     # a master antiga — o mesmo P0 que o store fechou, numa coluna vizinha.
     "IdentityConfig": ["entra_client_secret"],
+    "AwsCollectorIdentity": ["secret_access_key"],
+    "EnrichmentSource": ["secret_ref"],
+    "EnrichmentConfig": ["redis_secret_ref"],
+    "LicenseConfig": ["license_token"],
 }
 
 
@@ -288,6 +300,10 @@ def run_reencrypt(
         "IntegrationCredential": _models_module.IntegrationCredential,
         "Destination": _models_module.Destination,
         "IdentityConfig": _models_module.IdentityConfig,
+        "AwsCollectorIdentity": _models_module.AwsCollectorIdentity,
+        "EnrichmentSource": _models_module.EnrichmentSource,
+        "EnrichmentConfig": _models_module.EnrichmentConfig,
+        "LicenseConfig": _models_module.LicenseConfig,
     }
 
     # trava anti-omissão — todo modelo listado em

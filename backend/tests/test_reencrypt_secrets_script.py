@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import String, create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 # scripts/ fica na raiz do repo (CentralOps/scripts), dois níveis acima de backend/tests/.
@@ -23,10 +23,15 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from backend.app.core.secrets.local_fernet import LocalFernetBackend  # noqa: E402
 from backend.app.db.models import (  # noqa: E402
+    AwsCollectorIdentity,
     Destination,
     EmailConfig,
+    EnrichmentConfig,
+    EnrichmentSource,
+    IdentityConfig,
     Integration,
     IntegrationCredential,
+    LicenseConfig,
     Organization,
 )
 from backend.app.db.database import Base  # noqa: E402
@@ -323,6 +328,94 @@ class TestReencryptMigration:
             assert config is not None
             assert config.smtp_password.startswith("kmsenc::")
         engine.dispose()
+
+
+def _text_values(engine) -> dict[str, list[str]]:
+    """``tabela.coluna`` → valores de TODA coluna de texto do banco."""
+    found: dict[str, list[str]] = {}
+    schema = inspect(engine)
+    with engine.connect() as conn:
+        for table in schema.get_table_names():
+            for column in schema.get_columns(table):
+                if isinstance(column["type"], String):  # Text é subclasse
+                    query = text(f'SELECT "{column["name"]}" FROM "{table}"')
+                    found[f"{table}.{column['name']}"] = [
+                        v for v in conn.execute(query).scalars() if v is not None
+                    ]
+    return found
+
+
+class TestReencryptCoversEveryEncryptedColumn:
+    def test_no_value_keeps_the_source_prefix(self, tmp_path: Path) -> None:
+        """Um segredo em cada coluna cifrada; depois do script nenhum sobra ``enc::``.
+
+        Varre o banco inteiro, não a lista do script: a coluna que ele esquecer
+        aparece aqui. A lista abaixo é escrita à mão pelo mesmo motivo."""
+        plain: dict[str, str] = {}
+        legacy = LocalFernetBackend()
+
+        def secret(column: str) -> str:
+            plain[column] = f"segredo de {column}"
+            return legacy.encrypt(plain[column])
+
+        db_file = tmp_path / "sweep.db"
+        engine = _make_engine(db_file)
+        Base.metadata.create_all(bind=engine)
+        with sessionmaker(bind=engine)() as session:
+            org = Organization(name="O", slug="o")
+            session.add(org)
+            session.flush()
+            legacy_columns = (
+                "client_secret", "access_token", "refresh_token",
+                "manager_api_username", "manager_api_password",
+                "indexer_username", "indexer_password", "api_username", "api_password",
+            )
+            integration = Integration(
+                organization_id=org.id, name="i", platform="wazuh",
+                **{c: secret(f"integrations.{c}") for c in legacy_columns},
+            )
+            session.add(integration)
+            session.flush()
+            session.add_all([
+                IntegrationCredential(
+                    integration_id=integration.id, logical_name="client_secret",
+                    secret_ref=secret("integration_credentials.secret_ref"),
+                ),
+                Destination(name="d", kind="s3", secret_ref=secret("destinations.secret_ref")),
+                EmailConfig(smtp_password=secret("email_config.smtp_password")),
+                IdentityConfig(entra_client_secret=secret("identity_config.entra_client_secret")),
+                AwsCollectorIdentity(
+                    access_key_id="k",
+                    secret_access_key=secret("aws_collector_identity.secret_access_key"),
+                ),
+                EnrichmentSource(
+                    organization_id=org.id, name="e", enricher="x",
+                    secret_ref=secret("enrichment_sources.secret_ref"),
+                ),
+                EnrichmentConfig(redis_secret_ref=secret("enrichment_config.redis_secret_ref")),
+                LicenseConfig(license_token=secret("license_config.license_token")),
+            ])
+            session.commit()
+        before = {c for c, vs in _text_values(engine).items() if any(v.startswith("enc::") for v in vs)}
+        assert before == set(plain)
+
+        kms_key = str(tmp_path / "sweep.key")
+        report = run_reencrypt(
+            from_backend_name="local_fernet",
+            to_backend_name="kms_wrapped_fernet",
+            database_url=f"sqlite:///{db_file}",
+            kms_key_path=kms_key,
+        )
+        assert report.total_failed() == 0
+        assert report.total_migrated() == len(plain)
+
+        after = _text_values(engine)
+        engine.dispose()
+        leftovers = {c for c, vs in after.items() if any(v.startswith("enc::") for v in vs)}
+        assert leftovers == set()
+        # Trocar o prefixo não basta: o valor tem que abrir só com a chave nova.
+        kms = build_backend("kms_wrapped_fernet", kms_key_path=kms_key)
+        assert {c: kms.decrypt(after[c][0]) for c in plain} == plain
 
 
 class TestReencryptIdempotency:
