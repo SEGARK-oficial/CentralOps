@@ -46,6 +46,7 @@ def _reset_global_state():
     with limiter._lock:
         limiter._create_windows.clear()
         limiter._delete_windows.clear()
+        limiter._test_windows.clear()
 
     # Reset open-core extension-point slots: any test that
     # registers a scope resolver or quota guard must not leak into tests that

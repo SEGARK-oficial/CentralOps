@@ -535,6 +535,9 @@ class IntegrationRateLimiter:
     Janelas independentes por user_id:
       - POST: max_creates_per_minute (default 30)
       - DELETE: max_deletes_per_minute (default 5)
+      - teste pré-gravação: max_tests_per_minute (default 20). Cada teste abre
+        conexão para um endereço escolhido por quem chama; sem limite, a rota
+        serve de varredura de rede e de tentativa de senha contra terceiros.
 
     Usa Redis quando disponível (estado compartilhado entre workers).
     Fallback in-memory para dev sem Redis.
@@ -545,15 +548,18 @@ class IntegrationRateLimiter:
         *,
         max_creates_per_minute: int = 30,
         max_deletes_per_minute: int = 5,
+        max_tests_per_minute: int = 20,
         redis_url: str | None = None,
         redis_client: Any | None = None,
     ) -> None:
         self._max_creates = max_creates_per_minute
         self._max_deletes = max_deletes_per_minute
+        self._max_tests = max_tests_per_minute
         self._lock = threading.Lock()
         # Dicionários in-memory para fallback
         self._create_windows: Dict[str, _Window] = {}
         self._delete_windows: Dict[str, _Window] = {}
+        self._test_windows: Dict[str, _Window] = {}
         self._redis: Any | None = None
 
         if redis_client is not None:
@@ -635,6 +641,17 @@ class IntegrationRateLimiter:
                 return result
             return None
         return self._memory_check(self._delete_windows, key, self._max_deletes)
+
+    def check_test(self, user_id: int) -> int | None:
+        """Verifica e registra um teste de conexão pré-gravação para user_id.
+
+        Retorna None se dentro do limite.
+        Retorna retry_after_seconds se limite excedido.
+        """
+        key = f"test:{user_id}"
+        if self._redis is not None:
+            return self._redis_check_and_increment(key, self._max_tests)
+        return self._memory_check(self._test_windows, key, self._max_tests)
 
 
 # ---------------------------------------------------------------------------

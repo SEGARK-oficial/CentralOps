@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -70,11 +71,12 @@ def get_health_repo(db: Session = Depends(database.get_session)) -> repository.I
 
 def _serialize(
     integration: models.Integration,
-    current_user: models.AppUser,
+    permissions: frozenset[str],
 ) -> schemas.IntegrationRead:
-    # Verifica permissão secret.read via ROLE_PERMISSIONS (sem levantar HTTP)
-    effective_role = "viewer" if current_user.role == "user" else current_user.role
-    can_view_secrets = app_auth.Permission.SECRET_READ in app_auth.ROLE_PERMISSIONS.get(effective_role, frozenset())
+    # ``permissions`` são as EFETIVAS do request (papel ∩ scopes do token, ver
+    # ``app_auth.request_permissions``). Decidir só pelo papel entregava URL,
+    # client_id e usuário a um token de admin emitido sem ``secret.read``.
+    can_view_secrets = app_auth.Permission.SECRET_READ in permissions
 
     result = schemas.IntegrationRead(
         id=integration.id,
@@ -157,6 +159,8 @@ def _serialize(
             result.base_url = integration.base_url
             result.tenant_id = integration.tenant_id
             result.region = integration.region
+            if "verify_ssl" in _declared_auth_fields(integration.platform):
+                result.verify_ssl = integration.verify_ssl
 
     # ``result.capabilities`` já foi resolvido acima (provider instanciado 1×).
     return result
@@ -487,6 +491,257 @@ def list_platforms():
 _INTEGRATION_COLUMNS = {c.name for c in models.Integration.__table__.columns}
 
 
+def _declared_auth_fields(platform: str) -> Dict[str, Any]:
+    """``auth_fields`` do fabricante por chave: o schema de credencial/conexão."""
+    reg = get_platform(platform)
+    return {f.key: f for f in reg.auth_fields} if reg is not None else {}
+
+
+# Chaves do corpo do PUT que não são credencial nem conexão.
+_UPDATE_BASE_FIELDS = frozenset({"name", "is_active"})
+
+
+def _validate_update_fields(payload: Dict[str, Any], declared: Dict[str, Any]) -> None:
+    """422 para chave que a plataforma não declara ou com tipo errado.
+
+    Mesmo formato de erro do ``extra="forbid"``. Vale também para as chaves que o
+    ``IntegrationUpdate`` conhece e ESTA plataforma não usa: antes elas eram
+    aceitas com 200 e descartadas (``region`` num fabricante genérico), e quem
+    chamou achava que tinha gravado. O valor recusado NÃO volta no erro: pode ser
+    uma credencial digitada na chave errada.
+    """
+    errors: list[dict] = []
+    for key, value in payload.items():
+        if key in _UPDATE_BASE_FIELDS:
+            continue
+        field = declared.get(key)
+        if field is None:
+            errors.append({
+                "type": "extra_forbidden",
+                "loc": ("body", key),
+                "msg": "Extra inputs are not permitted",
+            })
+        elif value is None:
+            continue
+        elif field.type == "bool" and not isinstance(value, bool):
+            errors.append({
+                "type": "bool_type",
+                "loc": ("body", key),
+                "msg": "Input should be a valid boolean",
+            })
+        elif field.type != "bool" and not isinstance(value, str):
+            errors.append({
+                "type": "string_type",
+                "loc": ("body", key),
+                "msg": "Input should be a valid string",
+            })
+    if errors:
+        raise RequestValidationError(errors)
+
+
+def _load_config_json(integration: models.Integration) -> Dict[str, Any]:
+    try:
+        config = json.loads(integration.config_json or "{}")
+    except ValueError:
+        return {}
+    return config if isinstance(config, dict) else {}
+
+
+def _current_field_value(integration: models.Integration, field) -> Any:
+    """Valor gravado de um ``auth_field`` NÃO secreto (coluna ou ``config_json``)."""
+    if field.key in _INTEGRATION_COLUMNS:
+        value = getattr(integration, field.key)
+    else:
+        value = _load_config_json(integration).get(field.key)
+    if field.type == "bool":
+        # Coluna nula de verify_ssl vale True em todos os coletores.
+        return True if value is None and field.key == "verify_ssl" else bool(value)
+    return value or None
+
+
+def _changed_connection_fields(
+    integration: models.Integration,
+    payload: Dict[str, Any],
+    declared: Dict[str, Any],
+) -> list[str]:
+    """Campos de conexão não secretos que o pedido muda de verdade."""
+    changed = []
+    for key, field in declared.items():
+        if key not in payload or field.type == "secret":
+            continue
+        new = payload[key]
+        if isinstance(new, str):
+            new = new.strip() or None
+        if field.type == "bool" and new is None:
+            new = key == "verify_ssl"
+        if new != _current_field_value(integration, field):
+            changed.append(key)
+    return changed
+
+
+def _secret_action(payload: Dict[str, Any], field) -> str:
+    """O que o PUT faz com um segredo: ``write`` | ``revoke`` | ``keep``.
+
+    Fonte única para quem grava e para quem confere se a credencial guardada vai
+    sobreviver ao pedido: as duas leituras não podem divergir.
+    """
+    if field.key not in payload:
+        return "keep"
+    value = payload[field.key]
+    if isinstance(value, str) and value.strip():
+        return "write"
+    return "revoke" if value is None and not field.required else "keep"
+
+
+def _raise_onboard_kind_not_allowed(kind: str) -> None:
+    raise ApiError(
+        "integration.onboard_kind_not_allowed",
+        403,
+        messages={
+            "pt": "A permissão integration.onboard só cadastra e edita integrações do tipo tenant (recebido: {kind}).",
+            "en": "The integration.onboard permission only creates and edits tenant integrations (got: {kind}).",
+            "es": "El permiso integration.onboard solo registra y edita integraciones de tipo tenant (recibido: {kind}).",
+        },
+        params={"kind": kind},
+    )
+
+
+def _enforce_restricted_update(
+    integration: models.Integration,
+    payload: Dict[str, Any],
+    declared: Dict[str, Any],
+) -> None:
+    """O que o chamador restrito (``integration.onboard`` sem ``write``) pode no PUT.
+
+    Só nome, credencial e campos de conexão de uma integração ``tenant``. Duas
+    recusas não são óbvias:
+
+    - **Filha de parceiro**: só o nome. Ela autentica com a credencial do PAI, então
+      mudar a conexão dela apontaria a credencial de todos os tenants do parceiro.
+    - **Mudar a conexão sem mandar os segredos juntos**: a coleta passaria a enviar
+      a credencial guardada para o endereço novo. Quem não tem ``secret.read`` a
+      leria assim, trocando a URL por um servidor próprio.
+    """
+    if (integration.kind or "tenant") != "tenant":
+        _raise_onboard_kind_not_allowed(integration.kind)
+
+    blocked = [k for k in payload if k == "is_active"]
+    if integration.parent_integration_id is not None:
+        blocked = [k for k in payload if k != "name"]
+    if blocked:
+        raise ApiError(
+            "integration.onboard_field_not_allowed",
+            403,
+            messages={
+                "pt": "A permissão integration.onboard não pode alterar: {fields}.",
+                "en": "The integration.onboard permission cannot change: {fields}.",
+                "es": "El permiso integration.onboard no puede cambiar: {fields}.",
+            },
+            params={"fields": ", ".join(sorted(blocked))},
+        )
+
+    if not _changed_connection_fields(integration, payload, declared):
+        return
+    missing = [
+        key
+        for key, field in declared.items()
+        if field.type == "secret"
+        and integration_secrets.has_secret(integration, key)
+        # Substituído ou revogado no mesmo pedido: não sobra o que vazar.
+        and _secret_action(payload, field) == "keep"
+    ]
+    if missing:
+        raise ApiError(
+            "integration.credential_required",
+            400,
+            messages={
+                "pt": "Para mudar os dados de conexão, envie também a credencial: {fields}.",
+                "en": "To change the connection settings, send the credentials too: {fields}.",
+                "es": "Para cambiar los datos de conexión, envíe también la credencial: {fields}.",
+            },
+            params={"fields": ", ".join(missing)},
+        )
+
+
+def _apply_declared_fields(
+    integration: models.Integration,
+    payload: Dict[str, Any],
+    declared: Dict[str, Any],
+    platform_label: str,
+) -> Dict[str, Any]:
+    """Aplica no PUT os ``auth_fields`` do fabricante, como ``_assign_credentials``
+    faz no create: segredo no store, coluna quando existe, senão ``config_json``.
+
+    Só mexe no que veio no corpo. Segredo vazio mantém o atual (a tela manda vazio
+    para "não mudei"); ``null`` explícito revoga, se o fabricante o declara
+    opcional. Obrigatório não secreto em branco ⇒ 400. Devolve as colunas a gravar.
+    """
+    columns: Dict[str, Any] = {}
+    config = _load_config_json(integration)
+    config_changed = False
+    missing: list[str] = []
+    for key, field in declared.items():
+        if key not in payload:
+            continue
+        value = payload[key]
+        if isinstance(value, str):
+            value = value.strip() or None
+        if field.type == "secret":
+            action = _secret_action(payload, field)
+            if action == "write":
+                integration_secrets.write_secret(integration, key, value)
+            elif action == "revoke":
+                integration_secrets.revoke_secret(integration, key)
+            continue
+        if field.required and value is None:
+            missing.append(field.label)
+        elif key in _INTEGRATION_COLUMNS:
+            columns[key] = value
+        else:
+            config_changed = True
+            if value is None:
+                config.pop(key, None)
+            else:
+                config[key] = value
+    if missing:
+        raise ApiError(
+            "integration.missing_required_fields",
+            400,
+            messages={
+                "pt": "{platform} exige: {fields}.",
+                "en": "{platform} requires: {fields}.",
+                "es": "{platform} requiere: {fields}.",
+            },
+            params={"platform": platform_label, "fields": ", ".join(missing)},
+        )
+    if config_changed:
+        columns["config_json"] = json.dumps(config) if config else None
+    return columns
+
+
+def _drop_cached_oauth_token(integration_id: int) -> None:
+    """Esquece o access_token em cache quando a credencial ou a conexão muda.
+
+    Sem isto a coleta segue até uma hora com o token da conta ANTIGA e, se a URL
+    mudou, manda esse token para o endereço novo. Best-effort: sem Redis não há
+    cache para limpar.
+    """
+    from ..collectors.auth.oauth_cache import TOKEN_KEY
+
+    client = _sophos_get_redis()
+    if client is None:
+        return
+    try:
+        client.delete(TOKEN_KEY.format(integration_id=integration_id))
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "integration.update: falha ao limpar o token OAuth em cache integration_id=%s",
+            integration_id,
+        )
+    finally:
+        client.close()
+
+
 def _assign_credentials(
     integration: models.Integration,
     data: schemas.IntegrationCreate,
@@ -589,7 +844,13 @@ def create_integration(
     db: Session = Depends(database.get_session),
     repo: repository.IntegrationRepository = Depends(get_repo),
     org_repo: repository.OrganizationRepository = Depends(get_org_repo),
-    current_user: models.AppUser = Depends(app_auth.require_permission(app_auth.Permission.INTEGRATION_WRITE)),
+    current_user: models.AppUser = Depends(
+        app_auth.require_any_permission(
+            app_auth.Permission.INTEGRATION_ONBOARD,
+            app_auth.Permission.INTEGRATION_WRITE,
+        )
+    ),
+    permissions: frozenset[str] = Depends(app_auth.get_request_permissions),
 ):
     # rate limit por usuário — 30 POST/min
     retry_after = integration_rate_limiter.check_create(current_user.id)
@@ -688,6 +949,10 @@ def create_integration(
             },
             params={"kind": requested_kind},
         )
+    if requested_kind != "tenant" and app_auth.is_restricted_onboarder(permissions):
+        # Pai MSSP descobre e materializa OUTRAS organizações: não é cadastro de
+        # fonte de um cliente.
+        _raise_onboard_kind_not_allowed(requested_kind)
     if requested_kind != "tenant" and CAP_DISCOVER_CHILDREN not in plat_reg.capabilities:
         raise ApiError(
             "integration.kind_requires_discovery",
@@ -754,7 +1019,7 @@ def create_integration(
         # coletar quando alguém reiniciava o Beat (que re-sincroniza tudo no
         # import). Era o "integração nova nunca coleta".
         if requested_kind != "tenant":
-            return _serialize(integration, current_user)
+            return _serialize(integration, permissions)
 
     # ── Validação imediata de credenciais (best-effort, plugin-driven) ────
     # Plataformas com BaseProvider rico validam creds na criação (Sophos também
@@ -799,7 +1064,7 @@ def create_integration(
             exc_info=True,
         )
 
-    return _serialize(integration, current_user)
+    return _serialize(integration, permissions)
 
 
 # ── Sophos Partner Mode endpoints ────────────────────────────────────
@@ -1727,7 +1992,10 @@ def _set_collection_paused(
         updated=len(changed),
         unchanged=unchanged,
         errors=errors,
-        items=[_serialize(i, current_user) for i in changed],
+        items=[
+            _serialize(i, app_auth.request_permissions(request, current_user))
+            for i in changed
+        ],
     )
 
 
@@ -1807,6 +2075,7 @@ def list_integrations(
     ),
     repo: repository.IntegrationRepository = Depends(get_repo),
     current_user: models.AppUser = Depends(app_auth.require_authenticated_user),
+    permissions: frozenset[str] = Depends(app_auth.get_request_permissions),
 ):
     if organization_id is not None:
         tenant.require_subtree_access(current_user, organization_id)
@@ -1832,7 +2101,7 @@ def list_integrations(
         page=page,
         size=size,
     )
-    return [_serialize(i, current_user) for i in integrations]
+    return [_serialize(i, permissions) for i in integrations]
 
 
 @router.get("/{integration_id}", response_model=schemas.IntegrationRead)
@@ -1840,6 +2109,7 @@ def get_integration(
     integration_id: int,
     repo: repository.IntegrationRepository = Depends(get_repo),
     current_user: models.AppUser = Depends(app_auth.require_authenticated_user),
+    permissions: frozenset[str] = Depends(app_auth.get_request_permissions),
 ):
     integration = _get_integration_or_404(repo, integration_id)
     _ensure_integration_access(current_user, integration)
@@ -1853,15 +2123,21 @@ def get_integration(
                 "es": "La integración está inactiva.",
             },
         )
-    return _serialize(integration, current_user)
+    return _serialize(integration, permissions)
 
 
 @router.put("/{integration_id}", response_model=schemas.IntegrationRead)
 def update_integration(
     integration_id: int,
-    data: schemas.IntegrationUpdate,
+    data: schemas.IntegrationUpdateBody,
     repo: repository.IntegrationRepository = Depends(get_repo),
-    current_user: models.AppUser = Depends(app_auth.require_permission(app_auth.Permission.INTEGRATION_WRITE)),
+    current_user: models.AppUser = Depends(
+        app_auth.require_any_permission(
+            app_auth.Permission.INTEGRATION_ONBOARD,
+            app_auth.Permission.INTEGRATION_WRITE,
+        )
+    ),
+    permissions: frozenset[str] = Depends(app_auth.get_request_permissions),
 ):
     integration = _get_integration_or_404(repo, integration_id)
     # Escopo de tenant: consistente com os ~15 endpoints irmãos de escrita. Sem
@@ -1870,6 +2146,8 @@ def update_integration(
     _ensure_integration_access(current_user, integration)
 
     payload = data.model_dump(exclude_unset=True)
+    declared = _declared_auth_fields(integration.platform)
+    _validate_update_fields(payload, declared)
     update_kwargs: Dict[str, Any] = {}
 
     # Filha de parceiro (Sophos Partner): o provider SEMPRE autentica com a
@@ -1900,6 +2178,9 @@ def update_integration(
                 ),
             },
         )
+
+    if app_auth.is_restricted_onboarder(permissions):
+        _enforce_restricted_update(integration, payload, declared)
 
     reactivating = payload.get("is_active") is True and not integration.is_active
     if reactivating:
@@ -2056,19 +2337,25 @@ def update_integration(
             update_kwargs["last_error"] = None
 
     else:
-        # Vendor-neutro (ninjaone/defender/…): config em colunas, secret no store
-        # (rotate via write_secret).
-        for key in ("client_id", "base_url", "tenant_id"):
-            if key in payload:
-                update_kwargs[key] = payload[key]
-        if payload.get("client_secret"):
-            integration_secrets.write_secret(integration, "client_secret", payload["client_secret"])
-        if any(k in payload for k in ("client_id", "client_secret", "base_url", "tenant_id")):
+        # Vendor-neutro: os ``auth_fields`` declarados dizem o que é segredo, o que
+        # é coluna e o que vai para ``config_json`` — sem lista fixa de chaves.
+        plat_reg = get_platform(integration.platform)
+        update_kwargs.update(
+            _apply_declared_fields(
+                integration,
+                payload,
+                declared,
+                plat_reg.display_name if plat_reg is not None else integration.platform,
+            )
+        )
+        if any(k in payload for k in declared):
             update_kwargs["auth_status"] = "unknown"
             update_kwargs["last_error"] = None
 
     was_active = bool(integration.is_active)
     integration = repo.update(integration, **update_kwargs)
+    if any(k in payload for k in declared):
+        _drop_cached_oauth_token(integration.id)
 
     # Espelha o ciclo de vida no scheduler. A desativação em massa já chamava
     # ``_deregister_from_beat``; a reativação por aqui não recriava a entry, e a
@@ -2083,7 +2370,7 @@ def update_integration(
         elif was_active and not now_active:
             _deregister_from_beat(integration.id)
 
-    return _serialize(integration, current_user)
+    return _serialize(integration, permissions)
 
 
 # ── Filtros de coleta ─────────────────────────────────────────────────
@@ -2398,7 +2685,12 @@ def test_connection(
     db: Session = Depends(database.get_session),
     repo: repository.IntegrationRepository = Depends(get_repo),
     health_repo: repository.IntegrationHealthRepository = Depends(get_health_repo),
-    current_user: models.AppUser = Depends(app_auth.require_permission(app_auth.Permission.INTEGRATION_WRITE)),
+    current_user: models.AppUser = Depends(
+        app_auth.require_any_permission(
+            app_auth.Permission.INTEGRATION_ONBOARD,
+            app_auth.Permission.INTEGRATION_WRITE,
+        )
+    ),
 ):
     integration = _get_integration_or_404(repo, integration_id)
     # Escopo ANTES da sonda: sem isto um admin-de-org escopado disparava uma
@@ -2570,12 +2862,13 @@ def get_integration_overview(
     repo: repository.IntegrationRepository = Depends(get_repo),
     health_repo: repository.IntegrationHealthRepository = Depends(get_health_repo),
     current_user: models.AppUser = Depends(app_auth.require_authenticated_user),
+    permissions: frozenset[str] = Depends(app_auth.get_request_permissions),
 ):
     integration = _get_integration_or_404(repo, integration_id)
     _ensure_integration_access(current_user, integration, require_active=True)
 
     overview: Dict[str, Any] = {
-        "integration": _serialize(integration, current_user).model_dump(),
+        "integration": _serialize(integration, permissions).model_dump(),
     }
 
     if not _has_rich_provider(integration):
