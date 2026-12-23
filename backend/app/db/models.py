@@ -1,7 +1,9 @@
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -441,6 +443,28 @@ class IntegrationCredential(Base):
     revoked_at = Column(DateTime, nullable=True)
 
     integration = relationship("Integration", back_populates="credentials")
+
+
+class IntegrationDailyCount(Base):
+    """Eventos por integração e dia UTC de processamento.
+
+    Somada pelo papel ``processor`` (``collectors/daily_counts.py``), lida por
+    ``GET /integrations/daily-counts``. Um dia sem linha não é zero: pode não ter
+    sido medido."""
+
+    __tablename__ = "integration_daily_counts"
+
+    integration_id = Column(
+        Integer,
+        ForeignKey("integrations.id", ondelete="CASCADE"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    day = Column(Date, primary_key=True, index=True)
+    collected = Column(BigInteger, nullable=False)
+    normalized = Column(BigInteger, nullable=False)
+    quarantined = Column(BigInteger, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
 
 
 class CollectionState(Base):

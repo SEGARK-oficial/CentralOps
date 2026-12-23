@@ -88,6 +88,7 @@ data:
   # cada combinação — e a contagem é por processo, reaberta a cada restart.
   DRIFT_SAMPLE_RATE: {{ .Values.config.driftSampleRate | quote }}
   DRIFT_LEARNING_EVENTS: {{ .Values.config.driftLearningEvents | quote }}
+  INTEGRATION_DAILY_COUNTS_RETENTION_DAYS: {{ .Values.config.integrationDailyCountsRetentionDays | quote }}
   # ── Edição/licença  — tuning OPCIONAL do flip em runtime ──
   # Só emitidos quando setados; o core tem defaults sãos (refresh 300s, grace 7d).
   {{- with .Values.config.editionRefreshSeconds }}

@@ -14,7 +14,12 @@ morar na memória do processo dono da partição, sem I/O:
 * ``settle`` registra os ids depois do hand-off durável (como o SREM do Redis);
 * ``release`` devolve os ids não liquidados quando o lote falha — o retry os
   reprocessa em vez de descartá-los como duplicados (a mesma compensação da
-  ADR-0015 Fase 2).
+  ADR-0015 Fase 2);
+* ``settle_rejected`` registra os ids que o lote bem-sucedido NÃO entregou
+  (quarentena ou descarte por política), junto das regras que os rejeitaram. A
+  borda re-buscada com as mesmas regras é duplicada; com regras novas (mapping
+  corrigido) ``reclaim_rejected`` deixa o evento passar — senão um backfill ou uma
+  releitura feitos logo após a correção sumiriam como "duplicados".
 
 A janela é limitada por tempo (``RAW_DEDUPE_WINDOW_SECONDS``) e por quantidade
 (``RAW_DEDUPE_WINDOW_MAX_IDS``). Cobre o que de fato se repete: a borda do
@@ -28,7 +33,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections import OrderedDict
-from typing import Callable, Iterable, Set
+from typing import Callable, Dict, Hashable, Iterable, Set
 
 
 def _fingerprint(integration_id: int, msg_id: str) -> int:
@@ -54,6 +59,8 @@ class DedupeWindow:
         self._clock = clock
         self._seen: "OrderedDict[int, float]" = OrderedDict()
         self._pending: Set[int] = set()
+        # Subconjunto de ``_seen``: vistos e rejeitados, com as regras do momento.
+        self._rejected: Dict[int, Hashable] = {}
 
     def __len__(self) -> int:
         return len(self._seen)
@@ -65,6 +72,7 @@ class DedupeWindow:
             if now - ts < self.ttl and len(seen) <= self.max_ids:
                 break
             seen.popitem(last=False)
+            self._rejected.pop(fp, None)
 
     def claim(self, integration_id: int, msg_id: str) -> bool:
         """True = evento novo (fica em voo até ``settle``/``release``)."""
@@ -83,8 +91,31 @@ class DedupeWindow:
             fp = _fingerprint(integration_id, msg_id)
             self._pending.discard(fp)
             self._seen.pop(fp, None)
+            self._rejected.pop(fp, None)
             self._seen[fp] = now
         self._expire(now)
+
+    def settle_rejected(
+        self, integration_id: int, msg_ids: Iterable[str], rules: Hashable
+    ) -> None:
+        """Liquida ids rejeitados sob ``rules``: vistos, mas não entregues."""
+        msg_ids = list(msg_ids)
+        self.settle(integration_id, msg_ids)
+        for msg_id in msg_ids:
+            fp = _fingerprint(integration_id, msg_id)
+            if fp in self._seen:  # pode ter saído pelo teto de quantidade
+                self._rejected[fp] = rules
+
+    def reclaim_rejected(
+        self, integration_id: int, msg_id: str, rules: Hashable
+    ) -> bool:
+        """Depois de um ``claim`` negado: True se o id só foi rejeitado, e por
+        regras diferentes de ``rules``. O evento fica em voo como num ``claim``."""
+        fp = _fingerprint(integration_id, msg_id)
+        if fp in self._pending or self._rejected.get(fp, rules) == rules:
+            return False
+        self._pending.add(fp)
+        return True
 
     def release(self, integration_id: int, msg_ids: Iterable[str]) -> int:
         n = 0

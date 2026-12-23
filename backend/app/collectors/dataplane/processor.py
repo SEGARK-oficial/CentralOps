@@ -221,7 +221,7 @@ def _revoke_drain(timeout_s: Optional[float] = None) -> Any:
 async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> None:
     from aiokafka import AIOKafkaConsumer
 
-    from .. import metrics
+    from .. import daily_counts, metrics
     from .kafka_transport import _client_kwargs, group_timeouts, owns_partition
     from .raw import _ensure_raw_topic
 
@@ -277,6 +277,7 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
 
     _arm_watchdog()
     lag_task = asyncio.create_task(_lag())
+    counts_task = asyncio.create_task(daily_counts.run_flusher())
     try:
         while not (stop_event is not None and stop_event.is_set()):
             batches = await consumer.getmany(
@@ -299,12 +300,18 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
                         break  # seek feito: o resto desta partição é relido depois
     finally:
         stall_watchdog.disarm()  # o drain abaixo não tem quem rearme
-        lag_task.cancel()
+        for background in (lag_task, counts_task):
+            background.cancel()
+            try:
+                await background
+            except BaseException:  # pragma: no cover
+                pass
         try:
-            await lag_task
-        except BaseException:  # pragma: no cover
-            pass
-        await consumer.stop()
+            await consumer.stop()
+        finally:
+            # Por último: a partição já foi devolvida, então um banco lento aqui
+            # não segura o novo dono.
+            await asyncio.to_thread(daily_counts.COUNTS.flush)
 
 
 async def _handle_group(consumer: Any, tp: Any, group: _Group, attempts: Dict, metrics: Any) -> bool:

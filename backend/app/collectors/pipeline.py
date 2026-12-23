@@ -38,7 +38,7 @@ from ..core import network_guard
 from ..core.config import settings
 from ..db import database, models
 
-from . import config_snapshot, progress, quarantine
+from . import config_snapshot, daily_counts, progress, quarantine
 from .auth.oauth_cache import get_or_refresh_token, invalidate as invalidate_token
 from .base import CollectorContext
 # Import no TOPO, não dentro da função: ``likely_no_session`` é chamado POR EVENTO
@@ -1304,6 +1304,10 @@ class StreamProcessor:
         # senão a reentrega do Kafka o descartaria como "duplicado" — perda
         # silenciosa. Memória limitada a ~``collector_batch_size``.
         self.unsettled_claims: set[str] = set()
+        # Contagem diária do que NÃO saiu (dia UTC → [quarentena, descarte]). Só
+        # vale quando o lote termina bem (``finish``): no lote que falha, o retry
+        # passa de novo por estes eventos.
+        self._rejected_counts: Dict[Any, list[int]] = {}
         self.batch_msg_ids: list[str] = []
         # Buffer PARALELO ao ``batch``, para os desfechos de coleta (received/deduped).
         # Não pode ser o próprio ``batch``: o dedupe sai antes dele, e um evento
@@ -1594,7 +1598,9 @@ class StreamProcessor:
         # RNF07 — idempotência. Aplicada SOBRE o raw, antes
         # da normalização, para evitar reprocessar evento
         # já visto mesmo que o mapping tenha mudado. Janela da partição.
-        if not self._dedupe.claim(integration_id, msg_id):
+        if not self._dedupe.claim(integration_id, msg_id) and not (
+            self._dedupe.reclaim_rejected(integration_id, msg_id, self._rejection_rules())
+        ):
             DEDUPE_DROPS.labels(vendor=platform, stream=stream).inc()
             # TAP DE DEDUPE. Antes disto o evento sumia SEM registro
             # nenhum: o ``continue`` acontece antes de qualquer tap e
@@ -1637,6 +1643,7 @@ class StreamProcessor:
                 event_type=event_type,
                 error_kind=quarantine.ERROR_KIND_MISSING_MAPPING,
             ).inc()
+            self._count_rejected(quarantined=1)
             if _quarantine_budget_ok(
                 quarantine.ERROR_KIND_MISSING_MAPPING,
                 settings.QUARANTINE_MAX_PER_KIND_PER_RUN,
@@ -1668,6 +1675,7 @@ class StreamProcessor:
                 event_type=event_type,
                 error_kind=quarantine.ERROR_KIND_MAP,
             ).inc()
+            self._count_rejected(quarantined=1)
             if _quarantine_budget_ok(
                 quarantine.ERROR_KIND_MAP,
                 settings.QUARANTINE_MAX_PER_KIND_PER_RUN,
@@ -1699,6 +1707,7 @@ class StreamProcessor:
                 event_type=event_type,
                 error_kind=quarantine.ERROR_KIND_MAP,
             ).inc()
+            self._count_rejected(quarantined=1)
             if _quarantine_budget_ok(
                 quarantine.ERROR_KIND_MAP,
                 settings.QUARANTINE_MAX_PER_KIND_PER_RUN,
@@ -1861,6 +1870,7 @@ class StreamProcessor:
                         event_type=event_type,
                         error_kind=quarantine.ERROR_KIND_VALIDATE,
                     ).inc()
+                    self._count_rejected(quarantined=1)
                     if _quarantine_budget_ok(
                         quarantine.ERROR_KIND_VALIDATE,
                         settings.OCSF_QUARANTINE_MAX_PER_RUN,
@@ -1882,6 +1892,7 @@ class StreamProcessor:
                     # modo quarantine/fail_closed); só a escrita é pulada.
                     return
                 if _action == ocsf_policy.ACTION_DROP:
+                    self._count_rejected(dropped=1)
                     return
                 # ACTION_PASS (tag_and_pass ou out_of_scope): etiqueta e segue.
                 _cc["ocsf_valid"] = False if _ocsf.in_scope else None
@@ -1895,6 +1906,7 @@ class StreamProcessor:
                 event_type=event_type,
                 error_kind=quarantine.ERROR_KIND_MISSING_CUSTOMER_ID,
             ).inc()
+            self._count_rejected(quarantined=1)
             if _quarantine_budget_ok(
                 quarantine.ERROR_KIND_MISSING_CUSTOMER_ID,
                 settings.QUARANTINE_MAX_PER_KIND_PER_RUN,
@@ -2144,11 +2156,47 @@ class StreamProcessor:
         batch_msg_ids = self.batch_msg_ids
         self.unsettled_claims.difference_update(batch_msg_ids)
         self._dedupe.settle(integration_id, batch_msg_ids)
+        # Contado junto com a liquidação: estes ids voltam como duplicados se o
+        # resto do lote falhar, então o retry não os conta de novo.
+        if not self._historical:
+            daily_counts.COUNTS.add(
+                integration_id, daily_counts.utc_today(), normalized=len(batch)
+            )
         self.batch_msg_ids = []
         self.batch = []
         self.batch_suppressed = {}
         self.last_flush = time.monotonic()
         await self._flush_side_effects()
+
+    def _rejection_rules(self) -> Tuple[Any, Any]:
+        """O que decide se um evento é rejeitado: a versão do mapping e a política
+        OCSF da org. Mudou uma delas, o mesmo evento merece nova tentativa."""
+        mapping = self.mapping_current
+        return (mapping[0] if mapping is not None else None, self._ocsf_enforcement)
+
+    def _count_rejected(self, *, quarantined: int = 0, dropped: int = 0) -> None:
+        row = self._rejected_counts.setdefault(daily_counts.utc_today(), [0, 0])
+        row[0] += quarantined
+        row[1] += dropped
+
+    def finish(self) -> None:
+        """Fecha um lote que terminou SEM exceção, depois do último ``flush``.
+
+        O que ainda está em ``unsettled_claims`` foi para a quarentena ou caiu por
+        política OCSF. São desfechos finais: liquidar aqui evita que a borda do
+        cursor, re-buscada no ciclo seguinte, gere outra quarentena do mesmo
+        evento. Num lote que falhou isto não roda, e o ``close`` devolve tudo."""
+        if self.unsettled_claims:
+            self._dedupe.settle_rejected(
+                self.integration_id, self.unsettled_claims, self._rejection_rules()
+            )
+            self.unsettled_claims.clear()
+        if not self._historical:
+            for day, (quarantined, dropped) in self._rejected_counts.items():
+                daily_counts.COUNTS.add(
+                    self.integration_id, day, quarantined=quarantined, dropped=dropped
+                )
+        self._rejected_counts = {}
 
     async def _flush_side_effects(self) -> None:
         """Gravações best-effort do lote, UMA de cada (ADR-0018 Onda 3c). Rodam
@@ -2213,7 +2261,7 @@ class StreamProcessor:
         except Exception:  # noqa: BLE001
             logger.exception("inflight: flush falhou no encerramento do ciclo")
         # Devolve à janela as claims NÃO LIQUIDADAS (ADR-0015 Fase 2): num lote
-        # bem-sucedido o conjunto está vazio; num lote que falhou, os eventos
+        # bem-sucedido o ``finish`` já esvaziou o conjunto; num lote que falhou, os eventos
         # voltam a ser processados quando o Kafka reentregar o registro, em vez
         # de descartados como duplicados.
         self._dedupe.release(integration_id, self.unsettled_claims)
@@ -2430,6 +2478,7 @@ async def process_raw_events(
                     raw_event, msg_id or _resolve_message_id(id_source, raw_event)
                 )
             await processor.flush()
+            processor.finish()
         return True
     finally:
         await processor.close()

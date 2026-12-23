@@ -184,6 +184,45 @@ def test_0004_adds_the_unique_key_and_downgrades(temp_db):
     assert indexes()[index]["column_names"] == ["organization_id", "idempotency_key"]
 
 
+def test_0005_creates_the_daily_counts_table_and_downgrades(temp_db):
+    """Banco na 0004 (deploy anterior) ganha a tabela; o banco novo e o já criado
+    pelo ``create_all`` são os ``test_fresh_db_*`` e ``test_legacy_db_*`` acima."""
+    from alembic import command
+
+    table, index = "integration_daily_counts", "ix_integration_daily_counts_day"
+
+    def shape():
+        with temp_db.connect() as conn:
+            insp = inspect(conn)
+            if not insp.has_table(table):
+                return None
+            (fk,) = insp.get_foreign_keys(table)
+            return (
+                insp.get_pk_constraint(table)["constrained_columns"],
+                (fk["referred_table"], fk["options"].get("ondelete")),
+                {i["name"] for i in insp.get_indexes(table)},
+            )
+
+    expected = (["integration_id", "day"], ("integrations", "CASCADE"), {index})
+    database._run_schema_init()  # create_all antes do Alembic
+    assert shape() == expected
+    database.initialize_database()
+    assert shape() == expected
+
+    command.downgrade(database._alembic_config(), "0004_idempotency_key")
+    assert shape() is None
+
+    # Só o Alembic, sem o ``create_all`` na frente: a revisão cria o mesmo schema.
+    command.upgrade(database._alembic_config(), "head")
+    assert shape() == expected
+
+    with temp_db.begin() as conn:
+        conn.execute(text(f"DROP INDEX {index}"))
+    command.stamp(database._alembic_config(), "0004_idempotency_key")
+    command.upgrade(database._alembic_config(), "head")
+    assert shape() == expected
+
+
 def test_autogenerate_is_clean(temp_db):
     """GUARDA: ``Base.metadata`` (models) == schema do baseline. Se um model
     mudou sem uma revision Alembic, ``command.check`` levanta com o diff."""
