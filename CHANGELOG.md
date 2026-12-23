@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.29.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.28.0...v2.29.0) (2026-12-23)
+
+
+### Features
+
+* **integrations:** contagem diária de eventos por integração ([51af2fb](https://github.com/SEGARK-oficial/CentralOps/commit/51af2fb63874202fd019548f46f2296f1eb8e1c4))
+* **integrations:** contagem diária de eventos por integração (GET /integrations/daily-counts) ([0b0305b](https://github.com/SEGARK-oficial/CentralOps/commit/0b0305b0923ab7eead48b27b56dfe817d3f41a0d))
+
+
+### Bug Fixes
+
+* **processor:** evento em quarentena não volta a ser quarentenado na borda do cursor ([bd8afbc](https://github.com/SEGARK-oficial/CentralOps/commit/bd8afbcca07b33c28cfe7475c5eadedaa532cbe3))
+
 ## [2.28.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.27.0...v2.28.0) (2026-12-22)
 
 
