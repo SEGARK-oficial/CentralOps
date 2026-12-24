@@ -182,7 +182,13 @@ def _validate_client_cert(raw: Optional[str]) -> Optional[str]:
     if not (raw or "").strip():
         return None
     try:
-        return load_client_cert(str(raw)).pem
+        cert = load_client_cert(str(raw))
+        if not cert.usable:
+            raise _err("syslog.unusable_client_cert", status.HTTP_422_UNPROCESSABLE_ENTITY,
+                       "o certificado está fora da validade ou não permite autenticação de cliente (clientAuth)",
+                       "the certificate is outside its validity period or does not allow client authentication (clientAuth)",
+                       "el certificado está fuera de vigencia o no permite la autenticación de cliente (clientAuth)")
+        return cert.pem
     except ValueError:
         raise _err("syslog.invalid_client_cert", status.HTTP_422_UNPROCESSABLE_ENTITY,
                    "certificado de cliente inválido: cole um único certificado em PEM, sem a chave privada",
@@ -193,9 +199,12 @@ def _validate_client_cert(raw: Optional[str]) -> Optional[str]:
 def _check_origin(db: Session, row: models.SyslogSource, user: models.AppUser) -> None:
     """A origem precisa identificar UMA integração. Chamar antes de gravar ``row``.
 
-    Mesma rede, porta e transporte de outra integração só com certificados diferentes.
-    E, sem certificado nas duas, ninguém cadastra um pedaço da rede de uma organização
-    que não administra: por ser mais específico, ele tomaria o tráfego dela."""
+    Vale quando as duas disputam o mesmo tráfego e não têm certificados diferentes:
+
+    * mesma rede, porta e transporte: empate;
+    * fonte aberta dentro da rede de uma com certificado: a aberta é mais específica e
+      ficaria com quem apresentasse o certificado certo;
+    * pedaço da rede de uma organização que o usuário não administra: tomaria o tráfego."""
     if row.client_cert_pem and row.transport != "tls":
         raise _err("syslog.client_cert_requires_tls", status.HTTP_422_UNPROCESSABLE_ENTITY,
                    "certificado de cliente só vale com transporte TLS", "a client certificate requires the TLS transport",
@@ -216,21 +225,22 @@ def _check_origin(db: Session, row: models.SyslogSource, user: models.AppUser) -
         if row.client_cert_pem and other.client_cert_pem and row.client_cert_pem != other.client_cert_pem:
             continue
         other_net = ipaddress.ip_network(other.source_cidr, strict=False)
-        if net.version != other_net.version or not net.subnet_of(other_net):
+        if net.version != other_net.version or not net.overlaps(other_net):
             continue
         if row.listen_port and other.listen_port and row.listen_port != other.listen_port:
             continue
         if "any" not in (row.transport, other.transport) and row.transport != other.transport:
             continue
-        same = (net, row.listen_port, row.transport) == (other_net, other.listen_port, other.transport)
-        # Só uma das duas com certificado: o handshake passaria a exigi-lo das duas.
-        same = same or (net == other_net and bool(row.client_cert_pem) != bool(other.client_cert_pem))
-        if same or not tenant.can_access_subtree(user, other.organization_id, db):
+        clash = (net, row.listen_port, row.transport) == (other_net, other.listen_port, other.transport)
+        if bool(row.client_cert_pem) != bool(other.client_cert_pem):
+            opened, certified = (other_net, net) if row.client_cert_pem else (net, other_net)
+            clash = opened.subnet_of(certified)
+        if clash or (net.subnet_of(other_net) and not tenant.can_access_subtree(user, other.organization_id, db)):
             # Sem dizer de quem é a outra: pode ser de outro cliente.
             raise _err("syslog.origin_in_use", status.HTTP_409_CONFLICT,
-                       "a origem {cidr} já é de outra fonte; para separar clientes com o mesmo IP, use TLS com um certificado de cliente em cada fonte",
-                       "origin {cidr} already belongs to another source; to tell apart clients sharing an IP, use TLS with a client certificate on each source",
-                       "el origen {cidr} ya es de otra fuente; para separar clientes con la misma IP, use TLS con un certificado de cliente en cada fuente",
+                       "a origem {cidr} já é de outra fonte; para separar clientes com o mesmo IP, use TLS com um certificado de cliente em cada fonte (se as duas já existem, desative uma enquanto cadastra os certificados)",
+                       "origin {cidr} already belongs to another source; to tell apart clients sharing an IP, use TLS with a client certificate on each source (if both already exist, disable one while adding the certificates)",
+                       "el origen {cidr} ya es de otra fuente; para separar clientes con la misma IP, use TLS con un certificado de cliente en cada fuente (si ambas ya existen, desactive una mientras registra los certificados)",
                        cidr=row.source_cidr)
 
 

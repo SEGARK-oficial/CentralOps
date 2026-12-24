@@ -13,6 +13,7 @@ os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("SESSION_SECURE_COOKIE", "false")
 
 import pytest
+from cryptography.x509.oid import ExtendedKeyUsageOID
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -174,6 +175,27 @@ def test_certificado_de_cliente_e_validado(setup, over, code):
     r = client.post(f"{_BASE}/sources", json=_body(push_id, **over))
     assert r.status_code == 422 and r.json()["error"]["code"] == code
     assert "PRIVATE" not in r.text
+
+
+@pytest.mark.parametrize("cert", [client_cert("v", days=-1), client_cert("s", usage=ExtendedKeyUsageOID.SERVER_AUTH)])
+def test_certificado_que_o_tls_recusaria_nao_e_cadastrado(setup, cert):
+    client, push_id, _, _ = setup
+    r = client.post(f"{_BASE}/sources", json=_body(push_id, transport="tls", client_cert_pem=cert.pem))
+    assert r.status_code == 422 and r.json()["error"]["code"] == "syslog.unusable_client_cert"
+
+
+@pytest.mark.parametrize("cert_first", [True, False])
+def test_fonte_aberta_nao_convive_dentro_da_rede_de_uma_com_certificado(setup, cert_first):
+    """Mais específica, a aberta receberia quem apresentasse o certificado da outra."""
+    client, push_id, _, Session = setup
+    _, other_id = _second_org(Session)
+    bodies = [
+        _body(push_id, source_cidr="203.0.113.0/24", transport="tls", client_cert_pem=client_cert("a").pem),
+        _body(other_id, source_cidr="203.0.113.7/32", transport="any"),
+    ]
+    first, second = bodies if cert_first else bodies[::-1]
+    assert client.post(f"{_BASE}/sources", json=first).status_code == 201
+    assert client.post(f"{_BASE}/sources", json=second).status_code == 409
 
 
 def test_admin_de_uma_org_nao_toma_a_origem_de_outra(setup):

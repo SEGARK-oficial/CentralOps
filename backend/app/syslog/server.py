@@ -284,14 +284,20 @@ class Receiver:
 
         queues, self._queues = self._queues, {}
         total = 0
-        for (integration_id, stream, platform), events in queues.items():
+        while queues:
+            key = (integration_id, stream, platform) = next(iter(queues))
+            events = queues.pop(key)
             try:
                 accepted = await produce_raw_async(integration_id, stream, events)
             except Exception:  # noqa: BLE001 — broker fora: devolve para a fila, tenta no próximo tick
                 logger.warning("syslog: falha ao gravar no raw integration_id=%s stream=%s — %d evento(s) retidos",
                                integration_id, stream, len(events), exc_info=True)
-                self._retain((integration_id, stream, platform), events)
+                self._retain(key, events)
                 continue
+            except BaseException:  # cancelado no meio: nada do que saiu da fila pode sumir
+                for k, pending in ((key, events), *queues.items()):
+                    self._retain(k, pending)
+                raise
             total += accepted
             _count_ingest(platform, stream, accepted)
         return total
@@ -473,6 +479,7 @@ class StreamListener:
         self.max_total, self.max_per_ip, self.handshake_s = max_total, max_per_ip, handshake_s
         self.open: Dict[str, int] = {}
         self._tasks: Set[asyncio.Task] = set()
+        self._transports: Set[asyncio.BaseTransport] = set()
         self._tls = TlsContexts()
         self._sock: Optional[socket.socket] = None
         self._accept: Optional[asyncio.Task] = None
@@ -502,6 +509,7 @@ class StreamListener:
                     logger.warning("syslog: accept falhou em :%d (%s)", self.port, exc)
                     await asyncio.sleep(1)  # sem descritores: insistir só queima CPU
                 continue
+            await asyncio.sleep(0)  # com fila cheia o accept não espera: ceder a vez aos outros
             if not self._admit(addr[0]):
                 conn.close()
                 continue
@@ -562,16 +570,30 @@ class StreamListener:
             self.receiver.log_tls_failure(ip, self.port, exc)
             return
         writer = asyncio.StreamWriter(transport, protocol, reader, loop)
-        await _serve_stream(reader, writer, receiver=self.receiver, port=self.port, transport=self.transport)
+        self._transports.add(transport)
+        try:
+            await _serve_stream(reader, writer, receiver=self.receiver, port=self.port, transport=self.transport)
+        finally:
+            self._transports.discard(transport)
 
     async def close(self) -> None:
-        """Para de aceitar e encerra as conexões; cada uma entrega o que montava."""
-        tasks = [t for t in (self._accept, *self._tasks) if t is not None]
-        for t in tasks:
-            t.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        """Para de aceitar e encerra as conexões; cada uma entrega o que montava.
+
+        Pelo transporte, e não por cancelamento: a conexão pode estar no meio de uma
+        gravação, e no Python 3.11 o ``wait_for`` pode engolir o cancelamento."""
+        if self._accept is not None:
+            self._accept.cancel()
+            await asyncio.wait([self._accept], timeout=1)
         if self._sock is not None:
             self._sock.close()
+        for transport in list(self._transports):
+            transport.abort()
+        if self._tasks:
+            await asyncio.wait(list(self._tasks), timeout=5)
+        for task in list(self._tasks):  # handshake pela metade ou broker que não responde
+            task.cancel()
+        if self._tasks:
+            await asyncio.wait(list(self._tasks), timeout=5)
 
 
 def _keepalive(conn: socket.socket) -> None:

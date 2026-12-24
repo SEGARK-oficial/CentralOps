@@ -22,7 +22,7 @@ def _all(data: bytes, max_message: int = 4096):
     KSC + b"\0" + NEXT + b"\0",
     KSC + b"\n\0" + NEXT + b"\n\0",
     b"%d %s%d %s" % (len(KSC), KSC, len(NEXT), NEXT),
-    KSC + b"\n" + b"%d %s" % (len(NEXT), NEXT),
+    b"%d %s" % (len(KSC), KSC) + NEXT + b"\n",
 ])
 def test_message_with_line_breaks_stays_whole(data):
     assert _all(data) == [KSC, NEXT]
@@ -37,8 +37,14 @@ def test_pri_inside_the_text_does_not_forge_a_message():
     assert _all(data + b"\n") == [data]
 
 
+@pytest.mark.parametrize("inner", [b"3 <malware> removidos", b"500 <14>1 - falso", b"999999999 <14>x", b"12"])
+def test_text_that_looks_like_a_length_does_not_swallow_the_next_events(inner):
+    first = b"<14>1 - deteccao\nObjetos:\n" + inner
+    assert _all(first + b"\nfim\n" + NEXT + b"\n") == [first + b"\nfim", NEXT]
+
+
 def test_result_does_not_depend_on_how_tcp_cuts_the_bytes():
-    parts = [KSC + b"\n", NEXT + b"\n", b"%d %s" % (len(KSC), KSC), b"<13>" + b"z" * 900 + b"\n", b"%d %s" % (len(NEXT), NEXT),
+    parts = [b"%d %s" % (len(KSC), KSC), KSC + b"\n", NEXT + b"\n", b"<13>" + b"z" * 900 + b"\n", b"%d %s" % (len(NEXT), NEXT),
              b"<13>fim\0", b"crua\n", b"900 <13>" + b"y" * 896]
     data = b"".join(parts)
     whole = Framer(300)

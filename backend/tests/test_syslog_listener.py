@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import os
+import socket
 import ssl
 
 import pytest
@@ -248,3 +249,67 @@ def test_forged_udp_origins_do_not_pile_up_in_memory():
     for i in range(5000):
         r.handle_line(b"<13>x", peer_ip=str(ipaddress.ip_address(3221225984 + i)), port=514, transport="udp")
     assert len(r._unknown_log_at) <= 1024
+
+
+def test_shutdown_during_a_write_loses_nothing(monkeypatch):
+    """O lote saiu da fila e o broker ainda não confirmou quando chega o SIGTERM."""
+    from backend.app.collectors.dataplane import raw
+
+    written, gate = [], asyncio.Event()
+
+    async def _slow(_integration, _stream, events):
+        await gate.wait()
+        written.extend(e["msg"] for e in events)
+        return len(events)
+
+    monkeypatch.setattr(raw, "produce_raw_async", _slow)
+    r = _receiver(_entry(1), _entry(2, cidr="192.0.2.7/32"))
+    r.batch_max = 2
+    r.handle_line(MSG + b"de outro", peer_ip="192.0.2.7", port=514, transport="udp")
+
+    async def scenario(listener):
+        _, writer = await asyncio.open_connection("127.0.0.1", listener.bound_port)
+        writer.write(MSG + b"a\0")
+        await _until(lambda: r.pending() == 0 and r.stats["accepted"] == 2)
+        asyncio.get_running_loop().call_later(0.2, gate.set)
+
+    _run(r, scenario)
+    assert sorted(written) == ["a", "de outro"]
+
+
+def test_cancelled_flush_puts_everything_back(monkeypatch):
+    from backend.app.collectors.dataplane import raw
+
+    async def _stuck(*_a):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(raw, "produce_raw_async", _stuck)
+    r = _receiver(_entry(1), _entry(2, cidr="192.0.2.7/32"))
+    for ip in ("127.0.0.1", "192.0.2.7"):
+        r.handle_line(MSG + b"x", peer_ip=ip, port=514, transport="udp")
+
+    async def _go():
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(r.flush(), 0.05)
+
+    asyncio.run(_go())
+    assert _got(r) == {1: ["x"], 2: ["x"]}
+
+
+def test_flood_of_refused_connections_does_not_stop_the_receiver():
+    r = _receiver()
+
+    async def scenario(listener):
+        loop, ticks, refused = asyncio.get_running_loop(), 0, []
+        original = listener._admit
+        listener._admit = lambda ip: refused.append(ticks) or original(ip)
+        socks = [socket.create_connection(("127.0.0.1", listener.bound_port)) for _ in range(60)]
+        deadline = loop.time() + 5
+        while len(refused) < 60 and loop.time() < deadline:
+            ticks += 1
+            await asyncio.sleep(0)
+        for s in socks:
+            s.close()
+        assert len(refused) == 60 and len(set(refused)) > 30  # intercalado com o resto do laço
+
+    _run(r, scenario)

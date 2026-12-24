@@ -1,6 +1,6 @@
 """Separa mensagens syslog de um fluxo TCP/TLS. Puro: bytes entram, mensagens saem.
 
-Dois enquadramentos da RFC 6587, decididos mensagem a mensagem:
+Dois enquadramentos da RFC 6587:
 
 * **octet-counting** (``<tamanho> <PRI>…``): lê exatamente o tamanho declarado;
 * **não-transparente**: a mensagem vai até o LF ou o NUL.
@@ -9,6 +9,10 @@ No segundo, nada na RFC diz o que fazer com quebra de linha DENTRO da mensagem, 
 descrição de evento (Kaspersky, Windows, stack trace) tem quebra de linha. Regra: se
 a mensagem começou com ``<PRI>``, a linha seguinte sem ``<PRI>`` é continuação dela.
 Fonte que não manda ``<PRI>`` continua com uma mensagem por linha.
+
+Conexão que começa com ``<PRI>`` sem tamanho fica no segundo até fechar. Senão, uma
+linha interna "500 <14>…" (nome de arquivo escolhido por um atacante, por exemplo)
+seria lida como cabeçalho e engoliria os eventos seguintes.
 
 O preço é só saber que a mensagem acabou quando a próxima começa. Por isso quem lê o
 socket chama ``flush`` depois de ``wait_s`` sem dados.
@@ -23,9 +27,9 @@ import re
 from typing import List, Optional
 
 _PRI_RE = re.compile(rb"<\d{1,3}>")
-_OCTET_RE = re.compile(rb"([1-9]\d{0,8}) (?=<)")
+_OCTET_RE = re.compile(rb"([1-9]\d{0,8}) (?=<\d{1,3}>)")
 #: Começo que ainda pode virar um cabeçalho de octet-counting quando chegar mais.
-_OCTET_PREFIX_RE = re.compile(rb"[1-9]\d{0,8} ?\Z")
+_OCTET_PREFIX_RE = re.compile(rb"[1-9]\d{0,8}( (<\d{0,3})?)?\Z")
 _BLANK_RE = re.compile(rb"[\r\n\t \0]+")
 _DELIM_RE = re.compile(rb"[\n\0]")
 
@@ -44,6 +48,7 @@ class Framer:
         #: Mensagens cortadas no teto.
         self.truncated = 0
         self._buf = bytearray()
+        self._octets: Optional[bool] = None  # a conexão usa octet-counting? None = não se sabe
         self._scan = 0  # até onde já se procurou separador
         self._pending: Optional[bytearray] = None  # começou com <PRI>, terminou em LF
         self._pending_cut = False
@@ -101,8 +106,9 @@ class Framer:
             if blank:
                 del buf[: blank.end()]
                 return True
-            head = _OCTET_RE.match(buf)
+            head = _OCTET_RE.match(buf) if self._octets is not False else None
             if head:
+                self._octets = True
                 self._emit_pending(out)
                 size = int(head.group(1))
                 del buf[: head.end()]
@@ -110,7 +116,7 @@ class Framer:
                 self._excess = size - self._need
                 self.truncated += self._excess > 0
                 return True
-            if _OCTET_PREFIX_RE.match(buf):
+            if self._octets is not False and _OCTET_PREFIX_RE.match(buf):
                 return False
         end = _DELIM_RE.search(buf, self._scan)
         if end is None:
@@ -134,6 +140,7 @@ class Framer:
 
     def _line(self, out: List[bytes], line: bytes, *, ends: bool) -> None:
         if _PRI_RE.match(line):
+            self._octets = bool(self._octets)
             self._emit_pending(out)
             self._pending = bytearray()
         elif self._pending is None:
