@@ -261,6 +261,118 @@ def _migration_txn():
         yield conn
 
 
+def _seed_rules_payload(rules):
+    """Mapping de fábrica no shape v2 (dict), ou ``None`` se o arquivo é inválido.
+
+    Mappings em disco podem estar em formato list (legado): wrap. Os blocos
+    TOP-LEVEL são todos preservados: listar só ``preprocess`` e ``rules`` já
+    descartou em silêncio o ``raw_reduction`` de 11 mappings, e a instalação nova
+    entregava payload inteiro a destinos com limite de tamanho (o Wazuh trunca acima
+    de ~64 KiB). É a mesma regressão corrigida em ``_normalize_rules_to_v2``.
+    """
+    if isinstance(rules, list):
+        return {"preprocess": [], "rules": rules}
+    if not isinstance(rules, dict):
+        return None
+    payload = {k: v for k, v in rules.items() if k not in ("preprocess", "rules")}
+    payload["preprocess"] = list(rules.get("preprocess") or [])
+    payload["rules"] = list(rules.get("rules") or [])
+    return payload
+
+
+_SEED_COMMIT = "Initial seed"
+_SEED_UPGRADE_COMMIT = "Mapping de fábrica atualizado"
+
+#: Mappings de fábrica cuja correção chega a instalações EXISTENTES. Lista explícita:
+#: trocar o mapping muda o evento entregue, e isso não pode vir de carona em qualquer
+#: ajuste de JSON. Os dois abaixo gravavam todo evento como Authentication/Logon.
+_SEED_UPGRADES = frozenset(
+    {("okta", "okta.system_log"), ("windows_event_log", "windows_event_log.security")}
+)
+
+
+def _upgrade_untouched_seed(
+    conn, definition_id: str, current_version_id: str, vendor: str, event_type: str, now
+) -> bool:
+    """Publica o mapping de fábrica atual como versão NOVA se ninguém mexeu no anterior.
+
+    "Ninguém mexeu" = toda versão da definição é da semeadura e a atual é a última.
+    Uma versão salva por alguém, ou um rollback, encerra a atualização automática. A
+    versão anterior continua lá para rollback, e a troca fica na auditoria do mapping.
+    """
+    import json
+
+    from ..collectors.normalize.defaults import load_default_rules
+    from . import mapping_audit
+
+    versions = conn.execute(
+        text(
+            "SELECT id, version_number, rules, author_user_id, commit_message "
+            "FROM mapping_versions WHERE definition_id = :d ORDER BY version_number"
+        ),
+        {"d": definition_id},
+    ).fetchall()
+    if not versions or versions[-1].id != current_version_id:
+        return False
+    if any(
+        v.author_user_id is not None
+        or v.commit_message not in (_SEED_COMMIT, _SEED_UPGRADE_COMMIT)
+        for v in versions
+    ):
+        return False
+    try:
+        payload = _seed_rules_payload(load_default_rules(vendor, event_type))
+        current = json.loads(versions[-1].rules)
+    except (FileNotFoundError, TypeError, ValueError):
+        return False
+    if payload is None or current == payload:
+        return False
+
+    version_id = str(uuid4())
+    conn.execute(
+        text(
+            "INSERT INTO mapping_versions (id, definition_id, version_number, rules, "
+            "author_user_id, commit_message, dsl_version, created_at) "
+            "VALUES (:id, :d, :n, :rules, NULL, :msg, 2, :now)"
+        ),
+        {
+            "id": version_id,
+            "d": definition_id,
+            "n": versions[-1].version_number + 1,
+            "rules": json.dumps(payload, separators=(",", ":")),
+            "msg": _SEED_UPGRADE_COMMIT,
+            "now": now,
+        },
+    )
+    conn.execute(
+        text(
+            "UPDATE mapping_definitions SET current_version_id = :v, updated_at = :now "
+            "WHERE id = :d"
+        ),
+        {"v": version_id, "d": definition_id, "now": now},
+    )
+    conn.execute(
+        text(
+            "INSERT INTO mapping_audit_log (id, mapping_definition_id, mapping_version_id, "
+            "action, username, diff, detail, created_at) "
+            "VALUES (:id, :d, :v, :action, 'system', :diff, :detail, :now)"
+        ),
+        {
+            "id": str(uuid4()),
+            "d": definition_id,
+            "v": version_id,
+            "action": mapping_audit.CREATE_VERSION,
+            "diff": json.dumps(
+                {"previous_current": current_version_id, "new_current": version_id}
+            ),
+            "detail": _SEED_UPGRADE_COMMIT,
+            "now": now,
+        },
+    )
+    logger.info("mapping de fábrica atualizado: %s/%s", vendor, event_type)
+    return True
+
+
 def _run_schema_init() -> None:
     """O DDL idempotente do schema (drop legado + create_all + migrações leves)."""
     # CRÍTICO: registra TODOS os models em ``Base.metadata`` antes do create_all.
@@ -1422,7 +1534,7 @@ def _run_lightweight_migrations() -> None:
                 ("wazuh", "wazuh.detection", 2004, "Wazuh — detections do Indexer (Detection Finding)"),
                 # Fontes push/ingest — mapeamento OCSF baseline seedado.
                 ("fortinet_fortigate", "fortinet_fortigate.traffic", 4001, "Fortinet FortiGate — traffic (Network Activity)"),
-                ("windows_event_log", "windows_event_log.security", 3002, "Windows Event Log/WEC — security (Authentication)"),
+                ("windows_event_log", "windows_event_log.security", 3002, "Windows Event Log/WEC — security (logon → Authentication; conta → Account Change; grupo → Group Management; processo, tarefa e log de auditoria nas próprias classes; demais → Base Event)"),
                 # Vendors com default em DEFAULT_MAPPING_FILES que ficaram FORA
                 # do catálogo de seed (gap jul/2026): a 1ª integração ia 100%
                 # p/ quarentena por missing_mapping, como no incidente wazuh.
@@ -1430,7 +1542,7 @@ def _run_lightweight_migrations() -> None:
                 ("crowdstrike", "crowdstrike.detection", 2004, "CrowdStrike Falcon — detections (Detection Finding)"),
                 ("entra_id", "entra_id.signin", 3002, "Microsoft Entra ID — sign-ins (Authentication)"),
                 ("entra_id", "entra_id.audit", 3001, "Microsoft Entra ID — directory audit (Account Change)"),
-                ("okta", "okta.system_log", 3002, "Okta — System Log (Authentication)"),
+                ("okta", "okta.system_log", 3002, "Okta — System Log (sessão → Authentication; conta/MFA → Account Change; grupo → Group Management; demais → API Activity)"),
                 ("aws_cloudtrail", "aws_cloudtrail.event", 6003, "AWS CloudTrail — management events (API Activity)"),
                 ("aws_cloudtrail_lookup", "aws_cloudtrail_lookup.event", 6003, "AWS CloudTrail pelo Event history, sem bucket — management events (API Activity)"),
                 ("aws_cloudwatch", "aws_cloudwatch.event", 0, "AWS CloudWatch Logs — log events de um log group (Base Event: transporte heterogêneo)"),
@@ -1520,39 +1632,8 @@ def _run_lightweight_migrations() -> None:
                         # com current=NULL e o pipeline manda em quarentena.
                         continue
 
-                    # Backend padroniza shape v2 (dict). Mappings default em
-                    # disco podem estar em formato list (legado): wrap.
-                    #
-                    # PRESERVA TODOS OS BLOCOS TOP-LEVEL. A versão anterior
-                    # reconstruía o dict com apenas ``preprocess`` e ``rules``,
-                    # descartando em silêncio o resto da DSL v2, e o que mais
-                    # dói é o ``raw_reduction``: 11 dos mappings default em
-                    # disco declaram poda de payload, e nenhuma delas chegava
-                    # ao banco. Instalação nova nascia sem redução nenhuma, o
-                    # operador não tinha como saber, e o produto entregava
-                    # payload inteiro para destinos com limite de tamanho (o
-                    # Wazuh trunca em silêncio acima de ~64 KiB).
-                    #
-                    # É a MESMA regressão que ``_normalize_rules_to_v2`` já
-                    # corrigiu no caminho de CRUD (ver o docstring dela em
-                    # routers/mappings.py). Lá foi consertado quando o
-                    # ``sophos.detection`` perdeu 3 specs em produção; aqui
-                    # ficou, porque é outro caminho e ninguém ligou os dois.
-                    #
-                    # Repassar as chaves desconhecidas em vez de listá-las
-                    # também torna isto forward-compatible com bloco novo da
-                    # DSL, sem precisar editar o seeder de novo.
-                    if isinstance(rules, list):
-                        rules_payload = {"preprocess": [], "rules": rules}
-                    elif isinstance(rules, dict):
-                        rules_payload = {
-                            k: v
-                            for k, v in rules.items()
-                            if k not in ("preprocess", "rules")
-                        }
-                        rules_payload["preprocess"] = list(rules.get("preprocess") or [])
-                        rules_payload["rules"] = list(rules.get("rules") or [])
-                    else:
+                    rules_payload = _seed_rules_payload(rules)
+                    if rules_payload is None:
                         continue
 
                     version_id = str(uuid4())
@@ -1577,7 +1658,7 @@ def _run_lightweight_migrations() -> None:
                             "def_id": definition_id,
                             "rules": _json.dumps(rules_payload, separators=(",", ":")),
                             "dsl_version": 2,
-                            "commit_msg": "Initial seed",
+                            "commit_msg": _SEED_COMMIT,
                             "now": now,
                         },
                     )
@@ -1588,6 +1669,10 @@ def _run_lightweight_migrations() -> None:
                             "WHERE id = :def_id"
                         ),
                         {"vid": version_id, "def_id": definition_id, "now": now},
+                    )
+                elif (vendor, event_type) in _SEED_UPGRADES:
+                    _upgrade_untouched_seed(
+                        conn, definition_id, current_version_id, vendor, event_type, now
                     )
 
         # ── DSL v2 only — coluna dsl_version + normalização de rules ──────

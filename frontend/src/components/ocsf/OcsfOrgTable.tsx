@@ -12,9 +12,9 @@ import { DataTable } from "@/components/ui/DataTable/DataTable"
 import type { DataTableSelection } from "@/components/ui/DataTable/DataTable"
 import { HelpTooltip } from "@/components/ui/HelpTooltip"
 import { Select } from "@/components/ui/Select/Select"
-import { formatDateTime, formatNumber, formatRelativeTime } from "@/lib/intl"
+import { formatDateTime, formatNumber, formatPercent, formatRelativeTime } from "@/lib/intl"
 import type { OcsfEnforcementMode, TableColumn } from "@/types"
-import { OCSF_MODES, actorLabel, validationQuarantineLink, type OcsfOrgRow } from "./ocsfModel"
+import { OCSF_MODES, actorLabel, rateOf, validationQuarantineLink, type OcsfOrgRow, type OcsfRate } from "./ocsfModel"
 
 /** Modo como TEXTO neutro (é configuração, não estado); matiz só em "Descartar". */
 export const OcsfModeText: React.FC<{ mode: OcsfEnforcementMode; className?: string }> = ({ mode, className }) => {
@@ -29,10 +29,36 @@ export const OcsfModeText: React.FC<{ mode: OcsfEnforcementMode; className?: str
   )
 }
 
+/** Taxa sobre os eventos verificados; "nenhum verificado" nunca vira 0%. */
+export const OcsfRateText: React.FC<{ rate: OcsfRate; testId?: string }> = ({ rate, testId }) => {
+  const { t } = useTranslation("ocsf")
+  if (rate.checked === 0) {
+    return (
+      <span className="text-text-secondary" data-testid={testId}>
+        {t("rate.noneChecked")}
+      </span>
+    )
+  }
+  const ratio = rate.invalid / rate.checked
+  // Um inválido em um milhão não pode aparecer como "0%".
+  const tiny = rate.invalid > 0 && ratio < 0.0001
+  const percent = tiny ? `< ${formatPercent(0.0001, 2)}` : formatPercent(ratio, 2)
+  return (
+    <span className="inline-flex flex-col" data-testid={testId}>
+      <span className={rate.invalid > 0 ? "font-medium text-danger-700" : "text-text"}>{percent}</span>
+      <span className="text-xs text-text-tertiary">
+        {t("rate.ofChecked", { invalid: formatNumber(rate.invalid), checked: formatNumber(rate.checked) })}
+      </span>
+    </span>
+  )
+}
+
 export interface OcsfOrgTableProps {
   rows: OcsfOrgRow[]
   validationEnabled: boolean
   windowHours: number
+  /** Janela da taxa de inválidos, em dias. */
+  rateDays: number
   drafts: ReadonlyMap<number, OcsfEnforcementMode>
   onDraftChange: (row: OcsfOrgRow, mode: OcsfEnforcementMode | null) => void
   onReview: (row: OcsfOrgRow) => void
@@ -52,6 +78,7 @@ export const OcsfOrgTable: React.FC<OcsfOrgTableProps> = ({
   rows,
   validationEnabled,
   windowHours,
+  rateDays,
   drafts,
   onDraftChange,
   onReview,
@@ -67,7 +94,7 @@ export const OcsfOrgTable: React.FC<OcsfOrgTableProps> = ({
   const { t } = useTranslation("ocsf")
   const modeOptions = OCSF_MODES.map((m) => ({ value: m, label: t(`modes.${m}`) }))
   const controlsDisabled = !validationEnabled
-  // Sem validação no servidor, a causa de "não medido" é ela — não o modo.
+  // Sem validação no servidor, a causa é ela, não o modo.
   const notMeasuredLabel = validationEnabled ? t("table.notMeasured") : t("table.notMeasuredValidationOff")
 
   const invalidCell = (row: OcsfOrgRow) => {
@@ -129,6 +156,18 @@ export const OcsfOrgTable: React.FC<OcsfOrgTableProps> = ({
       title: t("table.columns.integrations"),
       numeric: true,
       render: (value: number) => formatNumber(value),
+    },
+    {
+      key: "rate",
+      dataIndex: "rate",
+      numeric: true,
+      title: (
+        <span className="inline-flex items-center gap-1">
+          {t("table.columns.rate", { count: rateDays })}
+          <HelpTooltip label={t("table.columns.rate", { count: rateDays })} description={t("table.rateHelp", { count: rateDays })} />
+        </span>
+      ),
+      render: (_: unknown, row) => <OcsfRateText rate={row.rate} testId={`ocsf-rate-${row.id}`} />,
     },
     {
       key: "invalid",
@@ -233,6 +272,7 @@ export const OcsfOrgTable: React.FC<OcsfOrgTableProps> = ({
           <OrgIntegrations
             row={row}
             windowHours={windowHours}
+            rateDays={rateDays}
             canOpenQuarantine={canOpenQuarantine}
             notMeasuredLabel={notMeasuredLabel}
           />
@@ -245,9 +285,10 @@ export const OcsfOrgTable: React.FC<OcsfOrgTableProps> = ({
 const OrgIntegrations: React.FC<{
   row: OcsfOrgRow
   windowHours: number
+  rateDays: number
   canOpenQuarantine: boolean
   notMeasuredLabel: string
-}> = ({ row, windowHours, canOpenQuarantine, notMeasuredLabel }) => {
+}> = ({ row, windowHours, rateDays, canOpenQuarantine, notMeasuredLabel }) => {
   const { t } = useTranslation("ocsf")
   if (row.integrationItems.length === 0) {
     return <p className="px-2 py-2 text-sm text-text-secondary">{t("table.noIntegrations")}</p>
@@ -257,6 +298,8 @@ const OrgIntegrations: React.FC<{
       <thead>
         <tr className="text-left text-text-secondary">
           <th scope="col" className="py-1 pr-4 font-medium">{t("table.integrationColumn")}</th>
+          <th scope="col" className="py-1 pr-4 text-right font-medium">{t("table.columns.rate", { count: rateDays })}</th>
+          <th scope="col" className="py-1 pr-4 font-medium">{t("table.reasonsColumn")}</th>
           <th scope="col" className="py-1 pr-4 text-right font-medium">{t("table.columns.invalid", { hours: windowHours })}</th>
         </tr>
       </thead>
@@ -264,9 +307,20 @@ const OrgIntegrations: React.FC<{
         {row.integrationItems.map((it) => {
           const name = it.integration_name ?? `#${it.integration_id}`
           const count = it.invalid_quarantined_24h
+          const rate = rateOf(it)
           return (
             <tr key={it.integration_id} className="border-t border-border/60">
               <td className="py-1 pr-4 text-text">{name}</td>
+              <td className="py-1 pr-4 text-right tabular-nums">
+                <OcsfRateText rate={rate} testId={`ocsf-integration-rate-${it.integration_id}`} />
+              </td>
+              <td className="py-1 pr-4 text-text-secondary" data-testid={`ocsf-integration-reasons-${it.integration_id}`}>
+                {rate.reasons.length === 0
+                  ? "—"
+                  : rate.reasons
+                      .map(([reason, n]) => `${t(`reasons.${reason}`, { defaultValue: reason })} (${formatNumber(n)})`)
+                      .join(", ")}
+              </td>
               <td className="py-1 pr-4 text-right tabular-nums">
                 {!row.measured ? (
                   <span className="text-text-secondary">{notMeasuredLabel}</span>

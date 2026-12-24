@@ -64,6 +64,9 @@ ALLOWED_FIELDS = frozenset(
         "platform",
         "organization_id",
         "severity_id",
+        # Classe OCSF do evento (``normalized.class_uid``): 3002 Authentication, 2004
+        # Detection Finding… Projetada por ``event_labels``, não gravada no envelope.
+        "class_uid",
         "stream",
         "event_type",
         "integration_id",
@@ -259,8 +262,15 @@ def _without_raw(env: Mapping[str, Any]) -> Optional[dict]:
 
 
 def event_labels(envelope: Mapping[str, Any]) -> dict:
-    """Extract the routing label view (the ``_centralops`` namespace)."""
-    return dict(envelope.get("_centralops") or {})
+    """Extract the routing label view: the ``_centralops`` namespace plus
+    ``class_uid`` from the OCSF body. Reading it here covers every producer
+    (collection, reprocess, scheduled queries, in-flight detections) and leaves the
+    delivered envelope untouched."""
+    labels = dict(envelope.get("_centralops") or {})
+    normalized = envelope.get("normalized")
+    if isinstance(normalized, Mapping) and normalized.get("class_uid") is not None:
+        labels["class_uid"] = normalized["class_uid"]
+    return labels
 
 
 def _envelope_bytes(envelope: Any) -> int:

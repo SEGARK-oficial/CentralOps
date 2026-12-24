@@ -84,10 +84,10 @@ services:
       # Todos os defaults abaixo REPETEM o default do código, então subir a stack
       # sem `.env` produz exatamente o comportamento de antes deste bloco.
       #
-      # ADR-0012 — validação OCSF. Nasce desligada. `tag_and_pass` marca e deixa
-      # passar; `quarantine`/`drop` retêm. Não ligue enforcement sem antes medir
-      # o volume de inválidos.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      # ADR-0012 — validação OCSF. Nasce ligada em `tag_and_pass`: mede e marca,
+      # não retém nada. `quarantine`/`fail_closed` retêm: antes de ligar, veja a
+      # taxa de inválidos em Governança OCSF.
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       # ADR-0015 — detecção em voo. O teto é por CICLO e o corte é por
       # `eval_priority DESC, id ASC`: acima dele a regra fica verde na lista e
@@ -611,10 +611,10 @@ services:
       # Todos os defaults abaixo REPETEM o default do código, então subir a stack
       # sem `.env` produz exatamente o comportamento de antes deste bloco.
       #
-      # ADR-0012 — validação OCSF. Nasce desligada. `tag_and_pass` marca e deixa
-      # passar; `quarantine`/`drop` retêm. Não ligue enforcement sem antes medir
-      # o volume de inválidos.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      # ADR-0012 — validação OCSF. Nasce ligada em `tag_and_pass`: mede e marca,
+      # não retém nada. `quarantine`/`fail_closed` retêm: antes de ligar, veja a
+      # taxa de inválidos em Governança OCSF.
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       # ADR-0015 — detecção em voo. O teto é por CICLO e o corte é por
       # `eval_priority DESC, id ASC`: acima dele a regra fica verde na lista e
@@ -809,10 +809,10 @@ services:
       # Todos os defaults abaixo REPETEM o default do código, então subir a stack
       # sem `.env` produz exatamente o comportamento de antes deste bloco.
       #
-      # ADR-0012 — validação OCSF. Nasce desligada. `tag_and_pass` marca e deixa
-      # passar; `quarantine`/`drop` retêm. Não ligue enforcement sem antes medir
-      # o volume de inválidos.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      # ADR-0012 — validação OCSF. Nasce ligada em `tag_and_pass`: mede e marca,
+      # não retém nada. `quarantine`/`fail_closed` retêm: antes de ligar, veja a
+      # taxa de inválidos em Governança OCSF.
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       # ADR-0015 — detecção em voo. O teto é por CICLO e o corte é por
       # `eval_priority DESC, id ASC`: acima dele a regra fica verde na lista e
@@ -953,10 +953,10 @@ services:
       # Todos os defaults abaixo REPETEM o default do código, então subir a stack
       # sem `.env` produz exatamente o comportamento de antes deste bloco.
       #
-      # ADR-0012 — validação OCSF. Nasce desligada. `tag_and_pass` marca e deixa
-      # passar; `quarantine`/`drop` retêm. Não ligue enforcement sem antes medir
-      # o volume de inválidos.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      # ADR-0012 — validação OCSF. Nasce ligada em `tag_and_pass`: mede e marca,
+      # não retém nada. `quarantine`/`fail_closed` retêm: antes de ligar, veja a
+      # taxa de inválidos em Governança OCSF.
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       # ADR-0015 — detecção em voo. O teto é por CICLO e o corte é por
       # `eval_priority DESC, id ASC`: acima dele a regra fica verde na lista e
@@ -1114,10 +1114,10 @@ services:
       # Todos os defaults abaixo REPETEM o default do código, então subir a stack
       # sem `.env` produz exatamente o comportamento de antes deste bloco.
       #
-      # ADR-0012 — validação OCSF. Nasce desligada. `tag_and_pass` marca e deixa
-      # passar; `quarantine`/`drop` retêm. Não ligue enforcement sem antes medir
-      # o volume de inválidos.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      # ADR-0012 — validação OCSF. Nasce ligada em `tag_and_pass`: mede e marca,
+      # não retém nada. `quarantine`/`fail_closed` retêm: antes de ligar, veja a
+      # taxa de inválidos em Governança OCSF.
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       # ADR-0015 — detecção em voo. O teto é por CICLO e o corte é por
       # `eval_priority DESC, id ASC`: acima dele a regra fica verde na lista e
@@ -1271,10 +1271,10 @@ services:
       # Todos os defaults abaixo REPETEM o default do código, então subir a stack
       # sem `.env` produz exatamente o comportamento de antes deste bloco.
       #
-      # ADR-0012 — validação OCSF. Nasce desligada. `tag_and_pass` marca e deixa
-      # passar; `quarantine`/`drop` retêm. Não ligue enforcement sem antes medir
-      # o volume de inválidos.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      # ADR-0012 — validação OCSF. Nasce ligada em `tag_and_pass`: mede e marca,
+      # não retém nada. `quarantine`/`fail_closed` retêm: antes de ligar, veja a
+      # taxa de inválidos em Governança OCSF.
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       # ADR-0015 — detecção em voo. O teto é por CICLO e o corte é por
       # `eval_priority DESC, id ASC`: acima dele a regra fica verde na lista e
@@ -1423,10 +1423,10 @@ services:
       # Todos os defaults abaixo REPETEM o default do código, então subir a stack
       # sem `.env` produz exatamente o comportamento de antes deste bloco.
       #
-      # ADR-0012 — validação OCSF. Nasce desligada. `tag_and_pass` marca e deixa
-      # passar; `quarantine`/`drop` retêm. Não ligue enforcement sem antes medir
-      # o volume de inválidos.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      # ADR-0012 — validação OCSF. Nasce ligada em `tag_and_pass`: mede e marca,
+      # não retém nada. `quarantine`/`fail_closed` retêm: antes de ligar, veja a
+      # taxa de inválidos em Governança OCSF.
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       # ADR-0015 — detecção em voo. O teto é por CICLO e o corte é por
       # `eval_priority DESC, id ASC`: acima dele a regra fica verde na lista e
@@ -1573,10 +1573,10 @@ services:
       # Todos os defaults abaixo REPETEM o default do código, então subir a stack
       # sem `.env` produz exatamente o comportamento de antes deste bloco.
       #
-      # ADR-0012 — validação OCSF. Nasce desligada. `tag_and_pass` marca e deixa
-      # passar; `quarantine`/`drop` retêm. Não ligue enforcement sem antes medir
-      # o volume de inválidos.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      # ADR-0012 — validação OCSF. Nasce ligada em `tag_and_pass`: mede e marca,
+      # não retém nada. `quarantine`/`fail_closed` retêm: antes de ligar, veja a
+      # taxa de inválidos em Governança OCSF.
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       # ADR-0015 — detecção em voo. O teto é por CICLO e o corte é por
       # `eval_priority DESC, id ASC`: acima dele a regra fica verde na lista e
@@ -1702,7 +1702,7 @@ services:
       # não está aqui não chega ao processo — e declarar em uns e não em outros
       # faz API e workers lerem valores diferentes em silêncio). O receptor não
       # avalia OCSF nem regras em voo, mas importa os módulos que leem as flags.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       - INFLIGHT_MAX_RULES_PER_CYCLE=${INFLIGHT_MAX_RULES_PER_CYCLE:-50}
       - INFLIGHT_MAX_WHERE_CLAUSES=${INFLIGHT_MAX_WHERE_CLAUSES:-10}
@@ -1818,10 +1818,10 @@ services:
       # Todos os defaults abaixo REPETEM o default do código, então subir a stack
       # sem `.env` produz exatamente o comportamento de antes deste bloco.
       #
-      # ADR-0012 — validação OCSF. Nasce desligada. `tag_and_pass` marca e deixa
-      # passar; `quarantine`/`drop` retêm. Não ligue enforcement sem antes medir
-      # o volume de inválidos.
-      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-false}
+      # ADR-0012 — validação OCSF. Nasce ligada em `tag_and_pass`: mede e marca,
+      # não retém nada. `quarantine`/`fail_closed` retêm: antes de ligar, veja a
+      # taxa de inválidos em Governança OCSF.
+      - OCSF_VALIDATION_ENABLED=${OCSF_VALIDATION_ENABLED:-true}
       - OCSF_DEFAULT_ENFORCEMENT=${OCSF_DEFAULT_ENFORCEMENT:-tag_and_pass}
       # ADR-0015 — detecção em voo. O teto é por CICLO e o corte é por
       # `eval_priority DESC, id ASC`: acima dele a regra fica verde na lista e

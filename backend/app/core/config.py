@@ -712,13 +712,13 @@ class Settings(BaseSettings):
             raise ValueError("QUARANTINE_RAW_MAX_BYTES deve ser >= 4096 (4 KiB)")
         return value
 
-    # ── Validação OCSF — forward-looking, default-OFF (à la OTEL_ENABLED) ──
-    # OFF ⇒ o hook em pipeline.py é um no-op de custo zero (fail-open, comportamento
-    # atual). ON ⇒ o structural gate (tier-1, ~µs, puro-Python) valida class_uid/
-    # category/severity/type_uid/activity_id contra o manifest OCSF vendorado, emite
-    # métricas de conformidade e ETIQUETA o envelope. A AÇÃO em evento inválido é
-    # decidida pela política por-org, com fallback no default global abaixo.
-    OCSF_VALIDATION_ENABLED: bool = False
+    # ── Validação OCSF ─────────────────────────────────────────────────────
+    # ON (default): o structural gate (tier-1, ~µs, puro-Python) valida identidade,
+    # enums, ``time`` e tipos básicos contra o manifest OCSF vendorado, conta o
+    # veredito por integração (tela Governança OCSF) e ETIQUETA o envelope. A AÇÃO
+    # em evento inválido é da política por-org, com fallback no default global
+    # abaixo, que NÃO retém nada. OFF é o kill-switch: hook no-op, nada é medido.
+    OCSF_VALIDATION_ENABLED: bool = True
     # Gate estrutural para o que a PRÓPRIA CentralOps produz (1006 da scheduled
     # query, 2004 do achado e da detecção em voo), aplicado em
     # ``_enqueue_dispatch`` — o funil por onde todo produtor interno passa e
@@ -732,9 +732,7 @@ class Settings(BaseSettings):
     OCSF_VALIDATE_INTERNAL_PRODUCERS: bool = True
     # Default GLOBAL de enforcement quando a org não tem linha em
     # ``organization_ocsf_policy``: tag_and_pass | quarantine | fail_closed.
-    # Default SEGURO = tag_and_pass (nada é descartado). Vira ``quarantine`` na GA;
-    # orgs existentes são backfilladas em tag_and_pass, então o flip não
-    # as afeta. Validado no boot contra ocsf_policy.ENFORCEMENT_MODES (um teste garante).
+    # Default SEGURO = tag_and_pass (nada é descartado). Validado no boot contra ocsf_policy.ENFORCEMENT_MODES (um teste garante).
     OCSF_DEFAULT_ENFORCEMENT: str = "tag_and_pass"
     # Teto de ESCRITAS de validate-quarentena por ciclo de coleta: sob um
     # mapping regredido (100% inválido) evita amplificação de escrita no DB. Acima do

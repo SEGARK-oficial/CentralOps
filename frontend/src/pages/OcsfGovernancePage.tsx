@@ -6,8 +6,8 @@
  * sabendo o que mudou, para quem e por quem.
  *
  * Uma tabela por organização (evidência + decisão na mesma linha), mudança só
- * por rascunho + revisão, "Voltar ao padrão global", lote e "Não medido neste
- * modo" no lugar de um zero que não é medição.
+ * por rascunho + revisão, "Voltar ao padrão global", lote, e a taxa de inválidos
+ * medida em qualquer modo, inclusive antes de reter o primeiro evento.
  */
 import type React from "react"
 import { useCallback, useMemo, useState } from "react"
@@ -22,7 +22,7 @@ import { LoadingSpinner } from "@/components/ui/LoadingSpinner/LoadingSpinner"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { PageHeader } from "@/components/ui/PageHeader/PageHeader"
 import { OcsfOrgTable } from "@/components/ocsf/OcsfOrgTable"
-import { DEFAULT_WINDOW_HOURS, buildOrgRows, type OcsfOrgRow } from "@/components/ocsf/ocsfModel"
+import { DEFAULT_RATE_DAYS, DEFAULT_WINDOW_HOURS, buildOrgRows, type OcsfOrgRow } from "@/components/ocsf/ocsfModel"
 import { useOcsfBulkActions } from "@/components/ocsf/useOcsfBulkActions"
 import { useOcsfPolicyActions } from "@/components/ocsf/useOcsfPolicyActions"
 import { useAsyncResource } from "@/hooks/useAsyncResource"
@@ -54,6 +54,7 @@ export const OcsfGovernancePage: React.FC = () => {
   const validationEnabled = comp?.validation_enabled ?? true
   const globalDefault: OcsfEnforcementMode = comp?.global_default ?? "tag_and_pass"
   const windowHours = comp?.window_hours ?? DEFAULT_WINDOW_HOURS
+  const rateDays = comp?.days ?? DEFAULT_RATE_DAYS
 
   const rows = useMemo(() => buildOrgRows(policies.data ?? [], comp), [comp, policies.data])
   const rowsById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows])
@@ -70,7 +71,7 @@ export const OcsfGovernancePage: React.FC = () => {
   }, [])
   const clearDraft = useCallback((orgId: number) => setDraft(orgId, null), [setDraft])
 
-  const single = useOcsfPolicyActions({ globalDefault, windowHours, onSaved: refreshAll, clearDraft })
+  const single = useOcsfPolicyActions({ globalDefault, windowHours, rateDays, onSaved: refreshAll, clearDraft })
 
   // ── Linhas expandidas ─────────────────────────────────────────────────────
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
@@ -196,6 +197,7 @@ export const OcsfGovernancePage: React.FC = () => {
                   rows={rows}
                   validationEnabled={validationEnabled}
                   windowHours={windowHours}
+                  rateDays={rateDays}
                   drafts={drafts}
                   onDraftChange={(row, mode) => setDraft(row.id, mode)}
                   onReview={(row) => {

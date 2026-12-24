@@ -187,6 +187,11 @@ class CompiledRule:
     # ``value_map`` ou não tem ``default`` (nesse caso o MISS mantém o
     # passthrough legado e a distinção é irrelevante).
     value_map_probe: Optional[Mapping[Any, Any]] = None
+    # Chaves texto de ``value_map`` já em minúsculas → valor. ``apply_value_map``
+    # percorre o mapa inteiro a cada evento para comparar sem caixa; num mapa por
+    # código de evento (dezenas de chaves, várias regras) isso domina o custo.
+    # Mesma semântica: na colisão de caixa vence a primeira chave declarada.
+    value_map_index: Optional[Mapping[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -318,6 +323,13 @@ def _compile_single_rule(
     if value_map is not None and "default" in rule:
         value_map_probe = {k: (_VALUE_MAP_HIT, v) for k, v in value_map.items()}
 
+    value_map_index: Optional[Dict[str, Any]] = None
+    if value_map is not None:
+        value_map_index = {}
+        for map_key, map_value in value_map.items():
+            if isinstance(map_key, str):
+                value_map_index.setdefault(map_key.lower(), map_value)
+
     # ── fallback_source ─────────────────────────────────────
     raw_fallbacks = rule.get("fallback_source")
     fallback_compiled: tuple[ParsedResult, ...] = ()
@@ -428,6 +440,7 @@ def _compile_single_rule(
         expected_always_default=raw_ead,
         default_from=default_from,
         value_map_probe=value_map_probe,
+        value_map_index=value_map_index,
     )
 
 
@@ -948,7 +961,13 @@ def apply_compiled(
                 # O ``default`` entra aqui já "pronto": não passa por pre_cast
                 # (fase anterior) nem pelo próprio value_map — só por type_cast
                 # logo abaixo. Mesmo contrato do default-por-source-None.
-                if rule.value_map_probe is not None and not used_ingest_fallback:
+                if isinstance(value, str) and rule.value_map_index is not None:
+                    mapped = rule.value_map_index.get(value.lower(), _MISSING)
+                    if mapped is not _MISSING:
+                        value = mapped
+                    elif rule.value_map_probe is not None:
+                        value = rule.default  # MISS — drift de enum
+                elif rule.value_map_probe is not None and not used_ingest_fallback:
                     probed = apply_value_map(value, rule.value_map_probe)
                     # len==2 guard: no MISS o operador devolve o valor cru, que
                     # pode ser uma tupla qualquer (inclusive vazia).

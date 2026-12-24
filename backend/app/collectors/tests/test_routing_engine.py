@@ -801,3 +801,24 @@ def test_loop_set_does_not_affect_non_wazuh_source():
     assert len(res.sub_batches.get(loop_id, [])) == 1
     assert res.routed == 1
     assert res.loop_blocked == 0
+
+
+# ── class_uid: a classe OCSF vem do corpo normalizado ──────────────────
+
+
+def test_routes_by_ocsf_class_without_touching_the_envelope():
+    auth = _ev(vendor="okta") | {"normalized": {"class_uid": 3002}}
+    base = _ev(vendor="windows") | {"normalized": {"class_uid": 0}}
+    bare = _ev(vendor="custom")
+    cond = {"class_uid": {"in": [3001, 3002]}}
+    validate_condition(cond)
+    routes = [
+        _route("identidade", priority=1, condition=cond, dests=["siem"]),
+        _route("resto", priority=2, dests=["lago"]),
+    ]
+    got = [evaluate_event(event_labels(e), order_routes(routes)).destinations for e in (auth, base, bare)]
+    assert [sorted(d) for d in got] == [["siem"], ["lago"], ["lago"]]
+    # Base Event é 0: um valor, não ausência.
+    assert matches({"class_uid": {"exists": True}}, event_labels(base))
+    assert not matches({"class_uid": {"exists": True}}, event_labels(bare))
+    assert "class_uid" not in auth["_centralops"]

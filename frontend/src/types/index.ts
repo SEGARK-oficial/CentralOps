@@ -1661,6 +1661,7 @@ export interface Mapping {
 export type KnownTypeCast =
   | "dedup"
   | "epoch_to_iso"
+  | "hex_to_int"
   | "iso_to_epoch"
   | "lowercase"
   | "mitre_ids_to_ocsf"
@@ -3318,6 +3319,11 @@ export interface OcsfComplianceItem {
   organization_name?: string | null
   /** `true` só quando a contagem é medição (validação ligada E modo `quarantine`). */
   measured?: boolean
+  /** Eventos verificados e inválidos na janela `days`, em qualquer modo. */
+  checked?: number
+  invalid?: number
+  /** Motivo → eventos (sem os válidos). Enum fechado do validador. */
+  reasons?: Record<string, number>
 }
 
 /** Agregado por organização (`group_by=organization`). */
@@ -3329,6 +3335,9 @@ export interface OcsfComplianceOrgItem {
   measured: boolean
   integrations: number
   invalid_quarantined_24h: number
+  checked?: number
+  invalid?: number
+  reasons?: Record<string, number>
 }
 
 export interface OcsfCompliance {
@@ -3339,6 +3348,8 @@ export interface OcsfCompliance {
   generated_at?: string
   /** Janela das contagens, em horas. */
   window_hours?: number
+  /** Janela de `checked`/`invalid`/`reasons`, em dias UTC. */
+  days?: number
   organizations?: OcsfComplianceOrgItem[] | null
 }
 
