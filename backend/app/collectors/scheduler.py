@@ -205,6 +205,30 @@ def _register_integration_in_beat_unsafe(integration_id: int) -> None:
         )
 
 
+def remove_stream_entries(platform: str, streams: list[str], integration_ids: list[int]) -> None:
+    """Tira do RedBeat streams que deixaram de existir na definição da plataforma.
+
+    ``deregister`` varre os streams ATUAIS do registry, então não alcança estes. Falha
+    de Redis só loga: a entrada que sobrar dispara para um stream não registrado."""
+    if not streams or not integration_ids:
+        return
+    try:
+        from redbeat import RedBeatSchedulerEntry
+
+        from .celery_app import celery_app  # lazy: evita circular import
+
+        prefix = celery_app.conf.redbeat_key_prefix
+        for integration_id in integration_ids:
+            for stream in streams:
+                key = f"{prefix}{_make_entry_key(integration_id, f'{platform}-{stream}')}"
+                try:
+                    RedBeatSchedulerEntry.from_key(key, app=celery_app).delete()
+                except KeyError:
+                    continue
+    except Exception:  # noqa: BLE001
+        logger.error("scheduler: falha ao remover streams %s de %s", streams, platform, exc_info=True)
+
+
 def deregister_integration_from_beat(integration_id: int) -> None:
     """Remove todas as entries RedBeat da integração.
 

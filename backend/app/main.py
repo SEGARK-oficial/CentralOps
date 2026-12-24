@@ -29,8 +29,8 @@ from .routers import (
     api_tokens, auth, aws_collector_identity, backfill, collector_config, collectors, config_bundle,
     dashboard, destinations, detections, drift, emails, enrichment, enrichment_config, health, history, identity_config,
     ingest, integration_daily_counts, integrations, internal, iris, mappings, mcp_config, ocsf, organizations, pipeline_health, providers,
-    quarantine, queries, results, routes, scheduled_queries,
-    service_accounts, sso,
+    quarantine, queries, rest_connectors, results, routes, scheduled_queries,
+    service_accounts, source_catalog, sso,
     syslog_sources,
 )
 from .services.audit import AuditService
@@ -491,6 +491,8 @@ app.add_route(MCP_ENDPOINT_PATH, McpGateway(app), methods=["GET", "POST", "DELET
 app.include_router(mcp_config.router, prefix="/api", dependencies=protected_api)
 app.include_router(aws_collector_identity.router, prefix="/api", dependencies=protected_api)
 app.include_router(providers.router, prefix="/api", dependencies=protected_api)
+app.include_router(rest_connectors.router, prefix="/api", dependencies=protected_api)
+app.include_router(source_catalog.router, prefix="/api", dependencies=protected_api)
 app.include_router(mappings.router, prefix="/api", dependencies=protected_api)
 app.include_router(quarantine.router, prefix="/api", dependencies=protected_api)
 app.include_router(drift.router, prefix="/api", dependencies=protected_api)

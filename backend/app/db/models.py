@@ -1769,6 +1769,30 @@ class DestinationAuditLog(Base):
 # ── Normalization subsystem ───────────
 
 
+class RestConnector(Base):
+    """Conector REST declarativo: uma plataforma de coleta descrita em JSON.
+
+    Global, como as definições de mapping. Vira a plataforma ``rest_<slug>``
+    (``collectors/vendors/rest_declarative.py``). ``spec`` segue
+    ``collectors/rest_spec.ConnectorSpec`` e nunca guarda credencial: ela é da
+    integração. ``revision`` sobe a cada edição e é a trava contra gravação cruzada."""
+
+    __tablename__ = "rest_connectors"
+
+    id = Column(Integer, primary_key=True)
+    slug = Column(String(48), nullable=False, unique=True)
+    display_name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    docs_url = Column(String(500), nullable=True)
+    spec = Column(Text, nullable=False)
+    revision = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_by_user_id = Column(
+        Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class MappingDefinition(Base):
     """Catálogo de mappings — uma linha por (vendor, event_type).
 
