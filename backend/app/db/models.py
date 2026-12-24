@@ -467,6 +467,27 @@ class IntegrationDailyCount(Base):
     updated_at = Column(DateTime, nullable=False)
 
 
+class IntegrationOcsfDailyCount(Base):
+    """Veredito da validação OCSF por integração, dia UTC e motivo.
+
+    ``reason`` é o enum fechado ``validator.OCSF_REASONS`` (``ok`` = válido), então
+    são poucas linhas por integração e dia. Gravada por ``collectors/daily_counts.py``
+    e lida por ``GET /ocsf/compliance``. Independe do modo de enforcement: é a única
+    medida de inválidos em ``tag_and_pass`` e ``fail_closed``."""
+
+    __tablename__ = "integration_ocsf_daily_counts"
+
+    integration_id = Column(
+        Integer,
+        ForeignKey("integrations.id", ondelete="CASCADE"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    day = Column(Date, primary_key=True, index=True)
+    reason = Column(String(32), primary_key=True)
+    events = Column(BigInteger, nullable=False)
+
+
 class CollectionState(Base):
     """Cursor/checkpoint por (integration, stream) para coleta incremental.
 

@@ -68,7 +68,8 @@ def _valid_authn() -> dict:
     # Authentication (3002) / Logon (1) / type 300201 / medium severity
     return {
         "class_uid": 3002, "category_uid": 3, "activity_id": 1,
-        "type_uid": 300201, "severity_id": 3, "user": {"name": "alice"},
+        "type_uid": 300201, "severity_id": 3, "time": 1_782_079_200_000,
+        "user": {"name": "alice"},
     }
 
 
@@ -170,6 +171,39 @@ def test_gate_is_type_safe_never_crashes(field, badvalue, reason) -> None:
     assert not r.valid and r.reason == reason
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [None, True, "ontem", "1782079200000", 1_782_079_200.5,
+     1_782_079_200,              # segundos
+     1_782_079_200_000_000,      # microssegundos
+     1_782_079_200_000_000_000,  # nanossegundos
+     0, -1, [1], {}],
+)
+def test_gate_time_must_be_epoch_millis(bad) -> None:
+    r = V.validate_normalized(_valid_authn() | {"time": bad})
+    assert not r.valid and r.in_scope and r.reason == V.REASON_BAD_TIME
+
+
+def test_gate_time_is_mandatory() -> None:
+    ev = _valid_authn()
+    del ev["time"]
+    assert V.validate_normalized(ev).reason == V.REASON_BAD_TIME
+
+
+@pytest.mark.parametrize(
+    "field,bad",
+    [("src_endpoint", "203.0.113.7"), ("user", 123), ("actor", ["x"]), ("metadata", "1.8.0"),
+     ("process", True), ("observables", {"name": "x"}), ("observables", "x"),
+     ("vulnerabilities", {}), ("message", {"a": 1}), ("status", 1)],
+)
+def test_gate_basic_types(field, bad) -> None:
+    r = V.validate_normalized(_valid_authn() | {field: bad})
+    assert not r.valid and r.reason == V.REASON_BAD_TYPE
+    # O engine CML grava null em campo opcional: ausente, não erro de tipo.
+    if field != "user":
+        assert V.validate_normalized(_valid_authn() | {field: None}).valid
+
+
 def test_bool_is_not_a_valid_ocsf_int() -> None:
     # bool is an int subclass; True must NOT satisfy severity_id==1 silently.
     r = V.validate_normalized(
@@ -266,6 +300,7 @@ def test_no_default_mapping_is_structurally_invalid(vendor: str, event_type: str
         # severity_id is 'src'-mapped on some vendors (resolved at runtime); inject a
         # valid runtime value so the test isolates the IDENTITY invariants.
         ident.setdefault("severity_id", 1)
+        ident.setdefault("time", 1_782_079_200_000)  # idem: vem do evento
         r = V.validate_normalized(ident)
         assert r.valid, f"{vendor}/{event_type} ramo {nome} → {r.reason} (identity {ident})"
 

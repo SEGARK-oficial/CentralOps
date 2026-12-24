@@ -31,9 +31,10 @@ from ..db import models
 ROOTS: Tuple[str, ...] = tuple(ENVELOPE_ROOTS)
 
 #: ``_centralops.<label>`` para cada rótulo que o roteamento aceita em condição.
-#: Ordenado para a resposta ser estável.
+#: Ordenado para a resposta ser estável. ``class_uid`` fica fora: o roteamento o
+#: projeta de ``normalized.class_uid`` e ele não existe sob ``_centralops``.
 ENVELOPE_LABEL_PATHS: Tuple[str, ...] = tuple(
-    sorted(f"_centralops.{label}" for label in _ROUTING_LABELS)
+    sorted(f"_centralops.{label}" for label in _ROUTING_LABELS if label != "class_uid")
 )
 
 

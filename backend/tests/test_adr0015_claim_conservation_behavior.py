@@ -202,6 +202,8 @@ def harness(monkeypatch):
     monkeypatch.setattr(pipeline, "DomainLimiter", lambda *a, **k: None)
     monkeypatch.setattr(pipeline, "_aiohttp_session", _null_session)
     monkeypatch.setattr(pipeline, "default_engine", _FakeEngine())
+    # O envelope do dublê não tem corpo OCSF para validar.
+    monkeypatch.setattr(pipeline.settings, "OCSF_VALIDATION_ENABLED", False)
     monkeypatch.setattr(
         pipeline, "build_envelope",
         lambda raw, out, ctx, vendor_msg_id=None: {

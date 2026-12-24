@@ -114,11 +114,37 @@ describe("OcsfGovernancePage — leitura", () => {
     expect(screen.getByTestId("ocsf-data-time")).toHaveTextContent(/^Dados de /)
   })
 
-  it("mostra 'Não medido neste modo' em vez de 0 fora do modo quarentena", async () => {
+  it("mostra a taxa de inválidos em qualquer modo, com os motivos por integração", async () => {
+    const [okta, ...rest] = [compliance.items[0], ...compliance.items.slice(1)]
+    mockedApi.getOcsfCompliance.mockResolvedValue({
+      ...compliance,
+      days: 7,
+      items: [{ ...okta, checked: 2000, invalid: 30, reasons: { bad_time: 25, bad_severity_id: 5 } }, ...rest],
+      organizations: compliance.organizations!.map((o) => {
+        if (o.organization_id === 10) return { ...o, checked: 2000, invalid: 30, reasons: { bad_time: 25, bad_severity_id: 5 } }
+        if (o.organization_id === 20) return { ...o, checked: 1_000_000, invalid: 1, reasons: { bad_type: 1 } }
+        return o
+      }),
+    })
     renderPage()
     await screen.findByText("Org Beta")
-    expect(screen.getByTestId("ocsf-not-measured-10")).toHaveTextContent("Não medido neste modo")
-    expect(screen.getByTestId("ocsf-not-measured-30")).toHaveTextContent("Não medido neste modo")
+    // tag_and_pass: antes era "não medido"; agora a taxa está lá e ordena a tabela.
+    expect(screen.getByTestId("ocsf-rate-10")).toHaveTextContent(/1,50?\s?%.*30 de 2\.000/)
+    expect(screen.getByTestId("ocsf-rate-20")).toHaveTextContent(/< 0,01\s?%/)
+    expect(screen.getByTestId("ocsf-rate-30")).toHaveTextContent("Nenhum evento verificado")
+    expect(screen.getAllByText(/^Org (Alpha|Beta|Gamma)$/).map((el) => el.textContent)).toEqual(["Org Alpha", "Org Beta", "Org Gamma"])
+
+    fireEvent.click(screen.getByRole("button", { name: "Integrações de Org Alpha" }))
+    expect(await screen.findByTestId("ocsf-integration-reasons-1")).toHaveTextContent(
+      "Horário ausente ou inválido (25), Severidade inválida (5)",
+    )
+  })
+
+  it("diz que o modo não usa quarentena em vez de mostrar 0", async () => {
+    renderPage()
+    await screen.findByText("Org Beta")
+    expect(screen.getByTestId("ocsf-not-measured-10")).toHaveTextContent("Este modo não usa quarentena")
+    expect(screen.getByTestId("ocsf-not-measured-30")).toHaveTextContent("Este modo não usa quarentena")
     expect(screen.getByTestId("ocsf-invalid-20")).toHaveTextContent("7")
   })
 
@@ -185,7 +211,7 @@ describe("OcsfGovernancePage — mudança de modo", () => {
       "Org Alpha: Etiquetar e passar (padrão global) → Quarentena",
     )
     expect(within(dialog).getByTestId("ocsf-review-next-hint")).toHaveTextContent("Envia à quarentena (recuperável)")
-    expect(within(dialog).getByTestId("ocsf-review-evidence")).toHaveTextContent("Inválidos: não medido no modo atual · 1 integração")
+    expect(within(dialog).getByTestId("ocsf-review-evidence")).toHaveTextContent("Nenhum evento verificado em 7 dias · 1 integração")
 
     fireEvent.click(screen.getByTestId("ocsf-review-dialog-confirm"))
     await waitFor(() => expect(mockedApi.setOcsfPolicy).toHaveBeenCalledWith(10, "quarantine"))

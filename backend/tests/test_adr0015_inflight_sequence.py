@@ -318,7 +318,7 @@ def test_detection_event_carries_one_pointer_per_leg() -> None:
             ],
         },
     )
-    envelope = runtime_mod._build_detection_event(emit, organization_id=7, now_ms=3_000)
+    envelope = runtime_mod._build_detection_event(emit, organization_id=7, now_ms=1_782_079_200_000)
     n = envelope["normalized"]
     assert n["class_uid"] == 2004
     assert "Sequência em voo" in n["message"] and "2 perna(s)" in n["message"]

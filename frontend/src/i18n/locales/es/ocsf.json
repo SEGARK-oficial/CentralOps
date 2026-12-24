@@ -22,7 +22,7 @@
   },
   "validationDisabled": {
     "title": "La validación OCSF está desactivada",
-    "body": "Ningún evento se valida: los modos de abajo no tienen efecto y los inválidos no se miden. Los controles de modo quedan deshabilitados hasta que la validación se active en el servidor.",
+    "body": "Ningún evento se valida: los modos de abajo no tienen efecto y no se mide nada. Los controles de modo quedan deshabilitados hasta que la validación se active en el servidor.",
     "controlReason": "Validación OCSF desactivada: el modo no tiene efecto."
   },
   "table": {
@@ -33,14 +33,16 @@
       "organization": "Organización",
       "mode": "Modo efectivo",
       "integrations": "Integraciones",
-      "invalid": "Inválidos {{hours}} h",
+      "invalid": "En cuarentena, {{hours}} h",
       "changed": "Modificado",
-      "action": "Acción"
+      "action": "Acción",
+      "rate_one": "Inválidos en {{count}} día",
+      "rate_other": "Inválidos en {{count}} días"
     },
-    "invalidHelp": "Eventos OCSF inválidos enviados a cuarentena en las últimas {{hours}} h. Solo se mide en el modo Cuarentena con la validación activa: en los demás modos el inválido no pasa por la cuarentena.",
+    "invalidHelp": "Eventos OCSF inválidos enviados a cuarentena en las últimas {{hours}} h. Solo el modo Cuarentena retiene eventos.",
     "explicit": "definido para la organización",
-    "notMeasured": "No medido en este modo",
-    "notMeasuredValidationOff": "No medido: validación desactivada",
+    "notMeasured": "Este modo no usa cuarentena",
+    "notMeasuredValidationOff": "Validación desactivada",
     "never": "Nunca modificado",
     "changedBy": "{{who}} · {{when}}",
     "unknownActor": "autor no registrado",
@@ -55,7 +57,10 @@
     "openQuarantineFor_other": "Abrir {{count}} inválidos en cuarentena de {{name}}",
     "noIntegrations": "Ninguna integración en esta organización.",
     "integrationColumn": "Integración",
-    "empty": "Ninguna organización."
+    "empty": "Ninguna organización.",
+    "rateHelp_one": "Eventos que no siguen OCSF, sobre todos los verificados, en {{count}} día (UTC). Se mide en cualquier modo.",
+    "rateHelp_other": "Eventos que no siguen OCSF, sobre todos los verificados, en {{count}} días (UTC). Se mide en cualquier modo.",
+    "reasonsColumn": "Motivos"
   },
   "review": {
     "title": "Cambiar modo de {{org}}",
@@ -65,11 +70,14 @@
     "next": "Después",
     "invalidCount_one": "{{count}} inválido en cuarentena en las últimas {{hours}} h",
     "invalidCount_other": "{{count}} inválidos en cuarentena en las últimas {{hours}} h",
-    "notMeasured": "Inválidos: no medido en el modo actual",
     "integrations_one": "{{count}} integración",
     "integrations_other": "{{count}} integraciones",
     "failClosedWarning": "Los eventos inválidos de esta organización se descartarán sin cuarentena y no podrán recuperarse.",
-    "confirm": "Aplicar cambio"
+    "confirm": "Aplicar cambio",
+    "rate_one": "{{invalid}} de {{checked}} eventos inválidos en {{count}} día",
+    "rate_other": "{{invalid}} de {{checked}} eventos inválidos en {{count}} días",
+    "notMeasured_one": "Ningún evento verificado en {{count}} día",
+    "notMeasured_other": "Ningún evento verificado en {{count}} días"
   },
   "reset": {
     "title": "Volver {{org}} al predeterminado global",
@@ -91,7 +99,7 @@
     "applyMode": "Aplicar modo…",
     "resetToDefault": "Volver al predeterminado global",
     "openQuarantine": "Abrir cuarentena de las afectadas",
-    "quarantineNone": "Ninguna integración seleccionada tiene inválidos medidos.",
+    "quarantineNone": "Ninguna integración seleccionada tiene inválidos en cuarentena.",
     "quarantineMany": "La cuarentena filtra una integración a la vez: abra cada una desde la fila de la organización.",
     "needsQuarantineRead": "Requiere permiso de lectura de la cuarentena.",
     "itemsLabel": "Organizaciones",
@@ -103,10 +111,10 @@
       "modeLabel": "Nuevo modo",
       "item": "{{org}}: {{from}} → {{to}}",
       "unchanged": "{{org}}: ya está en {{mode}}",
-      "invalidSum_one": "Suma de inválidos medidos ({{hours}} h): {{count}}",
-      "invalidSum_other": "Suma de inválidos medidos ({{hours}} h): {{count}}",
-      "notMeasured_one": "{{count}} organización sin medición en el modo actual.",
-      "notMeasured_other": "{{count}} organizaciones sin medición en el modo actual.",
+      "invalidSum_one": "Total en cuarentena ({{hours}} h): {{count}}",
+      "invalidSum_other": "Total en cuarentena ({{hours}} h): {{count}}",
+      "notMeasured_one": "{{count}} organización en un modo que no usa cuarentena.",
+      "notMeasured_other": "{{count}} organizaciones en un modo que no usa cuarentena.",
       "typedPhrase": "DESCARTAR",
       "confirm": "Aplicar"
     },
@@ -124,5 +132,20 @@
       "failed_one": "{{count}} falló.",
       "failed_other": "{{count}} fallaron."
     }
+  },
+  "rate": {
+    "noneChecked": "Ningún evento verificado",
+    "ofChecked": "{{invalid}} de {{checked}}"
+  },
+  "reasons": {
+    "out_of_scope": "Clase fuera del catálogo (no cuenta como inválido)",
+    "unknown_class": "Clase desconocida",
+    "bad_activity_id": "Actividad inválida",
+    "bad_status_id": "Estado inválido",
+    "bad_time": "Hora ausente o inválida",
+    "bad_type": "Campo con tipo incorrecto",
+    "category_mismatch": "Categoría incorrecta",
+    "bad_severity_id": "Severidad inválida",
+    "type_uid_mismatch": "type_uid incorrecto"
   }
 }

@@ -174,6 +174,7 @@ def compile_predicate(spec: Any) -> CompiledPredicate:
 def evaluate_predicate(
     pred: CompiledPredicate,
     data: Mapping[str, Any],
+    memo: Optional[dict[str, Any]] = None,
 ) -> bool:
     """Evaluate a compiled predicate against ``data``.
 
@@ -183,28 +184,31 @@ def evaluate_predicate(
     Args:
         pred: The compiled predicate.
         data: Root mapping (``raw`` or ``extracted``, per rule.source_root).
+        memo: Resultados por expressão, válidos para ESTE ``data``. Um mapping por
+            tipo de evento repete o mesmo ``when`` em dezenas de regras; com o memo
+            a expressão roda uma vez por evento.
 
     Returns:
         True if the predicate is satisfied, False otherwise.
     """
     if pred.kind == "exists":
         # None = missing path = does not exist.  Empty [] or {} = exists.
-        result = _safe_search(pred.compiled_source, data)
+        result = _memo_search(pred, data, memo)
         return result is not None
 
     if pred.kind == "equals":
         # Type-strict: int 3 != str "3".
-        result = _safe_search(pred.compiled_source, data)
+        result = _memo_search(pred, data, memo)
         return result == pred.literal
 
     if pred.kind == "in":
         # Type-strict membership.
-        result = _safe_search(pred.compiled_source, data)
+        result = _memo_search(pred, data, memo)
         return result in pred.literal  # type: ignore[operator]
 
     # kind == "not"
     assert pred.child is not None  # guaranteed by compile_predicate
-    return not evaluate_predicate(pred.child, data)
+    return not evaluate_predicate(pred.child, data, memo)
 
 
 def collect_predicate_source_strs(pred: CompiledPredicate) -> tuple[str, ...]:
@@ -258,6 +262,17 @@ def _compile_jmespath(
         raise MappingDefinitionError(
             f"'when.{context}': JMESPath inválido {expr!r}: {exc}"
         ) from exc
+
+
+def _memo_search(
+    pred: CompiledPredicate, data: Mapping[str, Any], memo: Optional[dict[str, Any]]
+) -> Any:
+    key = pred.source_str
+    if memo is None or key is None:
+        return _safe_search(pred.compiled_source, data)
+    if key not in memo:
+        memo[key] = _safe_search(pred.compiled_source, data)
+    return memo[key]
 
 
 def _safe_search(

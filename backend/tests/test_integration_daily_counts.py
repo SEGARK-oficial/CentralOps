@@ -281,7 +281,7 @@ def test_failed_write_keeps_the_counts_and_the_day(db, monkeypatch):
     counts.add(1, DAY, normalized=3)
     real = daily_counts._write
 
-    def _down(pending):
+    def _down(pending, ocsf):
         # Chega evento novo enquanto a gravação está falhando.
         counts.add(1, DAY, normalized=4)
         raise ConnectionError("banco fora")
@@ -354,3 +354,62 @@ def test_prune_all_applies_the_retention_with_a_90_day_floor(db, monkeypatch, co
         s.commit()
     assert retention_tasks.prune_all.run()["integration_daily_counts"] == {"deleted": 1}
     assert {d for _, d in _rows(db)} == {limit, DAY}
+
+
+# ── Veredito OCSF ────────────────────────────────────────────────────────────
+
+
+def _ocsf(stage, day=DAY):
+    return {r: n for (i, d, r), n in stage.counts._pending_ocsf.items() if (i, d) == (42, day)}
+
+
+@pytest.mark.parametrize("mode", ["tag_and_pass", "quarantine", "fail_closed"])
+def test_invalid_ocsf_is_counted_in_every_mode(stage, mode):
+    _invalid_ocsf(stage, mode)
+    stage.run("a", "b", "c")
+    assert _ocsf(stage) == {"missing_required": 3}
+    # Só tag_and_pass entrega; nos três modos a medida é a mesma.
+    assert stage.total() == {
+        "tag_and_pass": (3, 3, 0), "quarantine": (3, 0, 3), "fail_closed": (3, 0, 0)
+    }[mode]
+
+
+def test_valid_events_are_the_denominator_and_kill_switch_measures_nothing(stage):
+    _invalid_ocsf(stage, "tag_and_pass")
+    stage.mp.setattr(
+        pipeline.ocsf_validator, "structural_gate",
+        lambda *a: types.SimpleNamespace(valid=True, in_scope=True, reason="ok"),
+    )
+    stage.run("a", "b")
+    assert _ocsf(stage) == {"ok": 2}
+    stage.mp.setattr(settings, "OCSF_VALIDATION_ENABLED", False)
+    stage.run("c")
+    assert _ocsf(stage) == {"ok": 2}
+
+
+def test_ocsf_verdicts_accumulate_survive_failure_and_expire(db, monkeypatch):
+    def _ocsf_rows():
+        with db() as s:
+            t = models.IntegrationOcsfDailyCount
+            return {(r.integration_id, r.day, r.reason): r.events for r in s.query(t).all()}
+
+    counts = daily_counts.DailyCounts()
+    counts.add_ocsf(1, DAY, {"ok": 5, "bad_time": 2})
+    assert counts.flush()
+    counts.add_ocsf(1, DAY, {"ok": 1})
+    counts.add_ocsf(999, DAY, {"ok": 1})  # integração apagada não trava as outras
+    real = daily_counts._write
+
+    def _down(*a):
+        raise ConnectionError("banco fora")
+
+    monkeypatch.setattr(daily_counts, "_write", _down)
+    assert counts.flush() is False
+    monkeypatch.setattr(daily_counts, "_write", real)
+    assert counts.flush()
+    assert _ocsf_rows() == {(1, DAY, "ok"): 6, (1, DAY, "bad_time"): 2}
+
+    monkeypatch.setattr(settings, "INTEGRATION_DAILY_COUNTS_RETENTION_DAYS", 90)
+    monkeypatch.setattr(retention_tasks, "utc_today", lambda: DAY + timedelta(days=91))
+    assert retention_tasks.prune_all.run()["integration_daily_counts"] == {"deleted": 2}
+    assert _ocsf_rows() == {}

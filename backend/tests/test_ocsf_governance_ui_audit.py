@@ -176,3 +176,37 @@ def test_compliance_measured_org_name_and_group_by(env, monkeypatch) -> None:
     assert asc["organizations"][-1]["organization_id"] == b
     plain = admin.get("/api/ocsf/compliance").json()
     assert plain["organizations"] is None
+
+
+def test_compliance_rate_is_measured_in_every_mode(env, monkeypatch) -> None:
+    _, Session, admin = _setup(env)
+    monkeypatch.setattr(settings, "OCSF_VALIDATION_ENABLED", True)
+    a, b = seed_org(Session, "Alfa"), seed_org(Session, "Beta")
+    ia1, ia2 = seed_integration(Session, a, name="ia1"), seed_integration(Session, a, name="ia2")
+    ib = seed_integration(Session, b, name="ib")
+    today = datetime.utcnow().date()
+    with Session() as s:
+        for iid, days_ago, reason, n in [
+            (ia1, 0, "ok", 90), (ia1, 6, "bad_time", 10), (ia1, 7, "bad_time", 1000),
+            (ia1, 0, "out_of_scope", 7), (ia2, 1, "ok", 100), (ia2, 1, "bad_type", 1),
+        ]:
+            s.add(models.IntegrationOcsfDailyCount(
+                integration_id=iid, day=today - timedelta(days=days_ago), reason=reason, events=n
+            ))
+        s.commit()
+
+    body = admin.get("/api/ocsf/compliance?group_by=organization").json()
+    assert body["days"] == 7
+    items = {i["integration_id"]: i for i in body["items"]}
+    # tag_and_pass: a quarentena não mede, a taxa mede. Fora do catálogo não é inválido.
+    assert items[ia1]["measured"] is False
+    assert (items[ia1]["checked"], items[ia1]["invalid"]) == (100, 10)
+    assert items[ia1]["reasons"] == {"bad_time": 10, "out_of_scope": 7}
+    assert (items[ib]["checked"], items[ib]["invalid"], items[ib]["reasons"]) == (0, 0, {})
+    alfa = body["organizations"][0]
+    assert alfa["organization_id"] == a and (alfa["checked"], alfa["invalid"]) == (201, 11)
+    assert alfa["reasons"] == {"bad_time": 10, "out_of_scope": 7, "bad_type": 1}
+
+    longer = admin.get("/api/ocsf/compliance?days=30").json()
+    assert {i["integration_id"]: i["invalid"] for i in longer["items"]}[ia1] == 1010
+    assert admin.get("/api/ocsf/compliance?days=0").status_code == 422
