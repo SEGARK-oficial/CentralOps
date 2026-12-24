@@ -133,6 +133,15 @@ describe("conectores REST", () => {
     expect(screen.getByRole("button", { name: "Salvar conector" })).toBeDisabled()
   })
 
+  it("remover o primeiro stream não deixa os parâmetros dele no que sobrou", async () => {
+    const streams = [{ ...newStream("audit"), query: { kind: "audit" } }, { ...newStream("users"), query: { kind: "users" } }]
+    mocked.listRestConnectors.mockResolvedValue([{ ...connector, spec: { ...emptySpec(), streams } }])
+    open("/rest-connectors/7")
+    expect(await screen.findByLabelText("Parâmetros fixos")).toHaveValue("kind=audit")
+    fireEvent.click(screen.getByRole("button", { name: "Remover este stream" }))
+    expect(screen.getByLabelText("Parâmetros fixos")).toHaveValue("kind=users")
+  })
+
   it("identificador inválido não chega ao servidor", async () => {
     open("/rest-connectors/new")
     fireEvent.change(await screen.findByLabelText("Identificador"), { target: { value: "Acme API" } })

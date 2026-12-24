@@ -9,9 +9,13 @@ a ordem em que a API devolve os registros não importa. Se o ciclo bate no teto 
 páginas, o cursor guarda a página e o maior instante visto (``high_ms``), e o próximo
 ciclo continua dali.
 
-**Borda.** Toda API com ``since`` inclusivo devolve de novo o último registro. Parado o
-fluxo, ele voltaria a cada ciclo e escaparia do dedupe quando o TTL vencesse. Por isso o
-cursor leva os IDs do último segundo (``edge``) e o coletor os pula.
+**Sobreposição.** API de auditoria indexa com atraso: um registro das 10:00 pode aparecer
+às 10:02, depois de já termos lido um das 10:01. Cada ciclo pede ``overlap_minutes`` a
+menos que ``since_ms``, e o cursor leva os IDs já entregues desse trecho (``seen``) para
+não os repetir. Isso cobre também o ``since`` inclusivo, que sempre devolve o último.
+
+**Fim da janela.** Só avança com prova de que a lista acabou. Na dúvida (página repetida,
+páginas vazias com token), a janela fica onde está: reler custa pouco, perder não volta.
 
 **Credencial.** Não segue redirecionamento nem link para outra origem, e a URL sai do
 texto de erro sem a query, que pode carregar a chave.
@@ -24,6 +28,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import re
 import socket
 import threading
 import time
@@ -54,8 +59,14 @@ _MAX_PAGES_PER_CYCLE = 50
 _MAX_BODY_BYTES = 32 * 1024 * 1024
 #: Páginas vazias seguidas aceitas quando a API ainda anuncia uma próxima.
 _MAX_EMPTY_PAGES = 5
-#: IDs guardados do último segundo. Acima disso o dedupe do pipeline cobre o resto.
-_MAX_EDGE_IDS = 1000
+#: IDs da sobreposição guardados no cursor. Acima disso o dedupe do pipeline cobre o resto.
+_MAX_SEEN_IDS = 2000
+#: No backfill, 429 seguidos e páginas vazias seguidas aceitos antes de falhar o job.
+_MAX_BACKFILL_STALLS = 50
+#: Paginação por posição opaca: um 4xx pode ser token vencido.
+_OPAQUE = ("cursor", "link_header", "next_url")
+_LINK_RE = re.compile(r"<([^>]*)>([^<]*)")
+_REL_NEXT_RE = re.compile(r";\s*rel\s*=\s*(?:\"[^\"]*\bnext\b[^\"]*\"|next\b)", re.IGNORECASE)
 _SYNC_TTL_S = 5.0
 
 
@@ -65,6 +76,10 @@ class RestRateLimitedError(VendorRateLimitedError):
 
 class RestResponseError(RuntimeError):
     """A API respondeu algo que a definição do conector não sabe ler."""
+
+
+class _StatusError(aiohttp.ClientResponseError):
+    """Status de erro da API, já com a URL sem query."""
 
 
 # ── Pedido ───────────────────────────────────────────────────────────────
@@ -180,7 +195,7 @@ def _http_error(resp: aiohttp.ClientResponse) -> aiohttp.ClientResponseError:
     query na URL: ela acaba em ``last_error`` e pode conter a chave."""
     url = resp.url.with_query(None)
     info = aiohttp.RequestInfo(url, resp.method, CIMultiDictProxy(CIMultiDict()), url)
-    return aiohttp.ClientResponseError(
+    return _StatusError(
         info, (), status=resp.status, message=resp.reason or "erro da API"
     )
 
@@ -207,20 +222,26 @@ async def request_json(
     if conn.query_auth is not None:
         sep = "&" if urlsplit(url).query else "?"
         target = f"{url}{sep}{urlencode([conn.query_auth])}"
-    async with session.get(
-        URL(target, encoded=True), headers=conn.headers, allow_redirects=False
-    ) as resp:
-        if resp.status == 429:
-            raise RestRateLimitedError(_retry_after(resp.headers))
-        if 300 <= resp.status < 400:
-            raise RestResponseError(
-                f"a API redirecionou (HTTP {resp.status}); confira a URL base e o caminho"
-            )
-        if resp.status == 204:
-            return 204, None, resp.headers
-        if resp.status != 200:
-            raise _http_error(resp)
-        return 200, await _read_json(resp), resp.headers
+    try:
+        async with session.get(
+            URL(target, encoded=True), headers=conn.headers, allow_redirects=False
+        ) as resp:
+            if resp.status == 429:
+                raise RestRateLimitedError(_retry_after(resp.headers))
+            if 300 <= resp.status < 400:
+                raise RestResponseError(
+                    f"a API redirecionou (HTTP {resp.status}); confira a URL base e o caminho"
+                )
+            if resp.status == 204:
+                return 204, None, resp.headers
+            if resp.status != 200:
+                raise _http_error(resp)
+            return 200, await _read_json(resp), resp.headers
+    except _StatusError:
+        raise
+    except (aiohttp.ClientResponseError, aiohttp.InvalidURL) as exc:
+        # Resposta malformada: o texto do aiohttp traz a URL inteira, com a chave da query.
+        raise RestResponseError(f"resposta HTTP inválida ({type(exc).__name__})") from None
 
 
 def _refuse_link_local(host: str) -> None:
@@ -257,9 +278,11 @@ def _search(expr: str, data: Any) -> Any:
 
 
 def _next_link(headers: Any) -> Optional[str]:
-    from .okta import _next_link as parse
-
-    return parse(headers)
+    # Por ``<...>``, não por vírgula: a URL pode ter vírgula (``fields=a,b``).
+    for url, params in _LINK_RE.findall(", ".join(headers.getall("Link", ()))):
+        if _REL_NEXT_RE.search(params):
+            return url
+    return None
 
 
 def read_page(
@@ -325,8 +348,35 @@ def _shape(stream: StreamSpec) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]
 
 
-def _edge_id(value: str) -> str:
+def _short_id(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()[:16]
+
+
+def _newest(seen: Dict[str, int], floor: int) -> Dict[str, int]:
+    """IDs a partir do segundo ``floor``, no máximo ``_MAX_SEEN_IDS``, os mais novos."""
+    kept = [(k, v) for k, v in seen.items() if v >= floor]
+    if len(kept) > _MAX_SEEN_IDS:
+        kept = sorted(kept, key=lambda kv: -kv[1])[:_MAX_SEEN_IDS]
+    return dict(kept)
+
+
+def _iso_ms(value: Any) -> int:
+    moment = datetime.fromisoformat(str(value))
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return int(moment.timestamp() * 1000)
+
+
+def _past_the_end(status: int, stream: StreamSpec, read: int, last: int, largest: int) -> bool:
+    """Um 4xx em página/offset é fim de lista? 400 também é "offset acima do limite":
+    só conta como fim se a última página veio incompleta."""
+    if status in (404, 416):
+        return True
+    if status not in (400, 422):
+        return False
+    if read == 1:
+        return bool(stream.pagination.size_param) and last < stream.pagination.page_size
+    return last < largest
 
 
 # ── Coletor ──────────────────────────────────────────────────────────────
@@ -347,7 +397,8 @@ class RestDeclarativeCollector(BaseCollector):
         return self._host or self.platform
 
     def extract_message_id(self, event: Dict[str, Any]) -> str:
-        return record_id(self.stream_spec, event)
+        # Com o stream: o dedupe só separa por integração, e dois streams podem usar 1, 2, 3.
+        return f"{self.stream}:{record_id(self.stream_spec, event)}"
 
     @classmethod
     def watermark_at(cls, cursor: Optional[Dict[str, Any]]) -> Optional[datetime]:
@@ -381,51 +432,91 @@ class RestDeclarativeCollector(BaseCollector):
         await refuse_metadata(conn.base_url)
 
         state = dict(self.ctx.cursor or {})
+        backfill = "backfill_from_ts" in state
+        until: Optional[int] = None
+        overlap_ms = 0
         shape = _shape(stream)
-        if state.get("shape") != shape:
+        if backfill:
+            if stream.cursor is None:
+                raise RestResponseError(
+                    "este stream não tem coleta incremental; sem data, não há janela a refazer"
+                )
+            until = _iso_ms(state["backfill_to_ts"])
+            state = {"since_ms": _iso_ms(state["backfill_from_ts"])}
+        elif state.get("shape") != shape:
             # A definição mudou: a página salva é de outra consulta. O horário continua.
-            state = {k: state[k] for k in ("since_ms", "edge") if k in state}
+            state = {k: state[k] for k in ("since_ms", "seen") if k in state}
         since: Optional[int] = None
         if stream.cursor is not None:
             since = state.get("since_ms")
             if not isinstance(since, int):
                 since = int(time.time() * 1000) - stream.cursor.lookback_minutes * 60_000
-        edge = set(state.get("edge") or ())
+            if not backfill:
+                overlap_ms = stream.cursor.overlap_minutes * 60_000
+        asked = None if since is None else since - overlap_ms
+        seen: Dict[str, int] = dict(state.get("seen") or {})
         high: Optional[int] = state.get("high_ms")
-        high_edge: List[str] = list(state.get("high_edge") or ())
         position: Dict[str, Any] = dict(state.get("page") or {})
         if position.get("url") and _origin(str(position["url"])) != _origin(conn.base_url):
             # A URL base da integração mudou; a página salva levaria a credencial ao host antigo.
             position = {}
+        # Páginas com registro já lidas nesta janela, tamanho da última e da maior.
+        read, last, largest = (state.get("progress") or (0, 0, 0)) if position else (0, 0, 0)
 
         def _save(page: Optional[Dict[str, Any]]) -> None:
+            if backfill:
+                return  # o job não retoma do meio: ou lê a janela toda, ou falha
             cursor: Dict[str, Any] = {"shape": shape}
             if since is not None:
-                cursor.update(since_ms=since, edge=sorted(edge))
+                cursor.update(since_ms=since, seen=seen)
             if page:
-                cursor["page"] = page
+                cursor.update(page=page, progress=[read, last, largest])
                 if high is not None:
-                    cursor.update(high_ms=high, high_edge=high_edge)
+                    cursor["high_ms"] = high
             self.ctx.cursor = cursor
 
-        pages = empty = 0
+        def _trim(moment: Optional[int]) -> None:
+            nonlocal seen
+            seen = _newest(seen, 0 if moment is None else (moment - overlap_ms) // 1000)
+
+        pages = empty = throttled = 0
         untimed = False
         previous_ids: Optional[List[str]] = None
         while True:
-            url = page_url(conn, stream, since, position)
+            url = page_url(conn, stream, asked, position)
             try:
                 body, headers = await self._fetch(conn, url)
+            except RestRateLimitedError:
+                # Levantar aqui restauraria o cursor do começo do ciclo, e o próximo tomaria
+                # 429 na mesma página para sempre. A página já lida fica valendo.
+                if backfill:
+                    throttled += 1
+                    if throttled > _MAX_BACKFILL_STALLS:
+                        raise
+                    continue  # o ``acquire`` espera o Retry-After
+                if pages == 0:
+                    raise
+                _trim(asked)
+                _save(position)
+                self.mark_cycle_capped()
+                return
             except aiohttp.ClientResponseError as exc:
+                numbered = stream.pagination.type in ("page", "offset")
+                if numbered and read and _past_the_end(exc.status, stream, read, last, largest):
+                    break
                 # Token de página vencido: volta ao começo da janela, sem travar.
-                if not is_stale_cursor_response(exc.status, has_opaque_token=bool(position)):
+                opaque = stream.pagination.type in _OPAQUE and bool(position)
+                if backfill or not is_stale_cursor_response(exc.status, has_opaque_token=opaque):
                     raise
                 log_stale_cursor(
                     f"{self.platform}/{self.stream}", status=exc.status,
                     integration_id=self.ctx.integration_id, token_field="page",
                     resume_from=since,
                 )
+                _trim(asked)
                 _save(None)
                 return
+            throttled = 0
 
             page = read_page(stream, conn, url, body, headers, position)
             if not page.found:
@@ -435,41 +526,55 @@ class RestDeclarativeCollector(BaseCollector):
                 )
             ids = [record_id(stream, r) for r in page.records]
             if ids and ids == previous_ids:
-                # A API ignora o parâmetro de página e devolve sempre a mesma.
-                logger.warning(
-                    "%s/%s: página repetida; a API ignora a paginação configurada",
-                    self.platform, self.stream,
-                )
-                break
+                if stream.pagination.type == "page" and read >= 2:
+                    break  # a API repete a última página quando o número passa do fim
+                message = "página repetida; a API parece ignorar a paginação configurada"
+                if backfill:
+                    raise RestResponseError(message)
+                logger.warning("%s/%s: %s", self.platform, self.stream, message)
+                _trim(asked)
+                _save(None)
+                return
             previous_ids = ids
 
             now_ms = int(time.time() * 1000)
             for record, rid in zip(page.records, ids):
-                short = _edge_id(rid)
                 moment = record_time_ms(stream, record)
                 if moment is None:
                     untimed = untimed or stream.cursor is not None
                 else:
+                    if until is not None and not (asked or 0) // 1000 <= moment // 1000 <= until // 1000:
+                        continue
                     # Relógio adiantado na fonte não pode empurrar a janela para o futuro.
                     moment = min(moment, now_ms)
-                    if high is None or moment // 1000 > high // 1000:
-                        high, high_edge = moment, [short]
-                    elif moment // 1000 == high // 1000:
-                        high = max(high, moment)
-                        if short not in high_edge and len(high_edge) < _MAX_EDGE_IDS:
-                            high_edge.append(short)
-                if short in edge:
-                    continue
+                    high = moment if high is None else max(high, moment)
+                    short = _short_id(rid)
+                    known = short in seen
+                    seen[short] = moment // 1000
+                    if known:
+                        continue
                 yield record
 
-            empty = 0 if page.records else empty + 1
-            if page.next is None or page.next == position or empty >= _MAX_EMPTY_PAGES:
+            if page.records:
+                empty = 0
+                read, last, largest = read + 1, len(page.records), max(largest, len(page.records))
+            else:
+                empty += 1
+            if page.next is None or page.next == position:
                 break
             position = page.next
+            if len(seen) > 2 * _MAX_SEEN_IDS:
+                _trim(asked)
             _save(position)
 
             pages += 1
-            if self.ctx.bounded_per_cycle and pages >= _MAX_PAGES_PER_CYCLE:
+            if backfill and empty >= _MAX_BACKFILL_STALLS:
+                raise RestResponseError("a API anuncia próximas páginas, mas elas vêm vazias")
+            if self.ctx.bounded_per_cycle and (
+                pages >= _MAX_PAGES_PER_CYCLE or empty >= _MAX_EMPTY_PAGES
+            ):
+                _trim(asked)
+                _save(position)
                 self.mark_cycle_capped()
                 return
 
@@ -479,10 +584,8 @@ class RestDeclarativeCollector(BaseCollector):
                 self.platform, self.stream, stream.cursor.field if stream.cursor else "",
             )
         if since is not None and high is not None:
-            if high // 1000 > since // 1000:
-                since, edge = high, set(high_edge)
-            elif high // 1000 == since // 1000:
-                edge |= set(high_edge)
+            since = max(since, high)
+        _trim(since)
         _save(None)
 
 
@@ -692,7 +795,8 @@ def publish(
                 f"Rest_{slug}_{s.name}_Collector",
                 (RestDeclarativeCollector,),
                 {"platform": platform, "stream": s.name, "event_type": f"{platform}.{s.name}",
-                 "spec": spec, "stream_spec": s},
+                 "spec": spec, "stream_spec": s,
+                 "supports_backfill": s.cursor is not None},
             ),
             refresh_fn=refresh,
             schedule=timedelta(seconds=s.schedule_seconds),
@@ -722,10 +826,11 @@ def publish(
 
 
 _lock = threading.RLock()
-_state: Dict[str, Any] = {"expires": 0.0, "published": {}}
+_state: Dict[str, Any] = {"expires": 0.0, "published": {}, "busy": False, "epoch": 0}
 
 
 def invalidate() -> None:
+    _state["epoch"] += 1  # uma leitura em curso não pode valer por cima deste aviso
     _state["expires"] = 0.0
 
 
@@ -735,32 +840,43 @@ def sync() -> None:
     if time.monotonic() < _state["expires"]:
         return
     with _lock:
-        if time.monotonic() < _state["expires"]:
+        # ``busy``: a publicação consulta o registry, que volta aqui na mesma thread.
+        if _state["busy"] or time.monotonic() < _state["expires"]:
             return
-        # Antes da consulta: banco fora não pode virar uma tentativa por chamada.
-        _state["expires"] = time.monotonic() + _SYNC_TTL_S
-        from ...db import database, models
-        from ..registry import remove_dynamic_platform
+        _state["busy"], epoch = True, _state["epoch"]
+        try:
+            _load()
+        finally:
+            # Só no fim: antes disso outra thread veria o registry vazio como atual. Vale
+            # também na falha, para banco fora não virar uma tentativa por chamada.
+            _state["busy"] = False
+            if _state["epoch"] == epoch:
+                _state["expires"] = time.monotonic() + _SYNC_TTL_S
 
-        table = models.RestConnector
-        published: Dict[str, Any] = _state["published"]
-        with database.SessionLocal() as db:
-            current = {
-                slug: (rid, rev) for slug, rid, rev in db.query(table.slug, table.id, table.revision)
-            }
-            changed = [s for s, version in current.items() if published.get(s) != version]
-            rows = db.query(table).filter(table.slug.in_(changed)).all() if changed else []
-        for row in rows:
-            try:
-                publish(row.slug, row.display_name, row.description or "", row.docs_url,
-                        parse_spec(row.spec))
-            except ValueError:
-                # Definição de outra versão do produto: não derruba as demais.
-                logger.exception("conector REST %r inválido; não publicado", row.slug)
-            published[row.slug] = current[row.slug]
-        for slug in set(published) - set(current):
-            remove_dynamic_platform(platform_for(slug))
-            published.pop(slug, None)
+
+def _load() -> None:
+    from ...db import database, models
+    from ..registry import remove_dynamic_platform
+
+    table = models.RestConnector
+    published: Dict[str, Any] = _state["published"]
+    with database.SessionLocal() as db:
+        current = {
+            slug: (rid, rev) for slug, rid, rev in db.query(table.slug, table.id, table.revision)
+        }
+        changed = [s for s, version in current.items() if published.get(s) != version]
+        rows = db.query(table).filter(table.slug.in_(changed)).all() if changed else []
+    for row in rows:
+        try:
+            publish(row.slug, row.display_name, row.description or "", row.docs_url,
+                    parse_spec(row.spec))
+        except ValueError:
+            # Definição de outra versão do produto: não derruba as demais.
+            logger.exception("conector REST %r inválido; não publicado", row.slug)
+        published[row.slug] = current[row.slug]
+    for slug in set(published) - set(current):
+        remove_dynamic_platform(platform_for(slug))
+        published.pop(slug, None)
 
 
 def skeleton_rules(display_name: str, stream: StreamSpec) -> Dict[str, Any]:

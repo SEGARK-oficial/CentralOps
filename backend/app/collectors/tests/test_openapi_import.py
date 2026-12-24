@@ -121,3 +121,12 @@ def test_stream_names_are_unique():
     doc = {"openapi": "3.0.0", "paths": {f"/{p}/logs": {"get": {"operationId": "list"}} for p in "abc"}}
     names = [c["stream"]["name"] for c in oai.import_document(json.dumps(doc))["candidates"]]
     assert len(set(names)) == 3
+
+
+def test_stream_names_never_repeat():
+    ops = {f"/v{i}/x": {"get": {"operationId": name, "responses": {"200": {"description": "ok"}}}}
+           for i, name in enumerate(["logs", "logs_2", "logs", "logs"])}
+    draft = oai.import_document(json.dumps(
+        {"openapi": "3.0.0", "info": {"title": "A"}, "servers": [{"url": "https://a.example"}], "paths": ops}))
+    names = [c["stream"]["name"] for c in draft["candidates"]]
+    assert len(names) == 4 and len(set(names)) == 4

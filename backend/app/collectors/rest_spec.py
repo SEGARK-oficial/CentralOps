@@ -99,6 +99,8 @@ class CursorSpec(_Strict):
     field: Expr
     format: Literal["iso", "epoch_s", "epoch_ms"] = "iso"
     lookback_minutes: Annotated[int, Field(ge=1, le=43_200)] = 60
+    #: Quanto reler a cada ciclo, para registro que a API indexa com atraso.
+    overlap_minutes: Annotated[int, Field(ge=0, le=1_440)] = 5
 
 
 class StreamSpec(_Strict):

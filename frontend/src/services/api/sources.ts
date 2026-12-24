@@ -71,6 +71,7 @@ export interface RestCursor {
   field: string
   format: "iso" | "epoch_s" | "epoch_ms"
   lookback_minutes: number
+  overlap_minutes: number
 }
 export interface RestStream {
   name: string

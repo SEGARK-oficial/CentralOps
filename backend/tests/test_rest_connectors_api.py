@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -93,6 +94,21 @@ def test_edit_reschedules_and_drops_the_state_of_a_removed_stream(env):
         # O mapping do stream retirado tem histórico: fica.
         assert {d.event_type for d in s.query(models.MappingDefinition).filter_by(vendor="rest_acme")} == {
             "rest_acme.audit", "rest_acme.events"}
+
+
+def test_backfill_is_refused_for_a_stream_without_date(env):
+    _, Session, admin, _ = env
+    spec = _spec()
+    spec["streams"].append({"name": "users", "path": "/v1/users"})
+    _create(admin, spec=spec)
+    integ = seed_integration(Session, seed_org(Session), platform="rest_acme", name="A")
+    now = datetime.now(timezone.utc)
+    r = admin.post(f"/api/integrations/{integ}/backfill", json={
+        "from_ts": (now - timedelta(days=2)).isoformat(), "to_ts": now.isoformat(),
+        "streams": ["audit", "users"]})
+    assert r.status_code == 422 and "users" in r.text and "audit" not in r.text
+    with Session() as s:
+        assert s.query(models.BackfillJob).count() == 0
 
 
 def test_edit_never_overwrites_an_operator_mapping(env):

@@ -144,6 +144,8 @@
       "epoch_ms": "Epoch in milliseconds"
     },
     "lookback": "First collection: how many minutes back",
+    "overlap": "Re-read on every collection (minutes)",
+    "overlapHelp": "Catches records the API publishes late. Records already collected are not repeated.",
     "pagination": "Pagination",
     "paginationType": "How the API paginates",
     "paginationTypes": {

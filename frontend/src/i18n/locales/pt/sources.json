@@ -144,6 +144,8 @@
       "epoch_ms": "Epoch em milissegundos"
     },
     "lookback": "Primeira coleta: voltar quantos minutos",
+    "overlap": "Reler a cada coleta (minutos)",
+    "overlapHelp": "Pega registros que a API publica com atraso. Os já coletados não se repetem.",
     "pagination": "Paginação",
     "paginationType": "Como a API pagina",
     "paginationTypes": {

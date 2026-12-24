@@ -49,6 +49,8 @@ const Editor: React.FC<{ initial: RestConnector | null; canManage: boolean }> = 
   const [baseUrl, setBaseUrl] = useState(initial?.spec.base_url_example ?? "")
   /** Remonta os campos com texto próprio quando o conteúdo vem da importação. */
   const [generation, setGeneration] = useState(0)
+  /** Remover desloca os índices: sem isto o campo de texto mostraria o stream removido. */
+  const [removals, setRemovals] = useState(0)
   const { error, failField, failGeneral, clearError, registerField, fieldErrorProps } = useFirstInvalidFocus<"slug" | "name">()
   const guard = useUnsavedChangesGuard({ when: dirty })
 
@@ -60,12 +62,16 @@ const Editor: React.FC<{ initial: RestConnector | null; canManage: boolean }> = 
   }
   const editStream = (next: RestStream) => edit({ streams: spec.streams.map((s, i) => (i === index ? next : s)) })
   const addStream = () => {
-    edit({ streams: [...spec.streams, newStream(`stream_${spec.streams.length + 1}`)] })
+    const used = new Set(spec.streams.map((s) => s.name))
+    let n = spec.streams.length + 1
+    while (used.has(`stream_${n}`)) n += 1
+    edit({ streams: [...spec.streams, newStream(`stream_${n}`)] })
     setIndex(spec.streams.length)
   }
   const removeStream = () => {
     edit({ streams: spec.streams.filter((_, i) => i !== index) })
     setIndex(0)
+    setRemovals((n) => n + 1)
   }
   const applyImport = (draft: OpenApiDraft, chosen: OpenApiCandidate[]) => {
     setSlug(draft.slug)
@@ -198,7 +204,7 @@ const Editor: React.FC<{ initial: RestConnector | null; canManage: boolean }> = 
               </ul>
             </Notice>
           )}
-          <StreamFields key={`${generation}-${index}`} stream={stream} onChange={editStream} />
+          <StreamFields key={`${generation}-${removals}-${index}`} stream={stream} onChange={editStream} />
         </Card>
       </fieldset>
 

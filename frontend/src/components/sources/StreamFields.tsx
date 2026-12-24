@@ -69,7 +69,7 @@ export const StreamFields: React.FC<{ stream: RestStream; onChange: (stream: Res
           label={t("stream.incrementalOn")}
           description={t("stream.incrementalHelp")}
           checked={cursor != null}
-          onChange={(e) => set({ cursor: e.target.checked ? { param: "since", field: "timestamp", format: "iso", lookback_minutes: 60 } : null })}
+          onChange={(e) => set({ cursor: e.target.checked ? { param: "since", field: "timestamp", format: "iso", lookback_minutes: 60, overlap_minutes: 5 } : null })}
         />
         {cursor && (
           <div className="grid gap-3 md:grid-cols-2">
@@ -82,6 +82,7 @@ export const StreamFields: React.FC<{ stream: RestStream; onChange: (stream: Res
               onChange={(v) => setCursor({ format: v as RestCursor["format"] })}
             />
             <Input type="number" min={1} label={t("stream.lookback")} value={cursor.lookback_minutes} onChange={(e) => setCursor({ lookback_minutes: int(e.target.value) })} />
+            <Input type="number" min={0} max={1440} label={t("stream.overlap")} helperText={t("stream.overlapHelp")} value={cursor.overlap_minutes} onChange={(e) => setCursor({ overlap_minutes: int(e.target.value) })} />
           </div>
         )}
       </fieldset>

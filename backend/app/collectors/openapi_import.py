@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 import yaml
@@ -295,7 +295,7 @@ def import_document(text: str) -> Dict[str, Any]:
     auth, auth_review = _auth(doc, origin)
     found: List[Tuple[int, Dict[str, Any]]] = []
     skipped = {"path_params": 0, "invalid": 0}
-    names: Dict[str, int] = {}
+    names: Set[str] = set()
     seen = 0
     for path, raw in _dict(doc.get("paths")).items():
         item = _deref(doc, raw)
@@ -314,9 +314,12 @@ def import_document(text: str) -> Dict[str, Any]:
         except (ValueError, TypeError):
             skipped["invalid"] += 1
             continue
-        count = names[stream.name] = names.get(stream.name, 0) + 1
-        if count > 1:
-            stream = stream.model_copy(update={"name": f"{stream.name[:36]}_{count}"})
+        name, count = stream.name, 1
+        while name in names:
+            count += 1
+            name = f"{stream.name[:36]}_{count}"
+        names.add(name)
+        stream = stream.model_copy(update={"name": name})
         found.append((score, {"stream": stream.model_dump(), "review": review, "suggested": score >= 5}))
     found.sort(key=lambda pair: -pair[0])
     title = str(info.get("title") or "API")[:120]

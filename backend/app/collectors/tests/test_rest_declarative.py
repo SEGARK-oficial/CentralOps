@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List
 from unittest.mock import MagicMock
 
@@ -87,7 +89,7 @@ class Harness:
         finally:
             await runner.cleanup()
 
-    def cycle(self, *, bounded: bool = True) -> List[Dict[str, Any]]:
+    def cycle(self, *, bounded: bool = True, window: tuple | None = None) -> List[Dict[str, Any]]:
         stream = self.spec.streams[0]
         cls = type("C", (rest.RestDeclarativeCollector,), {
             "platform": "rest_acme", "stream": stream.name, "event_type": "rest_acme.logs",
@@ -102,6 +104,9 @@ class Harness:
                 domain_limiter=_Domain(), rate_limiter=self.rate, redis=MagicMock(),
             )
             ctx.bounded_per_cycle = bounded
+            if window:
+                ctx.bounded_per_cycle = False
+                ctx.cursor = {**(ctx.cursor or {}), "backfill_from_ts": window[0], "backfill_to_ts": window[1]}
             out = [e async for e in cls(ctx).collect()]
             self.cursor = ctx.cursor
             return out
@@ -119,7 +124,7 @@ def _items(*pairs) -> web.Response:
 def test_first_cycle_asks_for_lookback_then_advances_to_newest(monkeypatch):
     h = Harness(lambda r: _items(("b", NOW - 5), ("a", NOW - 50)), _spec(cursor=CURSOR), monkeypatch)
     assert [e["id"] for e in h.cycle()] == ["b", "a"]
-    assert abs(int(h.requests[0].query["since"]) - (time.time() - 3600)) < 30
+    assert abs(int(h.requests[0].query["since"]) - (time.time() - 3900)) < 30  # 60 min + 5 de sobreposição
     # O mais novo veio primeiro: a posição é o maior horário, não o último lido.
     assert h.cursor["since_ms"] == (NOW - 5) * 1000
 
@@ -264,6 +269,163 @@ def test_editing_the_stream_drops_the_saved_page_and_keeps_the_time(monkeypatch)
     assert h.cursor["since_ms"] == since
 
 
+# ── nada se perde em silêncio ─────────────────────────────────────────────
+
+
+PAGED = {"type": "page", "param": "page"}
+TOKEN = {"type": "cursor", "param": "after", "next_path": "next"}
+
+
+def _iso(ts: int) -> str:
+    # Sem fuso, como ``BackfillJob`` guarda.
+    return datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None).isoformat()
+
+
+def test_late_record_is_collected_and_the_others_are_not_repeated(monkeypatch):
+    batches = [[("new", NOW - 5)], [("late", NOW - 120), ("new", NOW - 5)], [("late", NOW - 120), ("new", NOW - 5)]]
+    h = Harness(lambda r: _items(*batches[len(h.requests) - 1]), _spec(cursor=CURSOR), monkeypatch)
+    assert [[e["id"] for e in h.cycle()] for _ in batches] == [["new"], ["late"], []]
+    assert int(h.requests[1].query["since"]) == NOW - 5 - 300
+
+
+def test_same_id_in_two_streams_is_not_a_duplicate():
+    def _id(name):
+        cls = type("C", (rest.RestDeclarativeCollector,), {"stream": name, "stream_spec": _spec().streams[0]})
+        return cls.__new__(cls).extract_message_id({"id": 1})
+
+    assert _id("alerts") != _id("audit")
+
+
+def test_backfill_reads_the_requested_window_only(monkeypatch):
+    old = NOW - 20 * 86_400
+    h = Harness(lambda r: _items(("before", old - 10), ("in", old + 10), ("after", NOW)), _spec(cursor=CURSOR), monkeypatch)
+    assert [e["id"] for e in h.cycle(window=(_iso(old), _iso(old + 60)))] == ["in"]
+    assert h.requests[0].query["since"] == str(old)
+
+
+def test_backfill_without_date_cursor_is_refused(monkeypatch):
+    h = Harness(lambda r: _items(("a", NOW)), _spec(), monkeypatch)
+    with pytest.raises(rest.RestResponseError, match="incremental"):
+        h.cycle(window=(_iso(NOW - 60), _iso(NOW)))
+    assert h.requests == []
+
+
+def test_backfill_waits_out_429_and_fails_on_a_dead_token(monkeypatch):
+    def _handler(request):
+        if len(h.requests) == 2:
+            return web.Response(status=429)
+        token = request.query.get("after")
+        return web.json_response({"items": [{"id": token or "a", "ts": NOW}], "next": None if token else "b"})
+
+    h = Harness(_handler, _spec(cursor=CURSOR, pagination=TOKEN), monkeypatch)
+    window = (_iso(NOW - 60), _iso(NOW))
+    assert [e["id"] for e in h.cycle(window=window)] == ["a", "b"]
+
+    # Concluir com sucesso aqui esconderia o pedaço que faltou.
+    h = Harness(lambda r: web.Response(status=400) if "after" in r.query
+                else web.json_response({"items": [{"id": "a", "ts": NOW}], "next": "b"}),
+                _spec(cursor=CURSOR, pagination=TOKEN), monkeypatch)
+    with pytest.raises(aiohttp.ClientResponseError):
+        h.cycle(window=window)
+
+
+def test_429_mid_window_keeps_the_page_and_the_next_cycle_goes_on(monkeypatch):
+    def _handler(request):
+        if len(h.requests) == 3:
+            return web.Response(status=429)
+        page = int(request.query["page"])
+        return _items((f"e{page}", NOW - page)) if page <= 4 else _items()
+
+    h = Harness(_handler, _spec(cursor=CURSOR, pagination=PAGED), monkeypatch)
+    assert [e["id"] for e in h.cycle()] == ["e1", "e2"]
+    assert h.cursor["page"] == {"value": 3}
+    assert [e["id"] for e in h.cycle()] == ["e3", "e4"]
+    assert h.cursor["since_ms"] == (NOW - 1) * 1000
+
+
+@pytest.mark.parametrize("status,total,ends", [(404, 4, True), (400, 3, True), (400, 4, False), (403, 3, False)])
+def test_4xx_after_the_last_page(monkeypatch, status, total, ends):
+    """400 com a última página cheia também pode ser teto de offset: tem de aparecer."""
+    def _handler(request):
+        rows = [(f"e{i}", NOW - i) for i in range(total)][(int(request.query["page"]) - 1) * 2:][:2]
+        return _items(*rows) if rows else web.Response(status=status)
+
+    h = Harness(_handler, _spec(cursor=CURSOR, pagination=PAGED), monkeypatch)
+    if ends:
+        assert len(h.cycle()) == total
+        assert h.cursor["since_ms"] == NOW * 1000
+    else:
+        with pytest.raises(aiohttp.ClientResponseError):
+            h.cycle()
+
+
+def test_window_stays_put_when_the_end_was_not_proven(monkeypatch):
+    # A API ignora o parâmetro de página.
+    h = Harness(lambda r: _items(("a", NOW)), _spec(cursor=CURSOR, pagination=PAGED), monkeypatch)
+    assert len(h.cycle()) == 1 and h.cursor["since_ms"] < (NOW - 3000) * 1000
+    assert h.cycle() == []
+
+    # A API repete a última página quando o número passa do fim: isso é fim.
+    h = Harness(lambda r: _items((f"e{min(3, int(r.query['page']))}", NOW)), _spec(cursor=CURSOR, pagination=PAGED), monkeypatch)
+    assert len(h.cycle()) == 3 and h.cursor["since_ms"] == NOW * 1000
+
+    # Páginas vazias com token novo: guarda o token e continua no próximo ciclo.
+    def _sparse(request):
+        n = int(request.query.get("after", 0))
+        rows = [{"id": n, "ts": NOW - n}] if n in (0, 8) else []
+        return web.json_response({"items": rows, "next": str(n + 1) if n < 8 else None})
+
+    h = Harness(_sparse, _spec(cursor=CURSOR, pagination=TOKEN), monkeypatch)
+    assert [e["id"] for e in h.cycle()] == [0]
+    assert h.cursor["page"] and h.cursor["since_ms"] < (NOW - 3000) * 1000
+    assert [e["id"] for e in h.cycle()] == [8]
+    assert h.cursor["since_ms"] == NOW * 1000
+
+
+@pytest.mark.parametrize("link", [
+    '<{b}/v1/logs?fields=a,b&p=2>; rel="next"',
+    '<{b}/v1/logs?p=1>; rel="prev", <{b}/v1/logs?p=2>; title="x"; rel=next',
+    '<{b}/v1/logs?p=2>; rel="last next"',
+])
+def test_link_header_shapes(monkeypatch, link):
+    h = Harness(lambda r: _items(("b", NOW)) if "p" in r.query else web.json_response(
+        {"items": [{"id": "a"}]}, headers={"Link": link.format(b=h.base)}),
+        _spec(pagination={"type": "link_header"}), monkeypatch)
+    assert [e["id"] for e in h.cycle()] == ["a", "b"]
+    assert h.requests[1].query["p"] == "2"
+
+
+def test_seen_ids_are_bounded(monkeypatch):
+    monkeypatch.setattr(rest, "_MAX_SEEN_IDS", 3)
+    h = Harness(lambda r: _items(*[(f"e{i}", NOW - i) for i in range(10)]), _spec(cursor=CURSOR), monkeypatch)
+    assert len(h.cycle()) == 10
+    assert sorted(h.cursor["seen"].values()) == [NOW - 2, NOW - 1, NOW]
+
+
+def test_sync_makes_other_threads_wait_for_the_first_load(monkeypatch):
+    started, release, order = threading.Event(), threading.Event(), []
+
+    def _load():
+        rest.sync()  # reentrada na mesma thread não trava nem recarrega
+        started.set()
+        release.wait(5)
+        order.append("loaded")
+
+    monkeypatch.setattr(rest, "_load", _load)
+    monkeypatch.setattr(rest, "_state", {"expires": 0.0, "published": {}, "busy": False, "epoch": 0})
+    first = threading.Thread(target=rest.sync)
+    first.start()
+    assert started.wait(5)
+    second = threading.Thread(target=lambda: (rest.sync(), order.append("second")))
+    second.start()
+    second.join(0.2)
+    assert second.is_alive()
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert order == ["loaded", "second"]
+
+
 # ── credencial ───────────────────────────────────────────────────────────
 
 
@@ -323,6 +485,28 @@ def test_query_key_never_reaches_the_error_text_nor_the_cursor(monkeypatch):
     with pytest.raises(aiohttp.ClientResponseError) as err:
         h.cycle()
     assert "k3y" not in str(err.value) + repr(err.value)
+
+
+def test_malformed_response_does_not_leak_the_query_key():
+    async def _run():
+        async def _garbage(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 OK\r\nbad header\r\n\r\n")
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(_garbage, "127.0.0.1", 0)
+        base = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        try:
+            async with aiohttp.ClientSession() as session:
+                await rest.request_json(session, rest.Connection(base, {}, ("api_key", "k3y")), base + "/x")
+        finally:
+            server.close()
+
+    with pytest.raises(rest.RestResponseError, match="inválida") as err:
+        asyncio.run(_run())
+    assert "k3y" not in str(err.value)
+    assert err.value.__suppress_context__  # o erro do aiohttp, com a URL, não vai para o log
 
 
 def test_secret_with_line_break_is_refused(monkeypatch):
