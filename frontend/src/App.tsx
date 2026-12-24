@@ -29,6 +29,7 @@ import {
   ShieldAlertIcon,
   NetworkIcon,
   MapIcon,
+  LibraryIcon,
 } from "lucide-react"
 
 // Pages — code-splitting por rota (React.lazy). O usuário que abre só o Dashboard
@@ -69,6 +70,9 @@ const MappingEditorPage = lazy(() =>
 const PipelineHealthPage = lazy(() => import("./pages/PipelineHealthPage"))
 const DriftExplorerPage = lazy(() => import("./pages/DriftExplorerPage"))
 const QuarantinePage = lazy(() => import("./pages/QuarantinePage"))
+const SourceCatalogPage = lazy(() => import("./pages/SourceCatalogPage"))
+const RestConnectorsPage = lazy(() => import("./pages/RestConnectorsPage"))
+const RestConnectorEditorPage = lazy(() => import("./pages/RestConnectorEditorPage"))
 const MappingsListPage = lazy(() => import("./pages/MappingsListPage"))
 const ServiceAccountsPage = lazy(() => import("./pages/ServiceAccountsPage"))
 const TokensPage = lazy(() => import("./pages/TokensPage"))
@@ -294,6 +298,14 @@ const AppCommandPalette: React.FC = () => {
         run: () => navigate("/mappings"),
       },
       {
+        id: "nav-catalog",
+        label: t("commandPalette.items.catalog.label"),
+        group: t("commandPalette.groups.navigate"),
+        keywords: t("commandPalette.items.catalog.keywords").split(", "),
+        icon: <LibraryIcon size={16} />,
+        run: () => navigate("/catalog"),
+      },
+      {
         id: "nav-pipeline-health",
         label: t("commandPalette.items.pipelineHealth.label"),
         group: t("commandPalette.groups.navigate"),
@@ -360,6 +372,10 @@ export const appRoutes = createRoutesFromElements(
       />
       <Route path="integrations" element={<IntegrationsPage />} />
       <Route path="integrations/:id" element={<IntegrationDetailPage />} />
+      <Route path="catalog" element={<SourceCatalogPage />} />
+      <Route path="rest-connectors" element={<RestConnectorsPage />} />
+      <Route path="rest-connectors/new" element={<RestConnectorEditorPage />} />
+      <Route path="rest-connectors/:id" element={<RestConnectorEditorPage />} />
       <Route path="mappings" element={<MappingsListPage />} />
       <Route path="mappings/:id" element={<MappingEditorPage />} />
       <Route path="drift" element={<DriftExplorerPage />} />

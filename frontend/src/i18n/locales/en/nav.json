@@ -45,6 +45,10 @@
       "enrichment": {
         "label": "Enrichment",
         "keywords": "enrichment, enrich, context, threat intel, cmdb"
+      },
+      "catalog": {
+        "label": "Source catalog",
+        "keywords": "catalog, sources, fields, connectors, openapi"
       }
     }
   },
@@ -92,7 +96,8 @@
       "tokens": "API tokens",
       "enrichment": "Enrichment",
       "queryJobs": "Federated search",
-      "correlationRules": "Correlation"
+      "correlationRules": "Correlation",
+      "catalog": "Source catalog"
     }
   },
   "breadcrumbs": {
@@ -131,7 +136,10 @@
       "enrichmentSources": "Sources",
       "enrichmentTables": "Tables",
       "enrichmentCatalog": "Catalog",
-      "enrichmentExecution": "Execution"
+      "enrichmentExecution": "Execution",
+      "catalog": "Source catalog",
+      "restConnectors": "REST connectors",
+      "restConnectorNew": "New connector"
     }
   },
   "globalFilters": {

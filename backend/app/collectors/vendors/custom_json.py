@@ -65,6 +65,7 @@ _CATEGORY_NAMES: Dict[int, str] = {
     2: "Findings",
     3: "Identity & Access Management",
     4: "Network Activity",
+    5: "Discovery",
     6: "Application Activity",
 }
 

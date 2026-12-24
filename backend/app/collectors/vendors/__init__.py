@@ -48,3 +48,4 @@ from . import veeam  # noqa: F401             — veeam/sessions (VBR REST, OAut
 from . import lake  # noqa: F401             — lake (search-in-place no S3)
 from . import push_ingest  # noqa: F401      — fortigate/windows_event_log (PUSH/ingest)
 from . import custom_json  # noqa: F401      — custom_json/<stream dinâmico> (PUSH/ingest genérico)
+from . import rest_declarative  # noqa: F401 — rest_<slug>/<stream> (PULL descrito no banco)

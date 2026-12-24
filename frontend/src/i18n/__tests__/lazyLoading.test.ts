@@ -181,9 +181,9 @@ describe("i18n — R4-5.2: prefetch de idle não baixa namespace só-EE por padr
     fresh.allowPrefetchNamespaces(["correlation"])
     await fresh.i18nReady
 
-    await new Promise((resolve) => setTimeout(resolve, 50))
-
-    expect(fresh.default.hasResourceBundle("pt", "mappings")).toBe(true)
+    // Pela condição, não por tempo fixo: com a máquina carregada 50 ms não bastam.
+    await vi.waitFor(() => expect(fresh.default.hasResourceBundle("pt", "correlation")).toBe(true), { timeout: 5000 })
+    await vi.waitFor(() => expect(fresh.default.hasResourceBundle("pt", "mappings")).toBe(true), { timeout: 5000 })
     expect(fresh.default.hasResourceBundle("pt", "correlation")).toBe(true)
     expect(fresh.resources.pt?.correlation).toBeDefined()
   })

@@ -444,6 +444,23 @@ def create_backfill_job(
             },
         )
 
+    # Stream sem consulta por data traria a lista inteira e o job sairia "completed".
+    undated = [
+        s for s in payload.streams
+        if not collector_registry.get(integration.platform, s).collector_cls.supports_backfill
+    ]
+    if undated:
+        raise ApiError(
+            "backfill.stream_without_date",
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            messages={
+                "pt": "Sem coleta incremental, não há como refazer uma janela: {streams}",
+                "en": "Without incremental collection there is no window to replay: {streams}",
+                "es": "Sin recolección incremental no hay ventana que rehacer: {streams}",
+            },
+            params={"streams": undated},
+        )
+
     # Cria o job com status="pending".
     job = models.BackfillJob(
         integration_id=integration_id,
