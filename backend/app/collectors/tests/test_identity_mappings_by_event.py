@@ -182,3 +182,23 @@ def test_value_map_index_keeps_the_matching_semantics():
     assert _ab("hIgH") == (4, 1)
     assert _ab("x") == (None, "x")
     assert _ab("outro") == (0, "outro")
+
+
+def test_repeated_when_runs_once_per_event_and_never_leaks_between_events():
+    rules = compile_rules({"preprocess": [], "rules": [
+        {"target": f"normalized.f{i}", "const": i, "when": {"equals": {"source": "a || b", "value": "x"}}}
+        for i in range(3)
+    ]})
+    calls = []
+    source = rules.rules[0].when_predicate.compiled_source
+
+    class _Spy:
+        def search(self, data):
+            calls.append(1)
+            return source.search(data)
+
+    for rule in rules.rules:
+        object.__setattr__(rule.when_predicate, "compiled_source", _Spy())
+    hit = apply_compiled(rules, {"a": "x"}, ingest_time_epoch=1).output
+    assert hit == {"normalized": {"f0": 0, "f1": 1, "f2": 2}} and len(calls) == 1
+    assert apply_compiled(rules, {"a": "y"}, ingest_time_epoch=1).output == {} and len(calls) == 2

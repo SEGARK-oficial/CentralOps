@@ -851,6 +851,11 @@ def apply_compiled(
                     f"preprocess {op.op}({op.source_str!r}) falhou: {exc}"
                 ) from exc
 
+    # Resultado de cada expressão de ``when``, por raiz: nada altera ``raw`` nem
+    # ``extracted`` daqui em diante.
+    raw_memo: Dict[str, Any] = {}
+    extracted_memo: Dict[str, Any] = {}
+
     # Phase 2: rule loop
     for rule in compiled.rules:
         # ── array_builder dispatch ─────────────────────────────
@@ -873,7 +878,8 @@ def apply_compiled(
             if rule.predicate_source_strs:
                 for ps in rule.predicate_source_strs:
                     consumed.add(f"source:{ps}")
-            if not _evaluate_predicate(rule.when_predicate, pred_root):
+            memo = extracted_memo if rule.source_root == "extracted" else raw_memo
+            if not _evaluate_predicate(rule.when_predicate, pred_root, memo):
                 continue  # SKIP — target not written
 
         try:
