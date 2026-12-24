@@ -52,6 +52,7 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
   const [port, setPort] = useState("")
   const [transport, setTransport] = useState<SyslogSource["transport"]>("any")
   const [defaultStream, setDefaultStream] = useState("")
+  const [clientCert, setClientCert] = useState("")
   const [rules, setRules] = useState<SyslogClassifierRule[]>([])
   const [creating, setCreating] = useState(false)
 
@@ -128,19 +129,21 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
         transport,
         default_stream: defaultStream,
         classifier: rules.length ? { rules: rules.map((r) => ({ when: r.when.trim(), stream: r.stream })) } : undefined,
+        ...(transport === "tls" && clientCert.trim() ? { client_cert_pem: clientCert.trim() } : {}),
       })
       setSources((prev) => [...prev, created])
       setName("")
       setCidr("")
       setPort("")
       setRules([])
+      setClientCert("")
       setNotice(t("syslog.form.created", { name: created.name }))
     } catch (e) {
       failGeneral(e instanceof Error ? e.message : t("syslog.form.createError"))
     } finally {
       setCreating(false)
     }
-  }, [canCreate, integrationId, name, cidr, cidrValid, port, transport, defaultStream, rules, t, failField, failGeneral, clearError])
+  }, [canCreate, integrationId, name, cidr, cidrValid, port, transport, defaultStream, rules, clientCert, t, failField, failGeneral, clearError])
 
   const handleDelete = useCallback(
     async (src: SyslogSource) => {
@@ -216,7 +219,14 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
                   <td className="py-1.5 pr-3 font-medium text-text">{s.name}</td>
                   <td className="py-1.5 pr-3"><code>{s.source_cidr}</code></td>
                   <td className="py-1.5 pr-3">{s.listen_port ?? t("syslog.col.anyPort")}</td>
-                  <td className="py-1.5 pr-3 uppercase">{s.transport === "any" ? t("syslog.col.anyPort") : s.transport}</td>
+                  <td className="py-1.5 pr-3">
+                    <span className="uppercase">{s.transport === "any" ? t("syslog.col.anyPort") : s.transport}</span>
+                    {s.client_cert && (
+                      <span className="block text-text-tertiary">
+                        {t("syslog.col.clientCert", { subject: s.client_cert.subject, date: new Date(s.client_cert.expires_at).toLocaleDateString() })}
+                      </span>
+                    )}
+                  </td>
                   <td className="py-1.5 pr-3"><Badge variant="default" size="sm">{s.default_stream}</Badge></td>
                   <td className="py-1.5 pr-3">{s.classifier.rules.length}</td>
                   <td className="py-1.5 text-right">
@@ -278,6 +288,18 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
               error={errorField === "defaultStream" ? error ?? undefined : undefined}
             />
           </div>
+
+          {transport === "tls" && (
+            <Textarea
+              rows={4}
+              className="font-mono"
+              label={t("syslog.form.clientCert")}
+              helperText={t("syslog.form.clientCertHelp")}
+              placeholder="-----BEGIN CERTIFICATE-----"
+              value={clientCert}
+              onChange={(e) => setClientCert(e.target.value)}
+            />
+          )}
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">

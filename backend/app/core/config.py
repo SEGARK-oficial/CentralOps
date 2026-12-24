@@ -995,6 +995,10 @@ class Settings(BaseSettings):
     SYSLOG_BATCH_MAX: int = 500
     SYSLOG_FLUSH_MS: int = 250
     SYSLOG_MAX_LINE_BYTES: int = 64 * 1024
+    # Conexões simultâneas, por porta e por IP de origem. Cada conexão TLS custa ~0,4 MB
+    # no pico: 300 cabem nos 256 MB do contêiner; para subir, aumente a memória junto.
+    SYSLOG_MAX_CONNECTIONS: int = 300
+    SYSLOG_MAX_CONNECTIONS_PER_IP: int = 100
 
     @field_validator("OCSF_DEFAULT_ENFORCEMENT")
     @classmethod

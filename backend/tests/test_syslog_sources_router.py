@@ -21,6 +21,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app.db import models
 from backend.app.db.database import Base, get_session
 from backend.app.main import app
+from backend.tests._syslog_support import client_cert
 
 _BASE = "/api/syslog"
 
@@ -120,6 +121,79 @@ def test_catalogo_de_detectores_e_teste_de_linha(setup):
     assert [t["matched"] for t in body["trace"]] == [False, True]
     r = client.post(f"{_BASE}/classify-test", json={"line": "x", "classifier": {"rules": [{"when": "msg ==", "stream": "a"}]}})
     assert r.status_code == 422
+
+
+def _second_org(Session):
+    with Session() as db:
+        org = models.Organization(name="Beta", slug="beta"); db.add(org); db.flush()
+        integ = models.Integration(organization_id=org.id, name="FG2", platform="fortinet_fortigate", is_active=True)
+        db.add(integ); db.commit()
+        return org.id, integ.id
+
+
+def test_dois_clientes_no_mesmo_ip_so_com_certificados_diferentes(setup):
+    client, push_id, _, Session = setup
+    _, other_id = _second_org(Session)
+    a, b = client_cert("cliente-a"), client_cert("cliente-b")
+    r = client.post(f"{_BASE}/sources", json=_body(push_id, transport="tls", client_cert_pem=a.pem))
+    assert r.status_code == 201, r.text
+    first = r.json()
+    assert first["client_cert"]["sha256"] == a.sha256 and first["client_cert"]["subject"] == "CN=cliente-a"
+    assert "BEGIN" not in r.text
+
+    def _other(**over):
+        return client.post(f"{_BASE}/sources", json=_body(other_id, **{"transport": "tls", **over}))
+
+    for over in ({}, {"client_cert_pem": a.pem}, {"transport": "any"}):
+        r = _other(**over)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "syslog.origin_in_use", (over, r.text)
+        assert "ACME" not in r.text and "fw-edge" not in r.text  # não revela o outro cliente
+    second = _other(client_cert_pem=b.pem)
+    assert second.status_code == 201, second.text
+
+    # Tirar o certificado recriaria a ambiguidade; desligada, a fonte não disputa a origem.
+    url = f"{_BASE}/sources/{second.json()['id']}"
+    assert client.patch(url, json={"client_cert_pem": ""}).status_code == 409
+    assert client.get(f"{_BASE}/sources", params={"integration_id": other_id}).json()[0]["client_cert"]
+    r = client.patch(url, json={"client_cert_pem": "", "enabled": False})
+    assert r.status_code == 200 and r.json()["client_cert"] is None
+    assert client.patch(url, json={"enabled": True}).status_code == 409
+    assert client.patch(url, json={"name": "outro nome"}).status_code == 200
+
+
+@pytest.mark.parametrize("over,code", [
+    ({"client_cert_pem": "lixo", "transport": "tls"}, "syslog.invalid_client_cert"),
+    ({"client_cert_pem": "dois", "transport": "tls"}, "syslog.invalid_client_cert"),
+    ({"client_cert_pem": "chave", "transport": "tls"}, "syslog.invalid_client_cert"),
+    ({"client_cert_pem": "ok", "transport": "tcp"}, "syslog.client_cert_requires_tls"),
+])
+def test_certificado_de_cliente_e_validado(setup, over, code):
+    client, push_id, _, _ = setup
+    cert = client_cert("x")
+    over["client_cert_pem"] = {"dois": cert.pem * 2, "chave": cert.pem + cert.key, "ok": cert.pem}.get(over["client_cert_pem"], "lixo")
+    r = client.post(f"{_BASE}/sources", json=_body(push_id, **over))
+    assert r.status_code == 422 and r.json()["error"]["code"] == code
+    assert "PRIVATE" not in r.text
+
+
+def test_admin_de_uma_org_nao_toma_a_origem_de_outra(setup):
+    """O CIDR mais específico vence: sem esta recusa, bastaria cadastrar o /32 do vizinho."""
+    client, push_id, _, Session = setup
+    org_id, other_id = _second_org(Session)
+    assert client.post(f"{_BASE}/sources", json=_body(push_id, source_cidr="10.0.5.0/24")).status_code == 201
+    r = client.post("/api/auth/users", json={"username": "adm2", "password": "AdminPass2!", "display_name": "A2", "role": "admin", "organization_id": org_id})
+    if r.status_code not in (200, 201):
+        pytest.skip(f"criação de admin escopado indisponível nesta edição: {r.status_code}")
+    c2 = TestClient(app)
+    assert c2.post("/api/auth/login", json={"username": "adm2", "password": "AdminPass2!"}).status_code == 200
+    r = c2.post(f"{_BASE}/sources", json=_body(other_id, source_cidr="10.0.5.7/32"))
+    assert r.status_code == 409, r.text
+    assert c2.post(f"{_BASE}/sources", json=_body(other_id, source_cidr="10.0.6.7/32")).status_code == 201
+    # Rede maior não toma nada: para o endereço do vizinho, a dele é mais específica.
+    assert c2.post(f"{_BASE}/sources", json=_body(other_id, source_cidr="10.0.0.0/16")).status_code == 201
+    c2.close()
+    # Quem administra as duas pode recortar a rede de propósito.
+    assert client.post(f"{_BASE}/sources", json=_body(other_id, source_cidr="10.0.5.9/32")).status_code == 201
 
 
 def test_isolamento_entre_organizacoes(setup):

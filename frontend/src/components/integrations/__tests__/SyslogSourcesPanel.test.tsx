@@ -72,6 +72,26 @@ describe("SyslogSourcesPanel", () => {
     expect(screen.getByText(/Fonte fw-edge cadastrada/)).toBeInTheDocument()
   })
 
+  it("mostra o certificado exigido e só oferece o campo em TLS", async () => {
+    mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
+    mocked.listSyslogSources.mockResolvedValue([
+      { ...source, transport: "tls", client_cert: { sha256: "ab", subject: "CN=cliente-a", expires_at: "2027-01-10T12:00:00" } },
+    ])
+    mocked.createSyslogSource.mockResolvedValue({ ...source, id: 4 })
+    render(<SyslogSourcesPanel integrationId={7} canManage />)
+    expect((await screen.findByTestId("syslog-source-3")).textContent).toContain("CN=cliente-a")
+    expect(screen.queryByLabelText(/Certificado de cliente/)).toBeNull()
+    fireEvent.click(screen.getByLabelText(/^Transporte/))
+    fireEvent.click(await screen.findByRole("option", { name: "TLS" }))
+    fireEvent.change(screen.getByLabelText(/Certificado de cliente/), { target: { value: " PEM " } })
+    fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "ksc" } })
+    fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "192.0.2.7/32" } })
+    fireEvent.click(screen.getByTestId("syslog-create"))
+    await waitFor(() =>
+      expect(mocked.createSyslogSource).toHaveBeenCalledWith(expect.objectContaining({ transport: "tls", client_cert_pem: "PEM" })),
+    )
+  })
+
   it("testa uma linha e mostra o stream escolhido", async () => {
     mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
     mocked.listSyslogSources.mockResolvedValue([])
