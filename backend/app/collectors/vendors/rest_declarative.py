@@ -707,7 +707,7 @@ def publish(
             display_name=display_name,
             category="Conectores REST",
             description=description,
-            icon_id="json",
+            icon_id="network",
             docs_url=docs_url,
             order=85,
             test_fn=_probe(spec),

@@ -308,8 +308,9 @@ def _resolve_platforms(platform: Optional[str] = None) -> None:
             continue
         try:
             fn()
-        except Exception:  # noqa: BLE001 — banco fora não derruba o chamador
-            logger.warning("registry: resolver de plataformas %r falhou", prefix, exc_info=True)
+        except Exception as exc:  # noqa: BLE001 — banco fora não derruba o chamador
+            # Sem traceback: com o banco fora isto se repete a cada sincronização.
+            logger.warning("registry: resolver de plataformas %r falhou: %s", prefix, type(exc).__name__)
 
 
 def replace_dynamic_platform(

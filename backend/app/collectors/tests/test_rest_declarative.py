@@ -119,7 +119,7 @@ def _items(*pairs) -> web.Response:
 def test_first_cycle_asks_for_lookback_then_advances_to_newest(monkeypatch):
     h = Harness(lambda r: _items(("b", NOW - 5), ("a", NOW - 50)), _spec(cursor=CURSOR), monkeypatch)
     assert [e["id"] for e in h.cycle()] == ["b", "a"]
-    assert abs(int(h.requests[0].query["since"]) - (NOW - 3600)) < 30
+    assert abs(int(h.requests[0].query["since"]) - (time.time() - 3600)) < 30
     # O mais novo veio primeiro: a posição é o maior horário, não o último lido.
     assert h.cursor["since_ms"] == (NOW - 5) * 1000
 
@@ -144,7 +144,7 @@ def test_future_clock_does_not_push_the_window_forward(monkeypatch):
 def test_unreadable_time_keeps_the_window_where_it_was(monkeypatch):
     h = Harness(lambda r: _items(("x", "ontem")), _spec(cursor=CURSOR), monkeypatch)
     assert len(h.cycle()) == 1
-    assert h.cursor["since_ms"] < (NOW - 3000) * 1000
+    assert h.cursor["since_ms"] < (time.time() - 3000) * 1000
 
 
 # ── paginação ────────────────────────────────────────────────────────────
