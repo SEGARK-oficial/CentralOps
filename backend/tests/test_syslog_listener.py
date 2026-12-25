@@ -313,3 +313,25 @@ def test_flood_of_refused_connections_does_not_stop_the_receiver():
         assert len(refused) == 60 and len(set(refused)) > 30  # intercalado com o resto do laço
 
     _run(r, scenario)
+
+
+@pytest.mark.parametrize("host_port,expected", [(None, 514), (5514, 514), (0, 0)])
+def test_host_port_zero_turns_the_listener_off(monkeypatch, host_port, expected):
+    monkeypatch.setattr(settings, "SYSLOG_UDP_PORT", 514)
+    monkeypatch.setattr(settings, "SYSLOG_UDP_HOST_PORT", host_port)
+    assert srv._port("UDP") == expected
+
+
+def test_heartbeat_stops_when_an_internal_task_dies(monkeypatch, tmp_path):
+    beat = tmp_path / "beat"
+    monkeypatch.setattr(srv, "_HEARTBEAT_FILE", str(beat))
+
+    async def _go():
+        alive = asyncio.create_task(asyncio.Event().wait())
+        dying = asyncio.create_task(asyncio.sleep(0.1))
+        task = asyncio.create_task(srv._heartbeat([alive, dying], 0.02))
+        await _until(beat.exists)
+        await asyncio.wait_for(task, 2)
+        alive.cancel()
+
+    asyncio.run(_go())

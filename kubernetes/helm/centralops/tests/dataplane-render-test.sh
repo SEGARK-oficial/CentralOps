@@ -88,5 +88,22 @@ check "todas as regras do arquivo do chart" "$(grep -c -- '- alert: CentralOps' 
   "$(grep -c -- '- alert: CentralOps' "$CHART_DIR/files/prometheus/centralops-dataplane.rules.yml")"
 check "template de label preservado" "$(grep -c 'labels.destination_id' "$tmp/rules.yaml")" "2"
 
+echo "==> Case 7: receptor syslog"
+syslog() { helm template t "$CHART_DIR" --set devBroker.enabled=true --show-only templates/syslog-receiver.yaml "$@"; }
+syslog > "$tmp/syslog.yaml"
+check "sobe por padrão" "$(grep -c 'from app.syslog.server import main; main()' "$tmp/syslog.yaml")" "1"
+check "2 réplicas" "$(grep -c '^  replicas: 2$' "$tmp/syslog.yaml")" "1"
+check "514 sem root nem capability" "$(grep -c 'net.ipv4.ip_unprivileged_port_start' "$tmp/syslog.yaml")" "1"
+check "TLS fechado sem Secret" "$(grep -c '6514' "$tmp/syslog.yaml" || true)" "0"
+check "NetworkPolicy de ingress" "$(grep -c 'name: t-centralops-syslog-receiver-ingress$' "$tmp/syslog.yaml")" "1"
+syslog --set syslogReceiver.service.type=LoadBalancer --set syslogReceiver.ports.udp=0 \
+  --set syslogReceiver.tls.existingSecret=syslog-tls > "$tmp/syslog-lb.yaml"
+check "LoadBalancer preserva o IP de origem" "$(grep -c 'externalTrafficPolicy: Local' "$tmp/syslog-lb.yaml")" "1"
+check "porta 0 some do pod, do Service e da NetworkPolicy" "$(grep -c 'UDP }' "$tmp/syslog-lb.yaml" || true)" "0"
+check "porta 0 chega ao processo" "$(grep -c 'SYSLOG_UDP_PORT, value: "0"' "$tmp/syslog-lb.yaml")" "1"
+check "TLS aberto com Secret" "$(grep -c 'containerPort: 6514' "$tmp/syslog-lb.yaml")" "1"
+check "desligado não renderiza" \
+  "$(helm template t "$CHART_DIR" --set devBroker.enabled=true --set syslogReceiver.enabled=false | grep -c 'name: t-centralops-syslog-receiver' || true)" "0"
+
 if [ "$fail" -ne 0 ]; then echo "FALHOU"; exit 1; fi
 echo "OK"

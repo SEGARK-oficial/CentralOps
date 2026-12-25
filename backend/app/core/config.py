@@ -981,12 +981,16 @@ class Settings(BaseSettings):
     ENRICH_GEOIP_DIR: str = "/var/lib/centralops/geoip"
 
     # ── Receptor syslog nativo (W3.2) — processo próprio, fora da API ──────
-    # Porta 0/vazia desliga o listener. TLS só abre com cert+key; CA opcional
+    # Porta 0 desliga o listener. TLS só abre com cert+key; CA opcional
     # liga mTLS (só quem apresenta certificado da CA fala com a porta).
     SYSLOG_BIND: str = "0.0.0.0"
     SYSLOG_UDP_PORT: int = 514
     SYSLOG_TCP_PORT: int = 514
     SYSLOG_TLS_PORT: int = 6514
+    # Porta publicada no host (compose). Só o 0 importa: desliga o listener também.
+    SYSLOG_UDP_HOST_PORT: Optional[int] = None
+    SYSLOG_TCP_HOST_PORT: Optional[int] = None
+    SYSLOG_TLS_HOST_PORT: Optional[int] = None
     SYSLOG_TLS_CERT: str = ""
     SYSLOG_TLS_KEY: str = ""
     SYSLOG_TLS_CA: str = ""

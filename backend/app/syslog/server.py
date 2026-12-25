@@ -495,6 +495,11 @@ class StreamListener:
         self._accept = asyncio.create_task(self._accept_loop(sock))
 
     @property
+    def accept_task(self) -> asyncio.Task:
+        assert self._accept is not None
+        return self._accept
+
+    @property
     def bound_port(self) -> int:
         assert self._sock is not None
         return int(self._sock.getsockname()[1])
@@ -628,6 +633,34 @@ def _listener(receiver: Receiver, port: int, transport: str) -> StreamListener:
     )
 
 
+def _port(kind: str) -> int:
+    """Porta em que escutar; 0 = listener desligado."""
+    if getattr(settings, f"SYSLOG_{kind}_HOST_PORT") == 0:
+        return 0
+    return int(getattr(settings, f"SYSLOG_{kind}_PORT") or 0)
+
+
+_HEARTBEAT_FILE = "/tmp/syslog-heartbeat"
+
+
+async def _heartbeat(tasks: List[asyncio.Task], every_s: float = 10.0) -> None:
+    """Prova de vida lida pelo healthcheck. Para de bater se o laço travar ou se uma
+    das tarefas do receptor morrer: sem ela o processo segue de pé sem receber ou sem
+    gravar."""
+    while True:
+        dead = next((t for t in tasks if t.done()), None)
+        if dead is not None:
+            exc = None if dead.cancelled() else dead.exception()
+            logger.critical("syslog: tarefa interna morreu; o healthcheck vai reiniciar o receptor", exc_info=exc)
+            return
+        try:
+            with open(_HEARTBEAT_FILE, "w"):
+                pass
+        except OSError:
+            logger.warning("syslog: não consegui gravar o heartbeat", exc_info=True)
+        await asyncio.sleep(every_s)
+
+
 async def _amain() -> None:
     from ..collectors import registry
 
@@ -651,19 +684,20 @@ async def _amain() -> None:
     udp: Optional[asyncio.BaseTransport] = None
     listeners: List[StreamListener] = []
     bind = settings.SYSLOG_BIND
-    if settings.SYSLOG_UDP_PORT:
+    udp_port, tcp_port, tls_port = _port("UDP"), _port("TCP"), _port("TLS")
+    if udp_port:
         udp, _ = await loop.create_datagram_endpoint(
-            lambda: _UdpProtocol(receiver, settings.SYSLOG_UDP_PORT), local_addr=(bind, settings.SYSLOG_UDP_PORT),
+            lambda: _UdpProtocol(receiver, udp_port), local_addr=(bind, udp_port),
         )
-        logger.info("syslog: UDP em %s:%d", bind, settings.SYSLOG_UDP_PORT)
-    if settings.SYSLOG_TCP_PORT:
-        listeners.append(_listener(receiver, settings.SYSLOG_TCP_PORT, "tcp"))
-        logger.info("syslog: TCP em %s:%d", bind, settings.SYSLOG_TCP_PORT)
-    if settings.SYSLOG_TLS_PORT and settings.SYSLOG_TLS_CERT and settings.SYSLOG_TLS_KEY:
-        listeners.append(_listener(receiver, settings.SYSLOG_TLS_PORT, "tls"))
-        logger.info("syslog: TLS em %s:%d (mTLS=%s)", bind, settings.SYSLOG_TLS_PORT, bool(settings.SYSLOG_TLS_CA))
-    elif settings.SYSLOG_TLS_PORT:
-        logger.warning("syslog: SYSLOG_TLS_PORT definido sem SYSLOG_TLS_CERT/KEY — porta TLS NÃO aberta")
+        logger.info("syslog: UDP em %s:%d", bind, udp_port)
+    if tcp_port:
+        listeners.append(_listener(receiver, tcp_port, "tcp"))
+        logger.info("syslog: TCP em %s:%d", bind, tcp_port)
+    if tls_port and settings.SYSLOG_TLS_CERT and settings.SYSLOG_TLS_KEY:
+        listeners.append(_listener(receiver, tls_port, "tls"))
+        logger.info("syslog: TLS em %s:%d (mTLS=%s)", bind, tls_port, bool(settings.SYSLOG_TLS_CA))
+    elif tls_port:
+        logger.info("syslog: sem SYSLOG_TLS_CERT/KEY — porta TLS NÃO aberta")
     for item in listeners:
         item.start(bind)
     sources.log_ambiguous()
@@ -673,7 +707,9 @@ async def _amain() -> None:
         asyncio.create_task(receiver.run_flusher(stop)),
         asyncio.create_task(_refresh_sources(receiver, stop, settings.SYSLOG_SOURCE_REFRESH_S)),
     ]
+    heartbeat = asyncio.create_task(_heartbeat([*tasks, *(i.accept_task for i in listeners)]))
     await stop.wait()
+    heartbeat.cancel()
     logger.info("syslog: encerrando — drenando %d evento(s) em memória", receiver.pending())
     if udp is not None:
         udp.close()
