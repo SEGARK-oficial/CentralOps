@@ -39,6 +39,8 @@ export interface SyslogSource {
   transport: "any" | "udp" | "tcp" | "tls"
   default_stream: string
   classifier: { rules: SyslogClassifierRule[] }
+  /** Certificado que a fonte TLS tem de apresentar (só o resumo; o PEM não volta). */
+  client_cert?: { sha256: string; subject: string; expires_at: string } | null
   enabled: boolean
   created_at: string
   updated_at: string
@@ -50,6 +52,7 @@ export interface SyslogSourceCreate {
   listen_port?: number | null
   transport?: SyslogSource["transport"]
   default_stream: string
+  client_cert_pem?: string
   classifier?: { rules: SyslogClassifierRule[] }
   enabled?: boolean
 }

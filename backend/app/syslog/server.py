@@ -8,7 +8,12 @@ como o dispatcher Kafka: não é worker Celery nem parte da API. O que ele sabe:
   resolve a integração, o mais específico vence. Fonte desconhecida é
   DESCARTADA e contada (``collector_syslog_received_total{outcome="unknown_source"}``)
   — porta 514 aberta recebe lixo da rede inteira, e aceitar tudo seria um
-  buffer envenenado sem dono.
+  buffer envenenado sem dono. Em TCP/TLS o IP desconhecido é recusado já no
+  ``accept``, antes de gastar um handshake.
+* **Qual cliente, com o mesmo IP** — fonte TLS pode exigir o certificado dela
+  (``client_cert_pem``). Consoles em nuvem saem todos pelos mesmos IPs; aí o
+  endereço não separa dois clientes, o certificado separa. Falha FECHADA: sem o
+  certificado certo, a mensagem não cai na fonte de outro cliente.
 * **Qual stream** — pelo classificador da fonte (:mod:`app.collectors.classify`).
   Stream que a plataforma não registra é ``unclassified`` (contado, descartado)
   — a API recusa salvar uma fonte cujo stream não existe, então isso só
@@ -26,18 +31,23 @@ tick. SIGTERM drena o que está em memória antes de sair.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import ipaddress
 import json
 import logging
+import os
 import signal
+import socket
 import ssl
 import time
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..collectors.classify import Classifier, compile_classifier
 from ..core.config import settings
+from .certs import fingerprint_of_der, load_client_cert
+from .framing import Framer
 from .parser import parse_syslog_line
 
 logger = logging.getLogger(__name__)
@@ -61,26 +71,36 @@ class _SourceEntry:
     listen_port: Optional[int]
     transport: str  # any|udp|tcp|tls
     match: SourceMatch
+    #: Certificado que o cliente tem de apresentar (só TLS) e a impressão dele.
+    client_cert_pem: Optional[str] = None
+    cert_sha256: Optional[str] = None
 
 
 class SourceTable:
     """Snapshot imutável das fontes habilitadas; ``resolve`` é puro."""
 
     def __init__(self, entries: List[_SourceEntry]) -> None:
-        # Mais específico primeiro: prefixo maior, depois porta explícita, depois transporte explícito.
+        # Mais específico primeiro: prefixo maior, depois porta explícita, depois
+        # transporte explícito. Empate: a mais antiga, sempre a mesma.
         self._entries = sorted(
             entries,
-            key=lambda e: (-e.network.prefixlen, e.listen_port is None, e.transport == "any"),
+            key=lambda e: (
+                -e.network.prefixlen, e.listen_port is None, e.transport == "any", e.match.source_id,
+            ),
         )
 
     def __len__(self) -> int:
         return len(self._entries)
 
-    def resolve(self, peer_ip: str, port: int, transport: str) -> Optional[SourceMatch]:
+    def candidates(self, peer_ip: str, port: int, transport: str) -> List[_SourceEntry]:
+        """Fontes possíveis para o endereço, na ordem de precedência, até a primeira
+        que não pede certificado (dali em diante nenhuma outra seria escolhida)."""
         try:
             ip = ipaddress.ip_address(peer_ip)
         except ValueError:
-            return None
+            return []
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        out: List[_SourceEntry] = []
         for e in self._entries:
             if ip.version != e.network.version or ip not in e.network:
                 continue
@@ -88,8 +108,42 @@ class SourceTable:
                 continue
             if e.transport != "any" and e.transport != transport:
                 continue
-            return e.match
+            out.append(e)
+            if e.cert_sha256 is None:
+                break
+        return out
+
+    def resolve(
+        self, peer_ip: str, port: int, transport: str, cert_sha256: Optional[str] = None
+    ) -> Optional[SourceMatch]:
+        found = self.candidates(peer_ip, port, transport)
+        for e in found:
+            if e.cert_sha256 is not None and e.cert_sha256 == cert_sha256:
+                return e.match
+        # Uma fonte com certificado na frente da aberta: quem não o apresentou pode ser
+        # justamente aquele cliente, mal configurado. Não entregar a outro.
+        if len(found) == 1 and found[0].cert_sha256 is None:
+            return found[0].match
         return None
+
+    def ambiguous(self) -> List[Tuple[int, int]]:
+        """Pares ``(vale, ignorada)``: mesma origem para integrações diferentes, sem
+        certificado que as separe. A API recusa; aqui só aparece cadastro antigo."""
+        first: Dict[Tuple[Any, ...], SourceMatch] = {}
+        pairs = []
+        for e in self._entries:
+            kept = first.setdefault((e.network, e.listen_port, e.transport, e.cert_sha256), e.match)
+            if kept.integration_id != e.match.integration_id:
+                pairs.append((kept.source_id, e.match.source_id))
+        return pairs
+
+    def log_ambiguous(self) -> None:
+        for kept, ignored in self.ambiguous():
+            logger.error(
+                "syslog: as fontes %s e %s têm a mesma origem; tudo vai para a %s. "
+                "Exija certificado de cliente ou use origens diferentes",
+                kept, ignored, kept, extra={"event": "syslog.ambiguous_source"},
+            )
 
 
 def load_source_table() -> SourceTable:
@@ -111,6 +165,7 @@ def load_source_table() -> SourceTable:
                 net = ipaddress.ip_network(src.source_cidr, strict=False)
                 cfg = json.loads(src.classifier_json) if src.classifier_json else {}
                 clf = compile_classifier(cfg, default_stream=src.default_stream)
+                cert = load_client_cert(src.client_cert_pem) if src.client_cert_pem else None
             except Exception:  # noqa: BLE001 — uma fonte ruim não derruba as outras
                 logger.warning("syslog: fonte %s ignorada (config inválida)", src.id, exc_info=True)
                 continue
@@ -121,6 +176,7 @@ def load_source_table() -> SourceTable:
                     organization_id=int(integ.organization_id), platform=str(integ.platform),
                     classifier=clf, name=str(src.name),
                 ),
+                client_cert_pem=cert.pem if cert else None, cert_sha256=cert.sha256 if cert else None,
             ))
     return SourceTable(entries)
 
@@ -175,17 +231,18 @@ class Receiver:
         self.stats: Dict[str, int] = {}
 
     # ── entrada ──
-    def handle_line(self, raw: bytes, *, peer_ip: str, port: int, transport: str) -> Optional[str]:
+    def handle_line(
+        self, raw: bytes, *, peer_ip: str, port: int, transport: str, cert_sha256: Optional[str] = None
+    ) -> Optional[str]:
         """Uma linha (sem framing). Devolve o outcome (para testes)."""
         if not raw.strip():
             return None
         if len(raw) > self.max_line:
             raw = raw[: self.max_line]
             self._bump("truncated")
-        match = self.sources.resolve(peer_ip, port, transport)
+        match = self.sources.resolve(peer_ip, port, transport, cert_sha256)
         if match is None:
-            self._bump("unknown_source"); _count(transport, "unknown_source")
-            self._log_unknown(peer_ip, port, transport)
+            self.reject_unknown(peer_ip, port, transport)
             return "unknown_source"
         event = parse_syslog_line(raw)
         stream = match.classifier.classify(event)
@@ -199,10 +256,20 @@ class Receiver:
         self._bump("accepted"); _count(transport, "accepted")
         return "accepted"
 
+    def reject_unknown(self, peer_ip: str, port: int, transport: str) -> None:
+        self.reject("unknown_source", transport)
+        self._log_unknown(peer_ip, port, transport)
+
+    def reject(self, outcome: str, transport: str) -> None:
+        self._bump(outcome)
+        _count(transport, outcome)
+
     def handle_datagram(self, data: bytes, *, peer_ip: str, port: int) -> None:
-        # Um datagrama = uma mensagem (pode vir com \\n no fim; nunca multi-linha por padrão).
-        for line in data.split(b"\n") if b"\n" in data.strip() else (data,):
-            self.handle_line(line, peer_ip=peer_ip, port=port, transport="udp")
+        # Uma mensagem por datagrama (RFC 5426), mas há remetente que junta várias: a
+        # mesma regra do TCP separa as que têm <PRI> e mantém a quebra de linha interna.
+        framer = Framer(self.max_line)
+        for message in framer.feed(data) + framer.flush():
+            self.handle_line(message, peer_ip=peer_ip, port=port, transport="udp")
 
     # ── saída ──
     def pending(self) -> int:
@@ -217,14 +284,20 @@ class Receiver:
 
         queues, self._queues = self._queues, {}
         total = 0
-        for (integration_id, stream, platform), events in queues.items():
+        while queues:
+            key = (integration_id, stream, platform) = next(iter(queues))
+            events = queues.pop(key)
             try:
                 accepted = await produce_raw_async(integration_id, stream, events)
             except Exception:  # noqa: BLE001 — broker fora: devolve para a fila, tenta no próximo tick
                 logger.warning("syslog: falha ao gravar no raw integration_id=%s stream=%s — %d evento(s) retidos",
                                integration_id, stream, len(events), exc_info=True)
-                self._retain((integration_id, stream, platform), events)
+                self._retain(key, events)
                 continue
+            except BaseException:  # cancelado no meio: nada do que saiu da fila pode sumir
+                for k, pending in ((key, events), *queues.items()):
+                    self._retain(k, pending)
+                raise
             total += accepted
             _count_ingest(platform, stream, accepted)
         return total
@@ -257,11 +330,28 @@ class Receiver:
     def _bump(self, k: str) -> None:
         self.stats[k] = self.stats.get(k, 0) + 1
 
-    def _log_unknown(self, ip: str, port: int, transport: str) -> None:
+    def log_tls_failure(self, ip: str, port: int, exc: BaseException) -> None:
+        if self._log_due(ip):
+            logger.warning(
+                "syslog: handshake TLS de %s → :%d falhou (%s); confira o certificado de cliente da fonte",
+                ip, port, exc or type(exc).__name__, extra={"event": "syslog.tls_failed", "peer": ip},
+            )
+
+    def _log_due(self, ip: str) -> bool:
+        """Um aviso por IP por minuto."""
         now = time.monotonic()
-        if now - self._unknown_log_at.get(ip, 0.0) < 60:
-            return
+        last = self._unknown_log_at.get(ip)
+        if last is not None and now - last < 60:
+            return False
+        if len(self._unknown_log_at) >= 1024:
+            # UDP forja a origem: sem teto, cada IP inventado ocuparia memória para sempre.
+            self._unknown_log_at.clear()
         self._unknown_log_at[ip] = now
+        return True
+
+    def _log_unknown(self, ip: str, port: int, transport: str) -> None:
+        if not self._log_due(ip):
+            return
         logger.warning(
             "syslog: mensagem de fonte DESCONHECIDA %s → :%d/%s descartada — cadastre a fonte "
             "(CIDR) na integração para aceitar", ip, port, transport,
@@ -277,136 +367,247 @@ class _UdpProtocol(asyncio.DatagramProtocol):
         self.receiver.handle_datagram(data, peer_ip=addr[0], port=self.port)
 
 
-#: RFC 6587 limita o MSG-LEN a ``NONZERO-DIGIT *DIGIT``; 9 dígitos já passam de
-#: qualquer ``max_line`` razoável. Mais que isso não é octet-counting.
-_OCTET_MAX_DIGITS = 9
+async def _serve_stream(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, receiver: Receiver, port: int, transport: str
+) -> None:
+    """Uma conexão TCP/TLS: separa as mensagens (:mod:`.framing`) e entrega cada uma."""
+    peer_ip = str((writer.get_extra_info("peername") or ("?", 0))[0])
+    tls = writer.get_extra_info("ssl_object") if transport == "tls" else None
+    cert = fingerprint_of_der(tls.getpeercert(binary_form=True)) if tls else None
+    framer = Framer(receiver.max_line)
 
+    def _deliver(messages: List[bytes]) -> bool:
+        """``False`` = a fonte foi removida ou trocou de certificado: encerra."""
+        for body in messages:
+            outcome = receiver.handle_line(
+                body, peer_ip=peer_ip, port=port, transport=transport, cert_sha256=cert
+            )
+            if outcome == "unknown_source":
+                return False
+        return True
 
-async def _read_line_rest(reader: asyncio.StreamReader, receiver: Receiver) -> Optional[bytes]:
-    """Lê até o próximo LF (framing não-transparente). ``None`` = linha grande
-    demais, consumida e descartada."""
-    try:
-        return await reader.readuntil(b"\n")
-    except asyncio.IncompleteReadError as exc:
-        return exc.partial
-    except asyncio.LimitOverrunError as exc:
-        # Descarta a linha INTEIRA até o LF — consumir só ``max_line`` deixava o
-        # resto da linha ser lido como se fosse o próximo frame.
-        receiver._bump("truncated")
-        await reader.read(exc.consumed)
-        while True:
-            try:
-                await reader.readuntil(b"\n")
-                return None
-            except asyncio.IncompleteReadError:
-                return None
-            except asyncio.LimitOverrunError as more:
-                await reader.read(more.consumed)
-
-
-async def _read_octet_frame(reader: asyncio.StreamReader, receiver: Receiver, size: int) -> bytes:
-    """Lê exatamente ``size`` octetos. Acima de ``max_line`` guarda só o começo
-    e descarta o resto do frame, para não desalinhar o próximo."""
-    keep = min(size, receiver.max_line)
-    body = await reader.readexactly(keep)
-    rest = size - keep
-    if rest:
-        receiver._bump("truncated")
-        while rest:
-            rest -= len(await reader.readexactly(min(rest, 65536)))
-    return body
-
-
-async def _serve_stream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, receiver: Receiver, port: int, transport: str) -> None:
-    """Uma conexão TCP/TLS: separa as mensagens e entrega cada uma ao receiver.
-
-    Framing por frame, como a RFC 6587 manda (ADR-0018 Onda 0):
-      * começa com dígito e os dígitos terminam em espaço → octet-counting:
-        lê exatamente MSG-LEN octetos. Frames podem vir colados, sem LF entre
-        eles (rsyslog ``octet-counted``, syslog-ng ``syslog()``);
-      * qualquer outra coisa → não-transparente: a mensagem vai até o LF.
-    Antes o servidor lia até o LF e cortava o corpo no MSG-LEN, jogando fora
-    todos os frames seguintes colados na mesma "linha".
-    """
-    peer = writer.get_extra_info("peername") or ("?", 0)
-    peer_ip = str(peer[0])
     try:
         while True:
             try:
-                first = await reader.readexactly(1)
-            except asyncio.IncompleteReadError:
-                break  # EOF limpo entre frames
-            if first in b"\r\n\t ":
-                continue  # separador/trailer entre frames
-            body: Optional[bytes]
-            if first.isdigit() and first != b"0":
-                digits = first
-                tail = b""
-                while True:
-                    try:
-                        c = await reader.readexactly(1)
-                    except asyncio.IncompleteReadError:
-                        c = b""
-                    if c.isdigit() and len(digits) < _OCTET_MAX_DIGITS:
-                        digits += c
-                        continue
-                    tail = c
+                data = await asyncio.wait_for(reader.read(_READ_BYTES), framer.wait_s)
+            except asyncio.TimeoutError:
+                if not _deliver(framer.flush()):
                     break
-                if tail == b" ":
-                    # Só é octet-counting se a mensagem começa pelo PRI (``<``);
-                    # uma linha crua tipo ``200 OK ...`` segue até o LF.
-                    try:
-                        lead = await reader.readexactly(1)
-                    except asyncio.IncompleteReadError:
-                        lead = b""
-                    if lead == b"<":
-                        try:
-                            body = lead + await _read_octet_frame(
-                                reader, receiver, int(digits) - 1
-                            )
-                        except asyncio.IncompleteReadError as exc:
-                            body = lead + exc.partial  # conexão caiu no meio do frame
-                    elif lead in (b"\n", b""):
-                        body = digits
-                    else:
-                        rest = await _read_line_rest(reader, receiver)
-                        body = None if rest is None else digits + b" " + lead + rest
-                elif tail in (b"\n", b""):
-                    body = digits
-                else:
-                    rest = await _read_line_rest(reader, receiver)
-                    body = None if rest is None else digits + tail + rest
-            else:
-                rest = await _read_line_rest(reader, receiver)
-                body = None if rest is None else first + rest
-            if body is None:
                 continue
-            body = body.rstrip(b"\r\n")
-            if body:
-                receiver.handle_line(body, peer_ip=peer_ip, port=port, transport=transport)
+            if not data:
+                break  # EOF
+            alive = _deliver(framer.feed(data))
             if receiver.maybe_flush_soon():
                 await receiver.flush()
-    except (ConnectionResetError, BrokenPipeError):
-        pass
+            if not alive:
+                break
+    except (OSError, ssl.SSLError):
+        pass  # a conexão caiu; o que chegou é entregue abaixo
     finally:
+        _deliver(framer.flush())
+        for _ in range(framer.truncated):
+            receiver._bump("truncated")
         try:
             writer.close()
         except Exception:  # noqa: BLE001
             pass
 
 
-def _tls_context() -> Optional[ssl.SSLContext]:
-    cert, key = settings.SYSLOG_TLS_CERT, settings.SYSLOG_TLS_KEY
-    if not cert or not key:
-        return None
-    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-    ctx.load_cert_chain(cert, key)
-    if settings.SYSLOG_TLS_CA:
-        # mTLS: só quem apresenta certificado assinado pela CA fala com a porta.
-        ctx.load_verify_locations(settings.SYSLOG_TLS_CA)
-        ctx.verify_mode = ssl.CERT_REQUIRED
-    return ctx
+# ── TLS ────────────────────────────────────────────────────────────────────
 
+class TlsContexts:
+    """Contexto TLS por conjunto de certificados aceitos.
+
+    O IP é conhecido antes do handshake, então só as fontes daquele endereço decidem
+    o que é exigido: cadastrar certificado para um cliente não muda nada para os
+    outros. A data dos arquivos entra na chave: certificado renovado vale na próxima
+    conexão, sem reiniciar."""
+
+    def __init__(self) -> None:
+        self._cache: Dict[Tuple[Any, ...], ssl.SSLContext] = {}
+
+    def get(self, client_certs: Tuple[str, ...]) -> Optional[ssl.SSLContext]:
+        files = (settings.SYSLOG_TLS_CERT, settings.SYSLOG_TLS_KEY, settings.SYSLOG_TLS_CA)
+        if not files[0] or not files[1]:
+            return None
+        key = (client_certs, tuple(os.stat(f).st_mtime_ns if f else 0 for f in files))
+        ctx = self._cache.get(key)
+        if ctx is None:
+            ctx = self._build(client_certs)
+            if len(self._cache) >= 256:
+                self._cache.clear()
+            self._cache[key] = ctx
+        return ctx
+
+    @staticmethod
+    def _build(client_certs: Tuple[str, ...]) -> ssl.SSLContext:
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.load_cert_chain(settings.SYSLOG_TLS_CERT, settings.SYSLOG_TLS_KEY)
+        if settings.SYSLOG_TLS_CA:
+            # mTLS: só quem apresenta certificado assinado pela CA fala com a porta.
+            ctx.load_verify_locations(settings.SYSLOG_TLS_CA)
+            ctx.verify_mode = ssl.CERT_REQUIRED
+        if client_certs:
+            # O certificado cadastrado é a própria âncora (o do Kaspersky é autoassinado).
+            ctx.load_verify_locations(cadata="\n".join(client_certs))
+            ctx.verify_mode = ssl.CERT_REQUIRED
+            ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+            ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+            # Sem retomada de sessão: ela pularia a verificação de um certificado retirado.
+            ctx.options |= ssl.OP_NO_TICKET
+            ctx.num_tickets = 0
+        return ctx
+
+
+# ── escuta TCP/TLS ─────────────────────────────────────────────────────────
+
+_READ_BYTES = 64 * 1024
+
+
+class StreamListener:
+    """Porta TCP ou TLS com admissão ANTES do handshake.
+
+    ``asyncio.start_server`` só avisa depois do TLS pronto: qualquer IP da internet
+    prenderia conexões e CPU. Aqui o ``accept`` é nosso, e IP sem fonte ou acima do
+    limite é fechado na hora."""
+
+    def __init__(
+        self, receiver: Receiver, port: int, transport: str, *,
+        max_total: int, max_per_ip: int, handshake_s: float = 10.0,
+    ) -> None:
+        self.receiver, self.port, self.transport = receiver, port, transport
+        self.max_total, self.max_per_ip, self.handshake_s = max_total, max_per_ip, handshake_s
+        self.open: Dict[str, int] = {}
+        self._tasks: Set[asyncio.Task] = set()
+        self._transports: Set[asyncio.BaseTransport] = set()
+        self._tls = TlsContexts()
+        self._sock: Optional[socket.socket] = None
+        self._accept: Optional[asyncio.Task] = None
+        self._limit_log_at = 0.0
+
+    def start(self, bind: str) -> None:
+        if self.transport == "tls":
+            self._tls.get(())  # certificado ilegível derruba o boot, não a primeira conexão
+        family = socket.AF_INET6 if ":" in bind else socket.AF_INET
+        sock = socket.create_server((bind, self.port), family=family, backlog=256)
+        sock.setblocking(False)
+        self._sock = sock
+        self._accept = asyncio.create_task(self._accept_loop(sock))
+
+    @property
+    def accept_task(self) -> asyncio.Task:
+        assert self._accept is not None
+        return self._accept
+
+    @property
+    def bound_port(self) -> int:
+        assert self._sock is not None
+        return int(self._sock.getsockname()[1])
+
+    async def _accept_loop(self, sock: socket.socket) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            try:
+                conn, addr = await loop.sock_accept(sock)
+            except OSError as exc:
+                if exc.errno not in (errno.ECONNABORTED, errno.EPROTO):
+                    logger.warning("syslog: accept falhou em :%d (%s)", self.port, exc)
+                    await asyncio.sleep(1)  # sem descritores: insistir só queima CPU
+                continue
+            await asyncio.sleep(0)  # com fila cheia o accept não espera: ceder a vez aos outros
+            if not self._admit(addr[0]):
+                conn.close()
+                continue
+            self.open[addr[0]] = self.open.get(addr[0], 0) + 1
+            task = asyncio.create_task(self._serve(conn, addr[0]))
+            self._tasks.add(task)
+            # No callback, e não num ``finally``: a tarefa pode ser cancelada antes de começar.
+            task.add_done_callback(lambda t, ip=addr[0]: self._release(t, ip))
+
+    def _release(self, task: asyncio.Task, ip: str) -> None:
+        self._tasks.discard(task)
+        left = self.open.get(ip, 1) - 1
+        if left > 0:
+            self.open[ip] = left
+        else:
+            self.open.pop(ip, None)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error("syslog: erro ao atender %s", ip, exc_info=task.exception())
+
+    def _admit(self, ip: str) -> bool:
+        if not self.receiver.sources.candidates(ip, self.port, self.transport):
+            self.receiver.reject_unknown(ip, self.port, self.transport)
+            return False
+        if len(self._tasks) >= self.max_total or self.open.get(ip, 0) >= self.max_per_ip:
+            self.receiver.reject("connection_limit", self.transport)
+            now = time.monotonic()
+            if now - self._limit_log_at >= 60:
+                self._limit_log_at = now
+                logger.warning(
+                    "syslog: limite de conexões em :%d/%s (total %d de %d; %s com %d de %d)",
+                    self.port, self.transport, len(self._tasks), self.max_total,
+                    ip, self.open.get(ip, 0), self.max_per_ip, extra={"event": "syslog.connection_limit"},
+                )
+            return False
+        return True
+
+    async def _serve(self, conn: socket.socket, ip: str) -> None:
+        loop = asyncio.get_running_loop()
+        _keepalive(conn)
+        tls: Dict[str, Any] = {}
+        if self.transport == "tls":
+            found = self.receiver.sources.candidates(ip, self.port, self.transport)
+            certs = tuple(e.client_cert_pem for e in found if e.client_cert_pem)
+            try:
+                tls = {"ssl": self._tls.get(certs), "ssl_handshake_timeout": self.handshake_s}
+            except (OSError, ssl.SSLError):
+                logger.exception("syslog: certificado do servidor ilegível; conexão recusada")
+                self.receiver.reject("tls_failed", self.transport)
+                conn.close()
+                return
+        reader = asyncio.StreamReader(limit=_READ_BYTES)
+        protocol = asyncio.StreamReaderProtocol(reader)
+        try:
+            transport, _ = await loop.connect_accepted_socket(lambda: protocol, conn, **tls)
+        except (OSError, ssl.SSLError, asyncio.TimeoutError) as exc:
+            conn.close()
+            self.receiver.reject("tls_failed", self.transport)
+            self.receiver.log_tls_failure(ip, self.port, exc)
+            return
+        writer = asyncio.StreamWriter(transport, protocol, reader, loop)
+        self._transports.add(transport)
+        try:
+            await _serve_stream(reader, writer, receiver=self.receiver, port=self.port, transport=self.transport)
+        finally:
+            self._transports.discard(transport)
+
+    async def close(self) -> None:
+        """Para de aceitar e encerra as conexões; cada uma entrega o que montava.
+
+        Pelo transporte, e não por cancelamento: a conexão pode estar no meio de uma
+        gravação, e no Python 3.11 o ``wait_for`` pode engolir o cancelamento."""
+        if self._accept is not None:
+            self._accept.cancel()
+            await asyncio.wait([self._accept], timeout=1)
+        if self._sock is not None:
+            self._sock.close()
+        for transport in list(self._transports):
+            transport.abort()
+        if self._tasks:
+            await asyncio.wait(list(self._tasks), timeout=5)
+        for task in list(self._tasks):  # handshake pela metade ou broker que não responde
+            task.cancel()
+        if self._tasks:
+            await asyncio.wait(list(self._tasks), timeout=5)
+
+
+def _keepalive(conn: socket.socket) -> None:
+    """Derruba em ~2 min a conexão cujo outro lado sumiu. Não há corte por ociosidade:
+    fonte quieta é normal, e fechar faria o remetente perder a próxima mensagem."""
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):
+        if hasattr(socket, name):
+            conn.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
 
 async def _refresh_sources(receiver: Receiver, stop: asyncio.Event, interval_s: float) -> None:
     while not stop.is_set():
@@ -417,9 +618,47 @@ async def _refresh_sources(receiver: Receiver, stop: asyncio.Event, interval_s: 
         if stop.is_set():
             break
         try:
-            receiver.sources = await asyncio.to_thread(load_source_table)
+            table = await asyncio.to_thread(load_source_table)
+            if table.ambiguous() != receiver.sources.ambiguous():
+                table.log_ambiguous()
+            receiver.sources = table
         except Exception:  # noqa: BLE001 — banco fora: mantém a tabela anterior
             logger.warning("syslog: falha ao recarregar fontes — mantendo as %d atuais", len(receiver.sources), exc_info=True)
+
+
+def _listener(receiver: Receiver, port: int, transport: str) -> StreamListener:
+    return StreamListener(
+        receiver, port, transport,
+        max_total=settings.SYSLOG_MAX_CONNECTIONS, max_per_ip=settings.SYSLOG_MAX_CONNECTIONS_PER_IP,
+    )
+
+
+def _port(kind: str) -> int:
+    """Porta em que escutar; 0 = listener desligado."""
+    if getattr(settings, f"SYSLOG_{kind}_HOST_PORT") == 0:
+        return 0
+    return int(getattr(settings, f"SYSLOG_{kind}_PORT") or 0)
+
+
+_HEARTBEAT_FILE = "/tmp/syslog-heartbeat"
+
+
+async def _heartbeat(tasks: List[asyncio.Task], every_s: float = 10.0) -> None:
+    """Prova de vida lida pelo healthcheck. Para de bater se o laço travar ou se uma
+    das tarefas do receptor morrer: sem ela o processo segue de pé sem receber ou sem
+    gravar."""
+    while True:
+        dead = next((t for t in tasks if t.done()), None)
+        if dead is not None:
+            exc = None if dead.cancelled() else dead.exception()
+            logger.critical("syslog: tarefa interna morreu; o healthcheck vai reiniciar o receptor", exc_info=exc)
+            return
+        try:
+            with open(_HEARTBEAT_FILE, "w"):
+                pass
+        except OSError:
+            logger.warning("syslog: não consegui gravar o heartbeat", exc_info=True)
+        await asyncio.sleep(every_s)
 
 
 async def _amain() -> None:
@@ -442,45 +681,42 @@ async def _amain() -> None:
         except NotImplementedError:  # pragma: no cover — Windows
             pass
 
-    servers: List[Any] = []
+    udp: Optional[asyncio.BaseTransport] = None
+    listeners: List[StreamListener] = []
     bind = settings.SYSLOG_BIND
-    if settings.SYSLOG_UDP_PORT:
-        transport, _ = await loop.create_datagram_endpoint(
-            lambda: _UdpProtocol(receiver, settings.SYSLOG_UDP_PORT), local_addr=(bind, settings.SYSLOG_UDP_PORT),
+    udp_port, tcp_port, tls_port = _port("UDP"), _port("TCP"), _port("TLS")
+    if udp_port:
+        udp, _ = await loop.create_datagram_endpoint(
+            lambda: _UdpProtocol(receiver, udp_port), local_addr=(bind, udp_port),
         )
-        servers.append(transport)
-        logger.info("syslog: UDP em %s:%d", bind, settings.SYSLOG_UDP_PORT)
-    if settings.SYSLOG_TCP_PORT:
-        srv = await asyncio.start_server(
-            lambda r, w: _serve_stream(r, w, receiver=receiver, port=settings.SYSLOG_TCP_PORT, transport="tcp"),
-            bind, settings.SYSLOG_TCP_PORT, limit=settings.SYSLOG_MAX_LINE_BYTES,
-        )
-        servers.append(srv)
-        logger.info("syslog: TCP em %s:%d", bind, settings.SYSLOG_TCP_PORT)
-    ctx = _tls_context()
-    if settings.SYSLOG_TLS_PORT and ctx is not None:
-        srv = await asyncio.start_server(
-            lambda r, w: _serve_stream(r, w, receiver=receiver, port=settings.SYSLOG_TLS_PORT, transport="tls"),
-            bind, settings.SYSLOG_TLS_PORT, ssl=ctx, limit=settings.SYSLOG_MAX_LINE_BYTES,
-        )
-        servers.append(srv)
-        logger.info("syslog: TLS em %s:%d (mTLS=%s)", bind, settings.SYSLOG_TLS_PORT, bool(settings.SYSLOG_TLS_CA))
-    elif settings.SYSLOG_TLS_PORT:
-        logger.warning("syslog: SYSLOG_TLS_PORT definido sem SYSLOG_TLS_CERT/KEY — porta TLS NÃO aberta")
+        logger.info("syslog: UDP em %s:%d", bind, udp_port)
+    if tcp_port:
+        listeners.append(_listener(receiver, tcp_port, "tcp"))
+        logger.info("syslog: TCP em %s:%d", bind, tcp_port)
+    if tls_port and settings.SYSLOG_TLS_CERT and settings.SYSLOG_TLS_KEY:
+        listeners.append(_listener(receiver, tls_port, "tls"))
+        logger.info("syslog: TLS em %s:%d (mTLS=%s)", bind, tls_port, bool(settings.SYSLOG_TLS_CA))
+    elif tls_port:
+        logger.info("syslog: sem SYSLOG_TLS_CERT/KEY — porta TLS NÃO aberta")
+    for item in listeners:
+        item.start(bind)
+    sources.log_ambiguous()
     logger.info("syslog: %d fonte(s) cadastrada(s); recarga a cada %ss", len(sources), settings.SYSLOG_SOURCE_REFRESH_S)
 
     tasks = [
         asyncio.create_task(receiver.run_flusher(stop)),
         asyncio.create_task(_refresh_sources(receiver, stop, settings.SYSLOG_SOURCE_REFRESH_S)),
     ]
+    heartbeat = asyncio.create_task(_heartbeat([*tasks, *(i.accept_task for i in listeners)]))
     await stop.wait()
+    heartbeat.cancel()
     logger.info("syslog: encerrando — drenando %d evento(s) em memória", receiver.pending())
-    for s in servers:
-        try:
-            s.close()
-        except Exception:  # noqa: BLE001
-            pass
+    if udp is not None:
+        udp.close()
+    for item in listeners:
+        await item.close()
     await asyncio.gather(*tasks, return_exceptions=True)
+    await receiver.flush()  # o que as conexões entregaram ao fechar
 
 
 def _init_observability() -> None:

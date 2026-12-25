@@ -133,10 +133,10 @@ def test_udp_e_tcp_de_verdade_incluindo_octet_count(raw):
         fg = b'<134>date=2026-09-06 time=01:02:03 devname="fw" devid="FG1" logid="0000000013" type="traffic" srcip=10.0.5.7'
         # UDP: um datagrama
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(fg, ("127.0.0.1", uport)); s.close()
-        # TCP: newline-delimited + octet-count com \n DENTRO da mensagem
+        # TCP: octet-count com \n DENTRO da mensagem + newline-delimited
         rd, wr = await asyncio.open_connection("127.0.0.1", tport)
         msg2 = b"<13>1 2026-09-06T01:02:03Z h app - - - linha um\ncontinuacao"
-        wr.write(fg + b"\n" + f"{len(msg2)} ".encode() + msg2 + b"\n")
+        wr.write(f"{len(msg2)} ".encode() + msg2 + b"\n" + fg + b"\n")
         await wr.drain(); wr.close()
         for _ in range(50):
             await asyncio.sleep(0.05)

@@ -25,6 +25,7 @@ from ..core import auth as app_auth
 from ..core import tenant
 from ..core.errors import ApiError
 from ..db import database, models
+from ..syslog.certs import load_client_cert
 from ..syslog.parser import parse_syslog_line
 
 router = APIRouter(prefix="/syslog", tags=["syslog"])
@@ -51,6 +52,8 @@ class SyslogSourceCreate(BaseModel):
     transport: str = "any"
     default_stream: str = Field(..., min_length=1, max_length=63)
     classifier: Optional[ClassifierConfig] = None
+    #: Certificado de cliente (PEM) que a fonte TLS tem de apresentar.
+    client_cert_pem: Optional[str] = Field(None, max_length=16_384)
     enabled: bool = True
 
 
@@ -61,7 +64,14 @@ class SyslogSourceUpdate(BaseModel):
     transport: Optional[str] = None
     default_stream: Optional[str] = Field(None, min_length=1, max_length=63)
     classifier: Optional[ClassifierConfig] = None
+    client_cert_pem: Optional[str] = Field(None, max_length=16_384)  # "" ou null = deixa de exigir
     enabled: Optional[bool] = None
+
+
+class ClientCertRead(BaseModel):
+    sha256: str
+    subject: str
+    expires_at: datetime
 
 
 class SyslogSourceRead(BaseModel):
@@ -75,6 +85,7 @@ class SyslogSourceRead(BaseModel):
     transport: str
     default_stream: str
     classifier: ClassifierConfig
+    client_cert: Optional[ClientCertRead] = None
     enabled: bool
     created_at: datetime
     updated_at: datetime
@@ -167,12 +178,86 @@ def _validate_classifier(classifier: Optional[ClassifierConfig], default_stream:
     return json.dumps(cfg, separators=(",", ":")) if cfg and cfg.get("rules") else None
 
 
+def _validate_client_cert(raw: Optional[str]) -> Optional[str]:
+    if not (raw or "").strip():
+        return None
+    try:
+        cert = load_client_cert(str(raw))
+        if not cert.usable:
+            raise _err("syslog.unusable_client_cert", status.HTTP_422_UNPROCESSABLE_ENTITY,
+                       "o certificado está fora da validade ou não permite autenticação de cliente (clientAuth)",
+                       "the certificate is outside its validity period or does not allow client authentication (clientAuth)",
+                       "el certificado está fuera de vigencia o no permite la autenticación de cliente (clientAuth)")
+        return cert.pem
+    except ValueError:
+        raise _err("syslog.invalid_client_cert", status.HTTP_422_UNPROCESSABLE_ENTITY,
+                   "certificado de cliente inválido: cole um único certificado em PEM, sem a chave privada",
+                   "invalid client certificate: paste a single PEM certificate, without the private key",
+                   "certificado de cliente inválido: pegue un único certificado en PEM, sin la clave privada")
+
+
+def _check_origin(db: Session, row: models.SyslogSource, user: models.AppUser) -> None:
+    """A origem precisa identificar UMA integração. Chamar antes de gravar ``row``.
+
+    Vale quando as duas disputam o mesmo tráfego e não têm certificados diferentes:
+
+    * mesma rede, porta e transporte: empate;
+    * fonte aberta dentro da rede de uma com certificado: a aberta é mais específica e
+      ficaria com quem apresentasse o certificado certo;
+    * pedaço da rede de uma organização que o usuário não administra: tomaria o tráfego."""
+    if row.client_cert_pem and row.transport != "tls":
+        raise _err("syslog.client_cert_requires_tls", status.HTTP_422_UNPROCESSABLE_ENTITY,
+                   "certificado de cliente só vale com transporte TLS", "a client certificate requires the TLS transport",
+                   "el certificado de cliente solo vale con transporte TLS")
+    if not row.enabled:
+        return
+    net = ipaddress.ip_network(row.source_cidr)
+    others = (
+        db.query(models.SyslogSource)
+        .join(models.Integration, models.Integration.id == models.SyslogSource.integration_id)
+        .filter(
+            models.SyslogSource.enabled.is_(True), models.Integration.is_active.is_(True),
+            models.SyslogSource.integration_id != row.integration_id,
+        )
+        .all()
+    )
+    for other in others:
+        if row.client_cert_pem and other.client_cert_pem and row.client_cert_pem != other.client_cert_pem:
+            continue
+        other_net = ipaddress.ip_network(other.source_cidr, strict=False)
+        if net.version != other_net.version or not net.overlaps(other_net):
+            continue
+        if row.listen_port and other.listen_port and row.listen_port != other.listen_port:
+            continue
+        if "any" not in (row.transport, other.transport) and row.transport != other.transport:
+            continue
+        clash = (net, row.listen_port, row.transport) == (other_net, other.listen_port, other.transport)
+        if bool(row.client_cert_pem) != bool(other.client_cert_pem):
+            opened, certified = (other_net, net) if row.client_cert_pem else (net, other_net)
+            clash = opened.subnet_of(certified)
+        if clash or (net.subnet_of(other_net) and not tenant.can_access_subtree(user, other.organization_id, db)):
+            # Sem dizer de quem é a outra: pode ser de outro cliente.
+            raise _err("syslog.origin_in_use", status.HTTP_409_CONFLICT,
+                       "a origem {cidr} já é de outra fonte; para separar clientes com o mesmo IP, use TLS com um certificado de cliente em cada fonte (se as duas já existem, desative uma enquanto cadastra os certificados)",
+                       "origin {cidr} already belongs to another source; to tell apart clients sharing an IP, use TLS with a client certificate on each source (if both already exist, disable one while adding the certificates)",
+                       "el origen {cidr} ya es de otra fuente; para separar clientes con la misma IP, use TLS con un certificado de cliente en cada fuente (si ambas ya existen, desactive una mientras registra los certificados)",
+                       cidr=row.source_cidr)
+
+
+def _read_cert(row: models.SyslogSource) -> Optional[ClientCertRead]:
+    if not row.client_cert_pem:
+        return None
+    cert = load_client_cert(row.client_cert_pem)
+    return ClientCertRead(sha256=cert.sha256, subject=cert.subject, expires_at=cert.expires_at)
+
+
 def _read(row: models.SyslogSource, platform: str) -> SyslogSourceRead:
     cfg = json.loads(row.classifier_json) if row.classifier_json else {}
     return SyslogSourceRead(
         id=int(row.id), organization_id=int(row.organization_id), integration_id=int(row.integration_id), platform=platform,
         name=row.name, source_cidr=row.source_cidr, listen_port=row.listen_port, transport=row.transport,
         default_stream=row.default_stream, classifier=ClassifierConfig(**cfg) if cfg else ClassifierConfig(),
+        client_cert=_read_cert(row),
         enabled=bool(row.enabled), created_at=row.created_at, updated_at=row.updated_at,
     )
 
@@ -243,7 +328,9 @@ def create_source(
         organization_id=integ.organization_id, integration_id=integ.id, name=payload.name.strip(),
         source_cidr=cidr, listen_port=payload.listen_port, transport=transport,
         default_stream=payload.default_stream, classifier_json=classifier_json, enabled=payload.enabled,
+        client_cert_pem=_validate_client_cert(payload.client_cert_pem),
     )
+    _check_origin(db, row, user)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -278,6 +365,11 @@ def update_source(
         _validate_streams(integ.platform, default_stream, classifier)
         row.classifier_json = _validate_classifier(classifier, default_stream)
         row.default_stream = default_stream
+    if "client_cert_pem" in fields:
+        row.client_cert_pem = _validate_client_cert(fields["client_cert_pem"])
+    if fields.keys() & {"source_cidr", "transport", "listen_port", "client_cert_pem", "enabled"}:
+        with db.no_autoflush:
+            _check_origin(db, row, user)
     db.commit()
     db.refresh(row)
     return _read(row, integ.platform)

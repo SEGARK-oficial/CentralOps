@@ -981,12 +981,16 @@ class Settings(BaseSettings):
     ENRICH_GEOIP_DIR: str = "/var/lib/centralops/geoip"
 
     # ── Receptor syslog nativo (W3.2) — processo próprio, fora da API ──────
-    # Porta 0/vazia desliga o listener. TLS só abre com cert+key; CA opcional
+    # Porta 0 desliga o listener. TLS só abre com cert+key; CA opcional
     # liga mTLS (só quem apresenta certificado da CA fala com a porta).
     SYSLOG_BIND: str = "0.0.0.0"
     SYSLOG_UDP_PORT: int = 514
     SYSLOG_TCP_PORT: int = 514
     SYSLOG_TLS_PORT: int = 6514
+    # Porta publicada no host (compose). Só o 0 importa: desliga o listener também.
+    SYSLOG_UDP_HOST_PORT: Optional[int] = None
+    SYSLOG_TCP_HOST_PORT: Optional[int] = None
+    SYSLOG_TLS_HOST_PORT: Optional[int] = None
     SYSLOG_TLS_CERT: str = ""
     SYSLOG_TLS_KEY: str = ""
     SYSLOG_TLS_CA: str = ""
@@ -995,6 +999,10 @@ class Settings(BaseSettings):
     SYSLOG_BATCH_MAX: int = 500
     SYSLOG_FLUSH_MS: int = 250
     SYSLOG_MAX_LINE_BYTES: int = 64 * 1024
+    # Conexões simultâneas, por porta e por IP de origem. Cada conexão TLS custa ~0,4 MB
+    # no pico: 300 cabem nos 256 MB do contêiner; para subir, aumente a memória junto.
+    SYSLOG_MAX_CONNECTIONS: int = 300
+    SYSLOG_MAX_CONNECTIONS_PER_IP: int = 100
 
     @field_validator("OCSF_DEFAULT_ENFORCEMENT")
     @classmethod

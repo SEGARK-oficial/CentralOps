@@ -119,7 +119,7 @@ services:
     environment: *ee-license-env
     volumes: *ee-keyring-vol
 
-  # ── Syslog receiver (profile `syslog`): mesma razão — edição consistente na stack. ──
+  # ── Syslog receiver (sobe por padrão): mesma razão — edição consistente na stack. ──
   syslog-receiver:
     image: ${CENTRALOPS_EE_IMAGE:-centralops-ee:latest}
     environment: *ee-license-env

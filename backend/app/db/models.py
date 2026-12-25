@@ -1370,6 +1370,9 @@ class SyslogSource(Base):
     transport = Column(String, nullable=False, default="any", server_default="any")  # any|udp|tcp|tls
     default_stream = Column(String, nullable=False)
     classifier_json = Column(Text, nullable=True)  # {"rules":[{"when","stream"}]}
+    #: Certificado (público) que o cliente TLS tem de apresentar. Separa clientes que
+    #: saem pelo mesmo IP, como os de um console em nuvem.
+    client_cert_pem = Column(Text, nullable=True)
     enabled = Column(Boolean, nullable=False, default=True, server_default=_sa_text("true"))
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
