@@ -1,0 +1,212 @@
+{{- if .Values.syslogReceiver.enabled }}
+{{- $name := printf "%s-syslog-receiver" (include "centralops.fullname" .) }}
+{{- $v := .Values.syslogReceiver }}
+{{- $tls := and $v.ports.tls $v.tls.existingSecret }}
+{{- if not (or $v.ports.udp $v.ports.tcp $tls) }}
+{{- fail "syslogReceiver está ligado sem nenhuma porta: defina ports.udp, ports.tcp ou ports.tls com tls.existingSecret, ou use syslogReceiver.enabled=false." }}
+{{- end }}
+# Receptor syslog nativo. Cada réplica grava direto no tópico raw e não guarda
+# estado, então escala por réplicas atrás do Service.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "centralops.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/component: syslog-receiver
+spec:
+  replicas: {{ $v.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        {{- include "centralops.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/component: syslog-receiver
+    spec:
+      serviceAccountName: {{ include "centralops.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        runAsUser: {{ .Values.workers.runAsUser }}
+        # Escutar em 514 sem root nem capability. Sysctl do pod, aceito pelo perfil
+        # "restricted" (Kubernetes 1.22+).
+        sysctls:
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "0"
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $name }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: syslog-receiver
+          image: "{{ include "centralops.image" (dict "img" .Values.image "context" .) }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Sem ``python -m``: ver raw-processor-deployment.yaml.
+          command:
+            - "/usr/local/bin/start-collector.sh"
+            - "python"
+            - "-c"
+            - "from app.syslog.server import main; main()"
+          envFrom:
+            - configMapRef:
+                name: {{ include "centralops.fullname" . }}-config
+            - secretRef:
+                name: {{ if .Values.secrets.existingSecret }}{{ .Values.secrets.existingSecret }}{{ else }}{{ include "centralops.fullname" . }}-secret{{ end }}
+          env:
+            - { name: SERVICE_ROLE, value: "syslog-receiver" }
+            - { name: SYSLOG_UDP_PORT, value: "{{ $v.ports.udp }}" }
+            - { name: SYSLOG_TCP_PORT, value: "{{ $v.ports.tcp }}" }
+            - { name: SYSLOG_TLS_PORT, value: "{{ if $tls }}{{ $v.ports.tls }}{{ else }}0{{ end }}" }
+            - { name: SYSLOG_MAX_CONNECTIONS, value: "{{ $v.maxConnections }}" }
+            - { name: SYSLOG_MAX_CONNECTIONS_PER_IP, value: "{{ $v.maxConnectionsPerIp }}" }
+            {{- if $tls }}
+            - { name: SYSLOG_TLS_CERT, value: "/syslog-tls/tls.crt" }
+            - { name: SYSLOG_TLS_KEY, value: "/syslog-tls/tls.key" }
+            {{- if $v.tls.requireClientCA }}
+            - { name: SYSLOG_TLS_CA, value: "/syslog-tls/ca.crt" }
+            {{- end }}
+            {{- end }}
+          ports:
+            {{- if $v.ports.udp }}
+            - { name: syslog-udp, containerPort: {{ $v.ports.udp }}, protocol: UDP }
+            {{- end }}
+            {{- if $v.ports.tcp }}
+            - { name: syslog-tcp, containerPort: {{ $v.ports.tcp }}, protocol: TCP }
+            {{- end }}
+            {{- if $tls }}
+            - { name: syslog-tls, containerPort: {{ $v.ports.tls }}, protocol: TCP }
+            {{- end }}
+          # Arquivo tocado a cada 10 s com o receptor vivo; só existe depois que as
+          # portas abriram, então serve também de readiness.
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/syslog-heartbeat) )) -lt 60"]
+            initialDelaySeconds: 120
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "test -f /tmp/syslog-heartbeat"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $tls }}
+            - name: syslog-tls
+              mountPath: /syslog-tls
+              readOnly: true
+            {{- end }}
+            {{- if eq (include "centralops.licenseKeyring.enabled" .) "true" }}
+            {{- include "centralops.licenseKeyring.volumeMount" . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if $tls }}
+        - name: syslog-tls
+          secret:
+            secretName: {{ $v.tls.existingSecret }}
+        {{- end }}
+        {{- if eq (include "centralops.licenseKeyring.enabled" .) "true" }}
+        {{- include "centralops.licenseKeyring.volume" . | nindent 8 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "centralops.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/component: syslog-receiver
+  {{- with $v.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $v.service.type }}
+  {{- if ne $v.service.type "ClusterIP" }}
+  # A fonte é reconhecida pelo IP de origem. Sem Local, o nó troca esse IP pelo dele
+  # e todas as mensagens viram "fonte desconhecida".
+  externalTrafficPolicy: Local
+  {{- end }}
+  {{- if eq $v.service.type "LoadBalancer" }}
+  {{- with $v.service.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- end }}
+  ports:
+    {{- if $v.ports.udp }}
+    - { name: syslog-udp, port: {{ $v.ports.udp }}, targetPort: syslog-udp, protocol: UDP }
+    {{- end }}
+    {{- if $v.ports.tcp }}
+    - { name: syslog-tcp, port: {{ $v.ports.tcp }}, targetPort: syslog-tcp, protocol: TCP }
+    {{- end }}
+    {{- if $tls }}
+    - { name: syslog-tls, port: {{ $v.ports.tls }}, targetPort: syslog-tls, protocol: TCP }
+    {{- end }}
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "centralops.labels" . | nindent 4 }}
+    app.kubernetes.io/component: syslog-receiver
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+{{- if .Values.networkPolicies.enabled }}
+---
+# Equipamentos ficam fora do cluster: qualquer origem chega à porta, e o receptor
+# recusa quem não é fonte cadastrada. Restrinja na borda com loadBalancerSourceRanges.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingress
+  labels:
+    {{- include "centralops.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        {{- if $v.ports.udp }}
+        - { protocol: UDP, port: {{ $v.ports.udp }} }
+        {{- end }}
+        {{- if $v.ports.tcp }}
+        - { protocol: TCP, port: {{ $v.ports.tcp }} }
+        {{- end }}
+        {{- if $tls }}
+        - { protocol: TCP, port: {{ $v.ports.tls }} }
+        {{- end }}
+{{- end }}
+{{- end }}

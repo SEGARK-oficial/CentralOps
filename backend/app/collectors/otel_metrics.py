@@ -248,7 +248,8 @@ _SPEC: Dict[str, Dict[str, Any]] = {
     # mandou algo que o servidor não normaliza.
     "collector_ingest_malformed_total": {"kind": "counter", "unit": "1", "labels": ("vendor", "stream", "reason")},
     # Receptor syslog: cada mensagem recebida, por transporte e destino
-    # (accepted | unknown_source | unclassified | dropped_memory). ``unknown_source``
+    # (accepted | unknown_source | unclassified | dropped_memory) e cada conexão
+    # recusada (unknown_source | connection_limit | tls_failed). ``unknown_source``
     # crescendo é alguém apontando syslog para nós sem fonte cadastrada.
     "collector_syslog_received_total": {"kind": "counter", "unit": "1", "labels": ("transport", "outcome")},
     # data-plane Kafka (produce/consume/lag). ``outcome`` do

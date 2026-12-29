@@ -589,6 +589,40 @@ dataPlane:
       enabled: true
       maxUnavailable: 1
 
+# Receptor syslog nativo: firewall, Linux ou console falam syslog direto com o
+# CentralOps. Só aceita IP de fonte cadastrada na integração.
+syslogReceiver:
+  enabled: true
+  replicaCount: 2
+  # 0 desliga a porta. TLS só abre com tls.existingSecret.
+  ports:
+    udp: 514
+    tcp: 514
+    tls: 6514
+  tls:
+    # Secret do tipo kubernetes.io/tls (tls.crt, tls.key).
+    existingSecret: ""
+    # true = exige de TODOS um certificado assinado pelo ca.crt do mesmo Secret.
+    # Para um certificado por cliente, use o campo da fonte no painel.
+    requireClientCA: false
+  service:
+    # ClusterIP não recebe nada de fora: use LoadBalancer (ou NodePort) para os
+    # equipamentos. UDP e TCP no mesmo LoadBalancer exigem Kubernetes 1.26+ e
+    # suporte do provedor; sem isso, zere ports.udp ou ports.tcp.
+    type: ClusterIP
+    annotations: {}
+    loadBalancerSourceRanges: []
+  # Por réplica e por porta. Cada conexão TLS custa ~0,4 MB no pico.
+  maxConnections: 300
+  maxConnectionsPerIp: 100
+  resources:
+    limits:
+      cpu: "500m"
+      memory: "256Mi"
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+
 # Broker Redpanda IN-CLUSTER — APENAS dev/test (single-node, sem HA). Em produção
 # use MSK/Redpanda Cloud/Confluent e aponte dataPlane.kafka.bootstrapServers.
 devBroker:

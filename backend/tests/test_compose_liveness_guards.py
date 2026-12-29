@@ -44,10 +44,11 @@ _CELERY_WORKERS = (
     "collector-dispatcher",
 )
 
-#: Serviços do data plane (asyncio, sem Celery) → arquivo de heartbeat de cada um.
+#: Serviços da app fora do Celery (asyncio, sem Celery) → arquivo de heartbeat de cada um.
 _DATAPLANE_HEARTBEATS = {
     "collector-raw-processor": "/tmp/processor-heartbeat",
     "collector-kafka-dispatcher": "/tmp/dispatcher-heartbeat",
+    "syslog-receiver": "/tmp/syslog-heartbeat",
 }
 
 _WORKER_HEARTBEAT = "/tmp/worker-heartbeat"

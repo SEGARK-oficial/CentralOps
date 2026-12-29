@@ -34,6 +34,7 @@ helm upgrade --install centralops ./kubernetes/helm/centralops \
 | `*-api` | 2 | uvicorn puro; probes `/readyz` (readiness/startup) + `/livez` (liveness) |
 | `*-frontend` | 2 | nginx-unprivileged; serve SPA + reverse-proxy `/api` |
 | `*-worker-priority/bulk/maintenance/dispatcher` | 1 | filas Celery `-Q` por papel; HPA + liveness por heartbeat em arquivo (`/tmp/worker-heartbeat`) |
+| `*-syslog-receiver` | 2 | syslog UDP/TCP 514 e TLS 6514; Service `ClusterIP` por padrão — troque para `LoadBalancer` para receber de fora. `externalTrafficPolicy: Local` preserva o IP de origem, que identifica a fonte |
 | `*-worker-beat` | 1 | **singleton** (lock RedBeat); sem HPA, sem liveness ping |
 
 ## Sizing & Requisitos Mínimos
@@ -80,6 +81,8 @@ Números **medidos em produção** (k3s 2 vCPU / 4GB por nó, `kubectl top`, Sop
 | `config.otelExporterOtlpEndpoint` | Endpoint OTLP por ambiente (vazio = sem push) |
 | `config.corsOrigins` | Restrinja às origens reais (evite `*`) |
 | `ingress.tls` | TLS de borda — sem isto o tráfego externo é HTTP puro |
+| `syslogReceiver.service.type` / `loadBalancerSourceRanges` | Expõe o syslog aos equipamentos e restringe de onde ele aceita conexão |
+| `syslogReceiver.tls.existingSecret` | Sem ele a porta TLS 6514 não abre |
 | `networkPolicies.ingressControllerNamespace` | Restringe o ingress do frontend ao namespace do seu ingress controller |
 
 ## Postura de segurança (DevSecOps)

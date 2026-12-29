@@ -167,6 +167,19 @@ def test_limites_padrao_cabem_no_host_recomendado() -> None:
     )
 
 
+def test_receptor_syslog_sobe_por_padrao_e_da_para_desligar() -> None:
+    svc = _services(_BASE)["syslog-receiver"]
+    assert not svc.get("profiles")
+    assert svc["deploy"]["replicas"] == "${SYSLOG_RECEIVER_REPLICAS:-1}"
+    # Porta 0 no .env tem de chegar ao processo: a do container é fixa.
+    env = _env(svc)
+    for kind, port in (("UDP", 514), ("TCP", 514), ("TLS", 6514)):
+        assert env[f"SYSLOG_{kind}_PORT"] == str(port)
+        assert env[f"SYSLOG_{kind}_HOST_PORT"] == f"${{SYSLOG_{kind}_PORT:-{port}}}"
+    # Sem APP_MASTER_KEY no .env (dev) a chave vem do volume da API.
+    assert "app-data:/app/data:ro" in svc["volumes"]
+
+
 def test_limite_do_redis_acompanha_o_maxmemory() -> None:
     """O Redis usa memória além do ``maxmemory`` (buffers, cópia do rewrite do
     AOF). Limite do container abaixo de ~1,5x o ``maxmemory`` mata o Redis antes

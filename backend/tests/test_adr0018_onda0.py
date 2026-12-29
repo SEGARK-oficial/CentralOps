@@ -287,8 +287,8 @@ def test_octet_counting_chained_frames():
 
 
 def test_lf_framing_and_trailers_still_work():
-    data = b"<13>linha um\n<13>linha dois\n9 <13>1 - x\r\n200 OK linha crua\n"
-    assert _serve(data) == [b"<13>linha um", b"<13>linha dois", b"<13>1 - x", b"200 OK linha crua"]
+    data = b"9 <13>1 - x\r\n200 OK linha crua\n<13>linha um\n<13>linha dois\n"
+    assert _serve(data) == [b"<13>1 - x", b"200 OK linha crua", b"<13>linha um", b"<13>linha dois"]
 
 
 # ── Roteamento ───────────────────────────────────────────────────────────────

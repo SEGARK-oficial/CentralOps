@@ -4,6 +4,15 @@ Workloads:
   - {{ include "centralops.fullname" . }}-api          (réplicas: {{ .Values.api.replicaCount }})
   - {{ include "centralops.fullname" . }}-frontend     (réplicas: {{ .Values.frontend.replicaCount }})
   - workers: priority, bulk, maintenance, dispatcher, beat(singleton)
+{{- if .Values.syslogReceiver.enabled }}
+  - {{ include "centralops.fullname" . }}-syslog-receiver (réplicas: {{ .Values.syslogReceiver.replicaCount }})
+{{- if eq .Values.syslogReceiver.service.type "ClusterIP" }}
+
+ℹ️  SYSLOG: o receptor está de pé, mas o Service é ClusterIP e só recebe de dentro
+    do cluster. Para equipamentos externos: syslogReceiver.service.type=LoadBalancer
+    e, de preferência, loadBalancerSourceRanges com as redes deles.
+{{- end }}
+{{- end }}
 
 Verifique o rollout:
   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "centralops.fullname" . }}-api
