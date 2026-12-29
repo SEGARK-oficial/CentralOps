@@ -139,6 +139,16 @@ def test_defender_http_error_raises_query_error(monkeypatch):
         p.run_query("bad |", "2026-06-21T00:00:00Z", "2026-06-22T00:00:00Z")
 
 
+def test_defender_403_names_the_permission_that_kql_needs(monkeypatch):
+    """A coleta roda com outras permissões, então a integração pode estar saudável e o KQL não."""
+    p = _def_provider()
+    fake = _Client([_Resp(200, {"access_token": "tok"}), _Resp(403, {"error": {"code": "Forbidden"}})])
+    monkeypatch.setattr(p, "_client", lambda: fake)
+    monkeypatch.setattr(p, "_credentials", lambda: ("tid", "cid", "secret"))
+    with pytest.raises(ProviderQueryError, match="HTTP 403.*ThreatHunting.Read.All"):
+        p.run_query("DeviceInfo", "2026-06-21T00:00:00Z", "2026-06-22T00:00:00Z")
+
+
 def test_defender_empty_kql_rejected(monkeypatch):
     p = _def_provider()
     monkeypatch.setattr(p, "_credentials", lambda: ("tid", "cid", "secret"))

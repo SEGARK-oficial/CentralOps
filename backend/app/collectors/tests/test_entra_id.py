@@ -181,9 +181,10 @@ def test_registered_zero_core_reusing_defender_oauth() -> None:
     plat = get_platform("entra_id")
     assert plat is not None and plat.test_fn is not None
     assert invalid_capabilities(plat.capabilities) == []
-    # refresher e probe REUSADOS do Defender (zero novo)
+    # refresher REUSADO do Defender; o probe é só o login no Graph, porque o do Defender
+    # cobra as permissões do Defender, que um app do Entra ID não tem por que ter.
     assert get("entra_id", "signins").refresh_fn.__name__ == "defender_refresher"
-    assert plat.test_fn.__name__ == "defender_probe"
+    assert plat.test_fn.__name__ == "graph_probe"
 
 
 # ── Janela parada no último evento (incidente out/2026, mesma classe do Sophos) ──

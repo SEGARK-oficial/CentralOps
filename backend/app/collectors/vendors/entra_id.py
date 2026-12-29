@@ -2,7 +2,7 @@
 
 Vendor novo = 1 módulo, ZERO core. Identity #1 em ambientes Microsoft (par do
 Defender já existente). REUSA o OAuth Graph do Defender (mesmo
-``defender_refresher``/``defender_probe`` — client_credentials no tenant Azure AD,
+``defender_refresher``/``graph_probe`` — client_credentials no tenant Azure AD,
 scope ``graph/.default``) — zero refresher/probe novos.
 
 **Endpoints (Graph v1.0):**
@@ -230,7 +230,7 @@ def _parse_retry_after(value: str | None) -> int:
 def _register() -> None:
     from datetime import timedelta as _td
 
-    from ..auth.probes import defender_probe  # mesmo Graph client_credentials
+    from ..auth.probes import graph_probe  # mesmo Graph client_credentials
     from ..auth.refreshers import defender_refresher
     from ..queues import Q_PRIORITY, T_COLLECT_PRIORITY
     from ..registry import (
@@ -250,7 +250,7 @@ def _register() -> None:
             icon_id="microsoft",
             docs_url="https://learn.microsoft.com/en-us/graph/api/resources/azure-ad-auditlog-overview",
             order=25,
-            test_fn=defender_probe,
+            test_fn=graph_probe,
             required_secrets=("client_secret",),
             capabilities=frozenset({"catalog", "auth:test", "collect:signins", "collect:audit"}),
             auth_fields=(

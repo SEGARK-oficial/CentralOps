@@ -7,7 +7,8 @@ com ``{"query": "<KQL>"}`` → ``{"results": [...], "schema": [...]}``.
 
 Auth: OAuth2 client_credentials SÍNCRONO no Azure AD
 (``POST {login}/{tenant}/oauth2/v2.0/token``, scope ``…/.default``). HTTP via seam
-mockável ``_client()``. O teto de janela (30d) é ENFORCED no ``QueryService`` a
+mockável ``_client()``. Permissão de aplicativo do Graph: ``ThreatHunting.Read.All`` (as
+da coleta, ``SecurityAlert``/``SecurityIncident``, não rodam KQL). O teto de janela (30d) é ENFORCED no ``QueryService`` a
 partir da ``QueryCapability.max_window`` (não aqui — o KQL controla o range).
 """
 
@@ -96,8 +97,14 @@ class DefenderProvider(BaseProvider):
                     },
                 )
                 if resp.status_code != 200:
+                    hint = (
+                        ". Confira no Microsoft Entra a permissão de aplicativo ThreatHunting.Read.All, com o "
+                        "consentimento do administrador, e se a licença do Defender inclui advanced hunting"
+                        if resp.status_code == 403
+                        else ""
+                    )
                     raise ProviderQueryError(
-                        f"Defender runHuntingQuery falhou (HTTP {resp.status_code})",
+                        f"Defender runHuntingQuery falhou (HTTP {resp.status_code}){hint}",
                         code="DEFENDER_QUERY_FAILED",
                     )
                 payload = resp.json()
