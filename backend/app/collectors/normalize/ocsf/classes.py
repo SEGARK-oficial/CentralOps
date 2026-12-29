@@ -42,6 +42,8 @@ CLASS_UID_BASE_EVENT = 0
 CLASS_UID_FILE_SYSTEM_ACTIVITY = 1001
 CLASS_UID_SCHEDULED_JOB_ACTIVITY = 1006
 CLASS_UID_PROCESS_ACTIVITY = 1007
+# Limpeza/exportação do próprio log de auditoria (Windows 1102).
+CLASS_UID_EVENT_LOG_ACTIVITY = 1008
 
 # Findings (category 2)
 # Vulnerabilidade num ativo (gestão de vulnerabilidades, ex.: Vicarius vRx):
@@ -53,6 +55,7 @@ CLASS_UID_INCIDENT_FINDING = 2005
 # Identity & Access Management (category 3)
 CLASS_UID_ACCOUNT_CHANGE = 3001
 CLASS_UID_AUTHENTICATION = 3002
+CLASS_UID_GROUP_MANAGEMENT = 3006
 
 # Network Activity (category 4)
 CLASS_UID_NETWORK_ACTIVITY = 4001
@@ -79,11 +82,13 @@ CLASS_NAMES: Mapping[int, str] = {
     CLASS_UID_FILE_SYSTEM_ACTIVITY: "File System Activity",
     CLASS_UID_SCHEDULED_JOB_ACTIVITY: "Scheduled Job Activity",
     CLASS_UID_PROCESS_ACTIVITY: "Process Activity",
+    CLASS_UID_EVENT_LOG_ACTIVITY: "Event Log Activity",
     CLASS_UID_VULNERABILITY_FINDING: "Vulnerability Finding",
     CLASS_UID_DETECTION_FINDING: "Detection Finding",
     CLASS_UID_INCIDENT_FINDING: "Incident Finding",
     CLASS_UID_ACCOUNT_CHANGE: "Account Change",
     CLASS_UID_AUTHENTICATION: "Authentication",
+    CLASS_UID_GROUP_MANAGEMENT: "Group Management",
     CLASS_UID_NETWORK_ACTIVITY: "Network Activity",
     CLASS_UID_HTTP_ACTIVITY: "HTTP Activity",
     CLASS_UID_DNS_ACTIVITY: "DNS Activity",

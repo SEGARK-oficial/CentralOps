@@ -1,13 +1,14 @@
 /**
  * Modelo da Governança OCSF: uma linha por ORGANIZAÇÃO juntando a política
  * (`GET /ocsf/policies`: modo efetivo, herdado ou explícito, autoria) com a
- * evidência agregada (`GET /ocsf/compliance?group_by=organization`: inválidos
- * em 24 h, se a contagem é medição, integrações).
+ * evidência agregada (`GET /ocsf/compliance?group_by=organization`).
  *
- * Regra de integridade: a contagem só é medição quando a validação está ligada
- * E o modo é `quarantine` (`measured`). Fora disso o inválido não passa pela
- * quarentena, e "0" seria ausência de medida lida como conformidade — a tela
- * mostra "Não medido neste modo".
+ * Duas medidas, que não se misturam:
+ * - `rate`: verificados, inválidos e motivos em N dias, em QUALQUER modo. Sem
+ *   evento verificado não há taxa (a tela diz isso, não "0%").
+ * - `invalid`: o que está NA quarentena em 24 h. Só vale no modo `quarantine`
+ *   com a validação ligada (`measured`); fora dele a tela diz que o modo não usa
+ *   quarentena, em vez de um "0" que pareceria conformidade.
  */
 import type {
   OcsfCompliance,
@@ -22,6 +23,24 @@ export const OCSF_MODES: readonly OcsfEnforcementMode[] = ["tag_and_pass", "quar
 /** Janela padrão das contagens quando o backend não informa `window_hours`. */
 export const DEFAULT_WINDOW_HOURS = 24
 
+/** Janela padrão da taxa de inválidos quando o backend não informa `days`. */
+export const DEFAULT_RATE_DAYS = 7
+
+export interface OcsfRate {
+  checked: number
+  invalid: number
+  /** Motivos mais frequentes primeiro. */
+  reasons: Array<[reason: string, events: number]>
+}
+
+export function rateOf(source: Pick<OcsfComplianceItem, "checked" | "invalid" | "reasons"> | undefined): OcsfRate {
+  return {
+    checked: source?.checked ?? 0,
+    invalid: source?.invalid ?? 0,
+    reasons: Object.entries(source?.reasons ?? {}).sort(([ra, a], [rb, b]) => b - a || ra.localeCompare(rb)),
+  }
+}
+
 export interface OcsfOrgRow {
   id: number
   name: string
@@ -34,6 +53,8 @@ export interface OcsfOrgRow {
   integrations: number
   /** Soma de inválidos em quarentena na janela; só tem sentido com `measured`. */
   invalid: number
+  /** Taxa de inválidos na janela em dias, medida em qualquer modo. */
+  rate: OcsfRate
   /** Integrações da organização, mais inválidas primeiro. */
   integrationItems: OcsfComplianceItem[]
   updatedAt: string | null
@@ -62,6 +83,7 @@ export function buildOrgRows(policies: OcsfPolicy[], compliance: OcsfCompliance 
   for (const list of itemsByOrg.values()) {
     list.sort(
       (a, b) =>
+        (b.invalid ?? 0) - (a.invalid ?? 0) ||
         b.invalid_quarantined_24h - a.invalid_quarantined_24h ||
         (a.integration_name ?? "").localeCompare(b.integration_name ?? ""),
     )
@@ -82,6 +104,7 @@ export function buildOrgRows(policies: OcsfPolicy[], compliance: OcsfCompliance 
       measured: isMeasured(validation, p.enforcement_mode),
       integrations: agg?.integrations ?? items.length,
       invalid: agg?.invalid_quarantined_24h ?? items.reduce((s, i) => s + i.invalid_quarantined_24h, 0),
+      rate: rateOf(agg),
       integrationItems: items,
       updatedAt: p.updated_at ?? null,
       updatedBy: p.updated_by ?? null,
@@ -97,6 +120,7 @@ export function buildOrgRows(policies: OcsfPolicy[], compliance: OcsfCompliance 
       measured: agg.measured,
       integrations: agg.integrations,
       invalid: agg.invalid_quarantined_24h,
+      rate: rateOf(agg),
       integrationItems: itemsByOrg.get(agg.organization_id) ?? [],
       updatedAt: null,
       updatedBy: null,
@@ -105,8 +129,9 @@ export function buildOrgRows(policies: OcsfPolicy[], compliance: OcsfCompliance 
   return rows.sort(compareOrgRows)
 }
 
-/** Medidas primeiro, mais inválidos primeiro; depois por nome. */
+/** Mais inválidos na janela primeiro; depois o que está na quarentena e o nome. */
 export function compareOrgRows(a: OcsfOrgRow, b: OcsfOrgRow): number {
+  if (a.rate.invalid !== b.rate.invalid) return b.rate.invalid - a.rate.invalid
   if (a.measured !== b.measured) return a.measured ? -1 : 1
   if (a.measured && a.invalid !== b.invalid) return b.invalid - a.invalid
   return a.name.localeCompare(b.name)

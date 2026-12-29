@@ -45,6 +45,10 @@
       "enrichment": {
         "label": "Enriquecimiento",
         "keywords": "enriquecimiento, enrich, contexto, threat intel, cmdb"
+      },
+      "catalog": {
+        "label": "Catálogo de fuentes",
+        "keywords": "catalogo, fuentes, campos, conectores, openapi"
       }
     }
   },
@@ -92,7 +96,8 @@
       "tokens": "Tokens de API",
       "enrichment": "Enriquecimiento",
       "queryJobs": "Búsqueda federada",
-      "correlationRules": "Correlación"
+      "correlationRules": "Correlación",
+      "catalog": "Catálogo de fuentes"
     }
   },
   "breadcrumbs": {
@@ -131,7 +136,10 @@
       "enrichmentSources": "Fuentes",
       "enrichmentTables": "Tablas",
       "enrichmentCatalog": "Catálogo",
-      "enrichmentExecution": "Ejecución"
+      "enrichmentExecution": "Ejecución",
+      "catalog": "Catálogo de fuentes",
+      "restConnectors": "Conectores REST",
+      "restConnectorNew": "Nuevo conector"
     }
   },
   "globalFilters": {

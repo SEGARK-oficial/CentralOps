@@ -467,6 +467,27 @@ class IntegrationDailyCount(Base):
     updated_at = Column(DateTime, nullable=False)
 
 
+class IntegrationOcsfDailyCount(Base):
+    """Veredito da validação OCSF por integração, dia UTC e motivo.
+
+    ``reason`` é o enum fechado ``validator.OCSF_REASONS`` (``ok`` = válido), então
+    são poucas linhas por integração e dia. Gravada por ``collectors/daily_counts.py``
+    e lida por ``GET /ocsf/compliance``. Independe do modo de enforcement: é a única
+    medida de inválidos em ``tag_and_pass`` e ``fail_closed``."""
+
+    __tablename__ = "integration_ocsf_daily_counts"
+
+    integration_id = Column(
+        Integer,
+        ForeignKey("integrations.id", ondelete="CASCADE"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    day = Column(Date, primary_key=True, index=True)
+    reason = Column(String(32), primary_key=True)
+    events = Column(BigInteger, nullable=False)
+
+
 class CollectionState(Base):
     """Cursor/checkpoint por (integration, stream) para coleta incremental.
 
@@ -1749,6 +1770,30 @@ class DestinationAuditLog(Base):
 
 
 # ── Normalization subsystem ───────────
+
+
+class RestConnector(Base):
+    """Conector REST declarativo: uma plataforma de coleta descrita em JSON.
+
+    Global, como as definições de mapping. Vira a plataforma ``rest_<slug>``
+    (``collectors/vendors/rest_declarative.py``). ``spec`` segue
+    ``collectors/rest_spec.ConnectorSpec`` e nunca guarda credencial: ela é da
+    integração. ``revision`` sobe a cada edição e é a trava contra gravação cruzada."""
+
+    __tablename__ = "rest_connectors"
+
+    id = Column(Integer, primary_key=True)
+    slug = Column(String(48), nullable=False, unique=True)
+    display_name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    docs_url = Column(String(500), nullable=True)
+    spec = Column(Text, nullable=False)
+    revision = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_by_user_id = Column(
+        Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class MappingDefinition(Base):

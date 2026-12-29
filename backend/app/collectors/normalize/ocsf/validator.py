@@ -10,7 +10,10 @@ invariants which catch the gross defects a normalization mapping can produce:
     GATE-4  activity_id ∈ class enum              (else bad_activity_id)
             type_uid == class_uid*100 + activity  (else type_uid_mismatch)
     GATE-5  status_id ∈ class enum   (only if present; else bad_status_id)
-    GATE-6  content-required presence             (ADVISORY — does NOT fail the event)
+    GATE-6  time present, int, epoch in MILLISECONDS   (else bad_time)
+    GATE-7  basic container types: objects are objects, arrays are arrays,
+            text is text           (only if present; else bad_type)
+    GATE-8  content-required presence             (ADVISORY — does NOT fail the event)
 
 Source of truth is the **vendored, versioned** manifest
 (``ocsf/schemas/<version>/manifest.json``) — never a live fetch, never the schema
@@ -18,9 +21,9 @@ server at runtime. Loaded once at boot into an **immutable** registry
 (thread-safe, no lock; O(1) lookup by ``class_uid``). Tier-2 (full JSON Schema:
 required objects/observables/profiles) is deferred.
 
-Runtime posture is **tag-and-pass** behind ``OCSF_VALIDATION_ENABLED``
-(see ``pipeline.py``): the hook tags the envelope + emits metrics but never drops.
-Enforcement (quarantine, per-org policy) is deferred to a later stage.
+This module only judges. What happens to an invalid event is the org's policy
+(``collectors/ocsf_policy.py``): ``tag_and_pass`` (default — tag, count, dispatch),
+``quarantine`` or ``fail_closed``. ``OCSF_VALIDATION_ENABLED`` is the kill switch.
 
 ``reason`` is a **closed enum** (:data:`OCSF_REASONS`) — it is used as a metric
 label and a wire tag, so it must never interpolate a value from the event
@@ -44,7 +47,9 @@ REASON_BAD_SEVERITY_ID = "bad_severity_id"
 REASON_BAD_ACTIVITY_ID = "bad_activity_id"
 REASON_TYPE_UID_MISMATCH = "type_uid_mismatch"
 REASON_BAD_STATUS_ID = "bad_status_id"
-REASON_MISSING_REQUIRED = "missing_required"  # advisory (GATE-6), not an enforced failure
+REASON_BAD_TIME = "bad_time"                  # ausente, não inteiro ou fora de epoch-ms
+REASON_BAD_TYPE = "bad_type"                  # objeto/lista/texto com o tipo errado
+REASON_MISSING_REQUIRED = "missing_required"  # advisory (GATE-8), not an enforced failure
 
 OCSF_REASONS = frozenset(
     {
@@ -56,17 +61,36 @@ OCSF_REASONS = frozenset(
         REASON_BAD_ACTIVITY_ID,
         REASON_TYPE_UID_MISMATCH,
         REASON_BAD_STATUS_ID,
+        REASON_BAD_TIME,
+        REASON_BAD_TYPE,
         REASON_MISSING_REQUIRED,
     }
 )
+
+# ``time`` é ``timestamp_t``: milissegundos. O piso é o mesmo limiar segundos-vs-ms
+# de ``operators._EPOCH_MS_THRESHOLD`` (1e11 ms ≈ 1973; em segundos seria o ano
+# 5138); o teto pega micro e nanossegundos (1e14 ms ≈ ano 5138).
+_TIME_MS_MIN = 100_000_000_000
+_TIME_MS_MAX = 100_000_000_000_000
+
+# Atributos de topo cujo tipo OCSF é objeto, lista ou texto. Só os que os consumidores
+# do pipeline navegam (correlação, enriquecimento, destinos tipados): o tier-2 (JSON
+# Schema completo) é outra conversa. ``None`` é "ausente", nunca erro de tipo.
+_OBJECT_ATTRS = (
+    "metadata", "actor", "user", "group", "device", "src_endpoint", "dst_endpoint",
+    "finding_info", "process", "file", "job", "api", "http_request", "url", "service",
+    "unmapped",
+)
+_ARRAY_ATTRS = ("observables", "vulnerabilities", "finding_info_list", "resources")
+_TEXT_ATTRS = ("message", "class_name", "category_name", "activity_name", "severity", "status")
 
 # severity_id universal enum (OCSF 1.x). Kept local to avoid an import cycle with
 # ``ocsf.classes``; ``test_ocsf_validator`` asserts it equals ``set(SEVERITY_ID.values())``.
 _SEVERITY_IDS = frozenset({0, 1, 2, 3, 4, 5, 6, 99})
 
 # Identity/envelope fields the engine always emits (const rules) or the envelope
-# injects — excluded from the ADVISORY content-required coverage so GATE-6 measures
-# real source-content gaps, not universals already enforced by GATES 1-4.
+# injects — excluded from the ADVISORY content-required coverage so GATE-8 measures
+# real source-content gaps, not universals already enforced by GATES 1-6.
 _ENGINE_PROVIDED = frozenset(
     {"class_uid", "category_uid", "type_uid", "activity_id", "severity_id", "time", "metadata"}
 )
@@ -90,8 +114,8 @@ class OcsfClassSpec:
 class OcsfValidationResult:
     """Outcome of the structural gate for one normalized event.
 
-    ``valid`` is the authoritative structural verdict (GATES 1-5, identity + enums).
-    ``missing_required`` (GATE-6) is advisory and does NOT flip ``valid``.
+    ``valid`` is the authoritative structural verdict (GATES 1-7).
+    ``missing_required`` (GATE-8) is advisory and does NOT flip ``valid``.
     ``in_scope`` is False for a positive ``class_uid`` we simply do not vendor — such
     events are neither counted valid nor invalid for the conformance rate.
     """
@@ -191,6 +215,23 @@ def _result(
     )
 
 
+def _basic_types_ok(normalized: Mapping[str, Any]) -> bool:
+    get = normalized.get
+    for attr in _OBJECT_ATTRS:
+        value = get(attr)
+        if value is not None and not isinstance(value, Mapping):
+            return False
+    for attr in _ARRAY_ATTRS:
+        value = get(attr)
+        if value is not None and not isinstance(value, (list, tuple)):
+            return False
+    for attr in _TEXT_ATTRS:
+        value = get(attr)
+        if value is not None and not isinstance(value, str):
+            return False
+    return True
+
+
 def structural_gate(
     normalized: Mapping[str, Any],
     registry: OcsfValidatorRegistry,
@@ -251,7 +292,18 @@ def structural_gate(
         return _result(valid=False, reason=REASON_BAD_STATUS_ID, in_scope=True,
                        class_uid=class_uid, spec=spec, type_uid=expected_type_uid)
 
-    # ── GATE-6: content-required presence — ADVISORY (never flips ``valid``) ─────
+    # ── GATE-6: time — int em milissegundos ─────────────────────────────────────
+    event_time = normalized.get("time")
+    if not _is_ocsf_int(event_time) or not _TIME_MS_MIN <= event_time < _TIME_MS_MAX:
+        return _result(valid=False, reason=REASON_BAD_TIME, in_scope=True,
+                       class_uid=class_uid, spec=spec, type_uid=expected_type_uid)
+
+    # ── GATE-7: tipos básicos — CONDITIONAL (only when present) ─────────────────
+    if not _basic_types_ok(normalized):
+        return _result(valid=False, reason=REASON_BAD_TYPE, in_scope=True,
+                       class_uid=class_uid, spec=spec, type_uid=expected_type_uid)
+
+    # ── GATE-8: content-required presence — ADVISORY (never flips ``valid``) ─────
     missing = tuple(
         attr
         for attr in spec.required

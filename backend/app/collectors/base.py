@@ -75,6 +75,8 @@ class BaseCollector(abc.ABC):
     # com vendor resolve ``MappingDefinition``. Convenção:
     # ``"<vendor_slug>.<event_kind>"`` (ex: ``"sophos.alert"``).
     event_type: str
+    #: ``False`` quando o stream não sabe consultar por data: o backfill é recusado.
+    supports_backfill: bool = True
 
     def __init__(self, ctx: CollectorContext) -> None:
         self.ctx = ctx

@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button/Button"
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog/ConfirmDialog"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { defaultBulkErrorMessage } from "@/lib/bulk"
+import { formatNumber } from "@/lib/intl"
 import type { OcsfEnforcementMode } from "@/types"
 import { OcsfModeText } from "./OcsfOrgTable"
 import type { OcsfOrgRow } from "./ocsfModel"
@@ -37,13 +38,15 @@ interface Feedback {
 export interface UseOcsfPolicyActionsParams {
   globalDefault: OcsfEnforcementMode
   windowHours: number
+  /** Janela da taxa de inválidos, em dias. */
+  rateDays: number
   /** Depois de gravar (ou desfazer): recarrega a tela. */
   onSaved: () => void
   /** Limpa o rascunho da organização depois de gravar com sucesso. */
   clearDraft: (orgId: number) => void
 }
 
-export function useOcsfPolicyActions({ globalDefault, windowHours, onSaved, clearDraft }: UseOcsfPolicyActionsParams): {
+export function useOcsfPolicyActions({ globalDefault, windowHours, rateDays, onSaved, clearDraft }: UseOcsfPolicyActionsParams): {
   requestChange: (row: OcsfOrgRow, to: OcsfEnforcementMode) => void
   requestReset: (row: OcsfOrgRow) => void
   savingOrgId: number | null
@@ -165,9 +168,14 @@ export function useOcsfPolicyActions({ globalDefault, windowHours, onSaved, clea
               </dd>
             </dl>
             <p data-testid="ocsf-review-evidence">
-              {row.measured
-                ? t("review.invalidCount", { count: row.invalid, hours: windowHours })
-                : t("review.notMeasured")}
+              {row.rate.checked > 0
+                ? t("review.rate", {
+                    count: rateDays,
+                    invalid: formatNumber(row.rate.invalid),
+                    checked: formatNumber(row.rate.checked),
+                  })
+                : t("review.notMeasured", { count: rateDays })}
+              {row.measured && <> · {t("review.invalidCount", { count: row.invalid, hours: windowHours })}</>}
               {" · "}
               {t("review.integrations", { count: row.integrations })}
             </p>

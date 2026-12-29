@@ -182,7 +182,9 @@ python-json-logger==4.1.0
 python-multipart==0.0.32
     # via mcp
 pyyaml==6.0.3
-    # via uvicorn
+    # via
+    #   -r requirements.txt
+    #   uvicorn
 redis==7.4.0
     # via
     #   -r requirements.txt

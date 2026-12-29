@@ -1,30 +1,400 @@
 {
   "rules": [
     {
+      "_comment": [
+        "Classe, categoria, atividade e type_uid saem da MESMA chave (EventID): logon, logoff e",
+        "Kerberos -> Authentication (3002); conta -> Account Change (3001); grupo -> Group Management",
+        "(3006); 4688/4689 -> Process Activity (1007); tarefa agendada -> Scheduled Job Activity (1006);",
+        "1102 (log de auditoria limpo) -> Event Log Activity (1008). O resto -> Base Event, com o",
+        "codigo em metadata.event_code, nunca Logon."
+      ],
       "target": "normalized.class_uid",
-      "const": 3002,
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "4624": 3002,
+        "4625": 3002,
+        "4648": 3002,
+        "4776": 3002,
+        "4778": 3002,
+        "4634": 3002,
+        "4647": 3002,
+        "4779": 3002,
+        "4768": 3002,
+        "4769": 3002,
+        "4770": 3002,
+        "4771": 3002,
+        "4720": 3001,
+        "4741": 3001,
+        "4722": 3001,
+        "4723": 3001,
+        "4724": 3001,
+        "4725": 3001,
+        "4726": 3001,
+        "4743": 3001,
+        "4740": 3001,
+        "4767": 3001,
+        "4738": 3001,
+        "4742": 3001,
+        "4781": 3001,
+        "4728": 3006,
+        "4732": 3006,
+        "4756": 3006,
+        "4729": 3006,
+        "4733": 3006,
+        "4757": 3006,
+        "4730": 3006,
+        "4734": 3006,
+        "4758": 3006,
+        "4727": 3006,
+        "4731": 3006,
+        "4754": 3006,
+        "4688": 1007,
+        "4689": 1007,
+        "4698": 1006,
+        "4702": 1006,
+        "4699": 1006,
+        "4700": 1006,
+        "4701": 1006,
+        "1102": 1008
+      },
+      "default": 0,
       "required": true
     },
     {
       "target": "normalized.class_name",
-      "const": "Authentication"
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "4624": "Authentication",
+        "4625": "Authentication",
+        "4648": "Authentication",
+        "4776": "Authentication",
+        "4778": "Authentication",
+        "4634": "Authentication",
+        "4647": "Authentication",
+        "4779": "Authentication",
+        "4768": "Authentication",
+        "4769": "Authentication",
+        "4770": "Authentication",
+        "4771": "Authentication",
+        "4720": "Account Change",
+        "4741": "Account Change",
+        "4722": "Account Change",
+        "4723": "Account Change",
+        "4724": "Account Change",
+        "4725": "Account Change",
+        "4726": "Account Change",
+        "4743": "Account Change",
+        "4740": "Account Change",
+        "4767": "Account Change",
+        "4738": "Account Change",
+        "4742": "Account Change",
+        "4781": "Account Change",
+        "4728": "Group Management",
+        "4732": "Group Management",
+        "4756": "Group Management",
+        "4729": "Group Management",
+        "4733": "Group Management",
+        "4757": "Group Management",
+        "4730": "Group Management",
+        "4734": "Group Management",
+        "4758": "Group Management",
+        "4727": "Group Management",
+        "4731": "Group Management",
+        "4754": "Group Management",
+        "4688": "Process Activity",
+        "4689": "Process Activity",
+        "4698": "Scheduled Job Activity",
+        "4702": "Scheduled Job Activity",
+        "4699": "Scheduled Job Activity",
+        "4700": "Scheduled Job Activity",
+        "4701": "Scheduled Job Activity",
+        "1102": "Event Log Activity"
+      },
+      "default": "Base Event"
     },
     {
       "target": "normalized.category_uid",
-      "const": 3,
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "4624": 3,
+        "4625": 3,
+        "4648": 3,
+        "4776": 3,
+        "4778": 3,
+        "4634": 3,
+        "4647": 3,
+        "4779": 3,
+        "4768": 3,
+        "4769": 3,
+        "4770": 3,
+        "4771": 3,
+        "4720": 3,
+        "4741": 3,
+        "4722": 3,
+        "4723": 3,
+        "4724": 3,
+        "4725": 3,
+        "4726": 3,
+        "4743": 3,
+        "4740": 3,
+        "4767": 3,
+        "4738": 3,
+        "4742": 3,
+        "4781": 3,
+        "4728": 3,
+        "4732": 3,
+        "4756": 3,
+        "4729": 3,
+        "4733": 3,
+        "4757": 3,
+        "4730": 3,
+        "4734": 3,
+        "4758": 3,
+        "4727": 3,
+        "4731": 3,
+        "4754": 3,
+        "4688": 1,
+        "4689": 1,
+        "4698": 1,
+        "4702": 1,
+        "4699": 1,
+        "4700": 1,
+        "4701": 1,
+        "1102": 1
+      },
+      "default": 0,
       "required": true
     },
     {
       "target": "normalized.category_name",
-      "const": "Identity & Access Management"
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "4624": "Identity & Access Management",
+        "4625": "Identity & Access Management",
+        "4648": "Identity & Access Management",
+        "4776": "Identity & Access Management",
+        "4778": "Identity & Access Management",
+        "4634": "Identity & Access Management",
+        "4647": "Identity & Access Management",
+        "4779": "Identity & Access Management",
+        "4768": "Identity & Access Management",
+        "4769": "Identity & Access Management",
+        "4770": "Identity & Access Management",
+        "4771": "Identity & Access Management",
+        "4720": "Identity & Access Management",
+        "4741": "Identity & Access Management",
+        "4722": "Identity & Access Management",
+        "4723": "Identity & Access Management",
+        "4724": "Identity & Access Management",
+        "4725": "Identity & Access Management",
+        "4726": "Identity & Access Management",
+        "4743": "Identity & Access Management",
+        "4740": "Identity & Access Management",
+        "4767": "Identity & Access Management",
+        "4738": "Identity & Access Management",
+        "4742": "Identity & Access Management",
+        "4781": "Identity & Access Management",
+        "4728": "Identity & Access Management",
+        "4732": "Identity & Access Management",
+        "4756": "Identity & Access Management",
+        "4729": "Identity & Access Management",
+        "4733": "Identity & Access Management",
+        "4757": "Identity & Access Management",
+        "4730": "Identity & Access Management",
+        "4734": "Identity & Access Management",
+        "4758": "Identity & Access Management",
+        "4727": "Identity & Access Management",
+        "4731": "Identity & Access Management",
+        "4754": "Identity & Access Management",
+        "4688": "System Activity",
+        "4689": "System Activity",
+        "4698": "System Activity",
+        "4702": "System Activity",
+        "4699": "System Activity",
+        "4700": "System Activity",
+        "4701": "System Activity",
+        "1102": "System Activity"
+      },
+      "default": "Uncategorized"
     },
     {
       "target": "normalized.activity_id",
-      "const": 1
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "4624": 1,
+        "4625": 1,
+        "4648": 1,
+        "4776": 1,
+        "4778": 1,
+        "4634": 2,
+        "4647": 2,
+        "4779": 2,
+        "4768": 3,
+        "4769": 4,
+        "4770": 5,
+        "4771": 6,
+        "4720": 1,
+        "4741": 1,
+        "4722": 2,
+        "4723": 3,
+        "4724": 4,
+        "4725": 5,
+        "4726": 6,
+        "4743": 6,
+        "4740": 9,
+        "4767": 12,
+        "4738": 99,
+        "4742": 99,
+        "4781": 99,
+        "4728": 3,
+        "4732": 3,
+        "4756": 3,
+        "4729": 4,
+        "4733": 4,
+        "4757": 4,
+        "4730": 5,
+        "4734": 5,
+        "4758": 5,
+        "4727": 6,
+        "4731": 6,
+        "4754": 6,
+        "4688": 1,
+        "4689": 2,
+        "4698": 1,
+        "4702": 2,
+        "4699": 3,
+        "4700": 4,
+        "4701": 5,
+        "1102": 1
+      },
+      "default": 99,
+      "required": true
+    },
+    {
+      "target": "normalized.activity_name",
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "4624": "Logon",
+        "4625": "Logon",
+        "4648": "Logon",
+        "4776": "Logon",
+        "4778": "Logon",
+        "4634": "Logoff",
+        "4647": "Logoff",
+        "4779": "Logoff",
+        "4768": "Authentication Ticket",
+        "4769": "Service Ticket Request",
+        "4770": "Service Ticket Renew",
+        "4771": "Preauth",
+        "4720": "Create",
+        "4741": "Create",
+        "4722": "Enable",
+        "4723": "Password Change",
+        "4724": "Password Reset",
+        "4725": "Disable",
+        "4726": "Delete",
+        "4743": "Delete",
+        "4740": "Lock",
+        "4767": "Unlock",
+        "4738": "Other",
+        "4742": "Other",
+        "4781": "Other",
+        "4728": "Add User",
+        "4732": "Add User",
+        "4756": "Add User",
+        "4729": "Remove User",
+        "4733": "Remove User",
+        "4757": "Remove User",
+        "4730": "Delete",
+        "4734": "Delete",
+        "4758": "Delete",
+        "4727": "Create",
+        "4731": "Create",
+        "4754": "Create",
+        "4688": "Launch",
+        "4689": "Terminate",
+        "4698": "Create",
+        "4702": "Update",
+        "4699": "Delete",
+        "4700": "Enable",
+        "4701": "Disable",
+        "1102": "Clear"
+      },
+      "default": "Other"
     },
     {
       "target": "normalized.type_uid",
-      "const": 300201
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "4624": 300201,
+        "4625": 300201,
+        "4648": 300201,
+        "4776": 300201,
+        "4778": 300201,
+        "4634": 300202,
+        "4647": 300202,
+        "4779": 300202,
+        "4768": 300203,
+        "4769": 300204,
+        "4770": 300205,
+        "4771": 300206,
+        "4720": 300101,
+        "4741": 300101,
+        "4722": 300102,
+        "4723": 300103,
+        "4724": 300104,
+        "4725": 300105,
+        "4726": 300106,
+        "4743": 300106,
+        "4740": 300109,
+        "4767": 300112,
+        "4738": 300199,
+        "4742": 300199,
+        "4781": 300199,
+        "4728": 300603,
+        "4732": 300603,
+        "4756": 300603,
+        "4729": 300604,
+        "4733": 300604,
+        "4757": 300604,
+        "4730": 300605,
+        "4734": 300605,
+        "4758": 300605,
+        "4727": 300606,
+        "4731": 300606,
+        "4754": 300606,
+        "4688": 100701,
+        "4689": 100702,
+        "4698": 100601,
+        "4702": 100602,
+        "4699": 100603,
+        "4700": 100604,
+        "4701": 100605,
+        "1102": 100801
+      },
+      "default": 99,
+      "required": true
     },
     {
       "target": "normalized.time",
@@ -33,14 +403,207 @@
       "required": true
     },
     {
+      "_comment": "Level e sempre 'Information' no canal Security: a severidade vem do EventID.",
       "target": "normalized.severity_id",
-      "const": 1,
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "1102": 4,
+        "4740": 3,
+        "4625": 2,
+        "4771": 2,
+        "4720": 2,
+        "4724": 2,
+        "4728": 3,
+        "4732": 3,
+        "4756": 3,
+        "4698": 3,
+        "4702": 2,
+        "4719": 4,
+        "4697": 3
+      },
+      "default": 1,
       "required": true
     },
     {
       "target": "normalized.severity",
-      "source": "Level",
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "1102": "High",
+        "4740": "Medium",
+        "4625": "Low",
+        "4771": "Low",
+        "4720": "Low",
+        "4724": "Low",
+        "4728": "Medium",
+        "4732": "Medium",
+        "4756": "Medium",
+        "4698": "Medium",
+        "4702": "Low",
+        "4719": "High",
+        "4697": "Medium"
+      },
       "default": "Informational"
+    },
+    {
+      "_comment": "Resultado: 4625/4771 sao falha por definicao; os demais dependem de Keywords ou do codigo NTSTATUS/Kerberos.",
+      "target": "normalized.status_id",
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "4624": 1,
+        "4625": 2,
+        "4648": 1,
+        "4776": 1,
+        "4778": 1,
+        "4634": 1,
+        "4647": 1,
+        "4779": 1,
+        "4768": 1,
+        "4769": 1,
+        "4770": 1,
+        "4771": 2,
+        "4720": 1,
+        "4741": 1,
+        "4722": 1,
+        "4723": 1,
+        "4724": 1,
+        "4725": 1,
+        "4726": 1,
+        "4743": 1,
+        "4740": 1,
+        "4767": 1,
+        "4738": 1,
+        "4742": 1,
+        "4781": 1,
+        "4728": 1,
+        "4732": 1,
+        "4756": 1,
+        "4729": 1,
+        "4733": 1,
+        "4757": 1,
+        "4730": 1,
+        "4734": 1,
+        "4758": 1,
+        "4727": 1,
+        "4731": 1,
+        "4754": 1,
+        "4688": 1,
+        "4689": 1,
+        "4698": 1,
+        "4702": 1,
+        "4699": 1,
+        "4700": 1,
+        "4701": 1,
+        "1102": 1
+      },
+      "default": 0
+    },
+    {
+      "target": "normalized.status",
+      "source": "EventID",
+      "fallback_source": [
+        "EventData.EventID"
+      ],
+      "value_map": {
+        "4624": "Success",
+        "4625": "Failure",
+        "4648": "Success",
+        "4776": "Success",
+        "4778": "Success",
+        "4634": "Success",
+        "4647": "Success",
+        "4779": "Success",
+        "4768": "Success",
+        "4769": "Success",
+        "4770": "Success",
+        "4771": "Failure",
+        "4720": "Success",
+        "4741": "Success",
+        "4722": "Success",
+        "4723": "Success",
+        "4724": "Success",
+        "4725": "Success",
+        "4726": "Success",
+        "4743": "Success",
+        "4740": "Success",
+        "4767": "Success",
+        "4738": "Success",
+        "4742": "Success",
+        "4781": "Success",
+        "4728": "Success",
+        "4732": "Success",
+        "4756": "Success",
+        "4729": "Success",
+        "4733": "Success",
+        "4757": "Success",
+        "4730": "Success",
+        "4734": "Success",
+        "4758": "Success",
+        "4727": "Success",
+        "4731": "Success",
+        "4754": "Success",
+        "4688": "Success",
+        "4689": "Success",
+        "4698": "Success",
+        "4702": "Success",
+        "4699": "Success",
+        "4700": "Success",
+        "4701": "Success",
+        "1102": "Success"
+      },
+      "default": "Unknown"
+    },
+    {
+      "target": "normalized.status_id",
+      "const": 2,
+      "when": {
+        "equals": {
+          "source": "contains(to_string(Keywords || RenderingInfo.Keywords || ''), 'Failure') || contains(to_string(Keywords || ''), '0x8010') || (contains(['4768', '4769', '4770', '4776'], to_string(EventID || EventData.EventID || '')) && !contains(['0x0', '0x00000000', '0'], to_string(Status || EventData.Status || '0x0')))",
+          "value": true
+        }
+      }
+    },
+    {
+      "target": "normalized.status",
+      "const": "Failure",
+      "when": {
+        "equals": {
+          "source": "contains(to_string(Keywords || RenderingInfo.Keywords || ''), 'Failure') || contains(to_string(Keywords || ''), '0x8010') || (contains(['4768', '4769', '4770', '4776'], to_string(EventID || EventData.EventID || '')) && !contains(['0x0', '0x00000000', '0'], to_string(Status || EventData.Status || '0x0')))",
+          "value": true
+        }
+      }
+    },
+    {
+      "target": "normalized.status_code",
+      "source": "Status",
+      "fallback_source": [
+        "EventData.Status"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      }
+    },
+    {
+      "target": "normalized.status_detail",
+      "source": "SubStatus",
+      "fallback_source": [
+        "EventData.SubStatus",
+        "FailureReason",
+        "EventData.FailureReason"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      }
     },
     {
       "target": "normalized.message",
@@ -48,44 +611,835 @@
       "default": null
     },
     {
+      "_comment": "'user' e a conta que entra (3002) ou a conta alterada (3001).",
+      "target": "normalized.user.name",
+      "source": "TargetUserName",
+      "fallback_source": [
+        "EventData.TargetUserName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4624,
+            4625,
+            4648,
+            4776,
+            4778,
+            4634,
+            4647,
+            4779,
+            4768,
+            4769,
+            4770,
+            4771,
+            4720,
+            4741,
+            4722,
+            4723,
+            4724,
+            4725,
+            4726,
+            4743,
+            4740,
+            4767,
+            4738,
+            4742,
+            4781,
+            "4624",
+            "4625",
+            "4648",
+            "4776",
+            "4778",
+            "4634",
+            "4647",
+            "4779",
+            "4768",
+            "4769",
+            "4770",
+            "4771",
+            "4720",
+            "4741",
+            "4722",
+            "4723",
+            "4724",
+            "4725",
+            "4726",
+            "4743",
+            "4740",
+            "4767",
+            "4738",
+            "4742",
+            "4781"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.user.domain",
+      "source": "TargetDomainName",
+      "fallback_source": [
+        "EventData.TargetDomainName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4624,
+            4625,
+            4648,
+            4776,
+            4778,
+            4634,
+            4647,
+            4779,
+            4768,
+            4769,
+            4770,
+            4771,
+            4720,
+            4741,
+            4722,
+            4723,
+            4724,
+            4725,
+            4726,
+            4743,
+            4740,
+            4767,
+            4738,
+            4742,
+            4781,
+            "4624",
+            "4625",
+            "4648",
+            "4776",
+            "4778",
+            "4634",
+            "4647",
+            "4779",
+            "4768",
+            "4769",
+            "4770",
+            "4771",
+            "4720",
+            "4741",
+            "4722",
+            "4723",
+            "4724",
+            "4725",
+            "4726",
+            "4743",
+            "4740",
+            "4767",
+            "4738",
+            "4742",
+            "4781"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.user.uid",
+      "source": "TargetUserSid",
+      "fallback_source": [
+        "EventData.TargetUserSid",
+        "TargetSid",
+        "EventData.TargetSid"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4624,
+            4625,
+            4648,
+            4776,
+            4778,
+            4634,
+            4647,
+            4779,
+            4768,
+            4769,
+            4770,
+            4771,
+            4720,
+            4741,
+            4722,
+            4723,
+            4724,
+            4725,
+            4726,
+            4743,
+            4740,
+            4767,
+            4738,
+            4742,
+            4781,
+            "4624",
+            "4625",
+            "4648",
+            "4776",
+            "4778",
+            "4634",
+            "4647",
+            "4779",
+            "4768",
+            "4769",
+            "4770",
+            "4771",
+            "4720",
+            "4741",
+            "4722",
+            "4723",
+            "4724",
+            "4725",
+            "4726",
+            "4743",
+            "4740",
+            "4767",
+            "4738",
+            "4742",
+            "4781"
+          ]
+        }
+      }
+    },
+    {
+      "_comment": "Group Management: Target* e o GRUPO; Member* e a conta incluida ou removida.",
+      "target": "normalized.group.name",
+      "source": "TargetUserName",
+      "fallback_source": [
+        "EventData.TargetUserName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4728,
+            4732,
+            4756,
+            4729,
+            4733,
+            4757,
+            4730,
+            4734,
+            4758,
+            4727,
+            4731,
+            4754,
+            "4728",
+            "4732",
+            "4756",
+            "4729",
+            "4733",
+            "4757",
+            "4730",
+            "4734",
+            "4758",
+            "4727",
+            "4731",
+            "4754"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.group.domain",
+      "source": "TargetDomainName",
+      "fallback_source": [
+        "EventData.TargetDomainName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4728,
+            4732,
+            4756,
+            4729,
+            4733,
+            4757,
+            4730,
+            4734,
+            4758,
+            4727,
+            4731,
+            4754,
+            "4728",
+            "4732",
+            "4756",
+            "4729",
+            "4733",
+            "4757",
+            "4730",
+            "4734",
+            "4758",
+            "4727",
+            "4731",
+            "4754"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.group.uid",
+      "source": "TargetSid",
+      "fallback_source": [
+        "EventData.TargetSid",
+        "TargetUserSid",
+        "EventData.TargetUserSid"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4728,
+            4732,
+            4756,
+            4729,
+            4733,
+            4757,
+            4730,
+            4734,
+            4758,
+            4727,
+            4731,
+            4754,
+            "4728",
+            "4732",
+            "4756",
+            "4729",
+            "4733",
+            "4757",
+            "4730",
+            "4734",
+            "4758",
+            "4727",
+            "4731",
+            "4754"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.user.name",
+      "source": "MemberName",
+      "fallback_source": [
+        "EventData.MemberName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4728,
+            4732,
+            4756,
+            4729,
+            4733,
+            4757,
+            4730,
+            4734,
+            4758,
+            4727,
+            4731,
+            4754,
+            "4728",
+            "4732",
+            "4756",
+            "4729",
+            "4733",
+            "4757",
+            "4730",
+            "4734",
+            "4758",
+            "4727",
+            "4731",
+            "4754"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.user.uid",
+      "source": "MemberSid",
+      "fallback_source": [
+        "EventData.MemberSid"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4728,
+            4732,
+            4756,
+            4729,
+            4733,
+            4757,
+            4730,
+            4734,
+            4758,
+            4727,
+            4731,
+            4754,
+            "4728",
+            "4732",
+            "4756",
+            "4729",
+            "4733",
+            "4757",
+            "4730",
+            "4734",
+            "4758",
+            "4727",
+            "4731",
+            "4754"
+          ]
+        }
+      }
+    },
+    {
+      "_comment": "Quem fez a acao (Subject*).",
       "target": "normalized.actor.user.name",
-      "source": "TargetUserName || EventData.TargetUserName || SubjectUserName || EventData.SubjectUserName",
-      "default": null
+      "source": "SubjectUserName",
+      "fallback_source": [
+        "EventData.SubjectUserName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      }
     },
     {
       "target": "normalized.actor.user.domain",
-      "source": "TargetDomainName || EventData.TargetDomainName || SubjectDomainName || EventData.SubjectDomainName",
-      "default": null
+      "source": "SubjectDomainName",
+      "fallback_source": [
+        "EventData.SubjectDomainName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      }
     },
     {
       "target": "normalized.actor.user.uid",
-      "source": "TargetUserSid || EventData.TargetUserSid",
+      "source": "SubjectUserSid",
+      "fallback_source": [
+        "EventData.SubjectUserSid"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      }
+    },
+    {
+      "_comment": "Em Authentication o Subject* e so o servico que registrou (SYSTEM, a maquina): o ator segue sendo a conta que entra, como regras e correlacoes ja usam.",
+      "target": "normalized.actor.user.name",
+      "source": "TargetUserName",
+      "fallback_source": [
+        "EventData.TargetUserName",
+        "SubjectUserName",
+        "EventData.SubjectUserName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4624,
+            4625,
+            4648,
+            4776,
+            4778,
+            4634,
+            4647,
+            4779,
+            4768,
+            4769,
+            4770,
+            4771,
+            "4624",
+            "4625",
+            "4648",
+            "4776",
+            "4778",
+            "4634",
+            "4647",
+            "4779",
+            "4768",
+            "4769",
+            "4770",
+            "4771"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.actor.user.domain",
+      "source": "TargetDomainName",
+      "fallback_source": [
+        "EventData.TargetDomainName",
+        "SubjectDomainName",
+        "EventData.SubjectDomainName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4624,
+            4625,
+            4648,
+            4776,
+            4778,
+            4634,
+            4647,
+            4779,
+            4768,
+            4769,
+            4770,
+            4771,
+            "4624",
+            "4625",
+            "4648",
+            "4776",
+            "4778",
+            "4634",
+            "4647",
+            "4779",
+            "4768",
+            "4769",
+            "4770",
+            "4771"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.actor.user.uid",
+      "source": "TargetUserSid",
+      "fallback_source": [
+        "EventData.TargetUserSid",
+        "TargetSid",
+        "EventData.TargetSid",
+        "SubjectUserSid",
+        "EventData.SubjectUserSid"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4624,
+            4625,
+            4648,
+            4776,
+            4778,
+            4634,
+            4647,
+            4779,
+            4768,
+            4769,
+            4770,
+            4771,
+            "4624",
+            "4625",
+            "4648",
+            "4776",
+            "4778",
+            "4634",
+            "4647",
+            "4779",
+            "4768",
+            "4769",
+            "4770",
+            "4771"
+          ]
+        }
+      }
+    },
+    {
+      "_comment": "4688: o processo criado; o criador e o ator.",
+      "target": "normalized.process.pid",
+      "source": "NewProcessId",
+      "fallback_source": [
+        "EventData.NewProcessId"
+      ],
+      "type_cast": "hex_to_int",
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4688,
+            "4688"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.process.file.path",
+      "source": "NewProcessName",
+      "fallback_source": [
+        "EventData.NewProcessName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4688,
+            "4688"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.process.cmd_line",
+      "source": "CommandLine",
+      "fallback_source": [
+        "EventData.CommandLine"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4688,
+            "4688"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.process.parent_process.pid",
+      "source": "ProcessId",
+      "fallback_source": [
+        "EventData.ProcessId"
+      ],
+      "type_cast": "hex_to_int",
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4688,
+            "4688"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.process.parent_process.file.path",
+      "source": "ParentProcessName",
+      "fallback_source": [
+        "EventData.ParentProcessName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4688,
+            "4688"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.actor.process.pid",
+      "source": "ProcessId",
+      "fallback_source": [
+        "EventData.ProcessId"
+      ],
+      "type_cast": "hex_to_int",
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4688,
+            "4688"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.process.pid",
+      "source": "ProcessId",
+      "fallback_source": [
+        "EventData.ProcessId"
+      ],
+      "type_cast": "hex_to_int",
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4689,
+            "4689"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.process.file.path",
+      "source": "ProcessName",
+      "fallback_source": [
+        "EventData.ProcessName"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      },
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4689,
+            "4689"
+          ]
+        }
+      }
+    },
+    {
+      "target": "normalized.job.name",
+      "source": "TaskName",
+      "fallback_source": [
+        "EventData.TaskName"
+      ],
+      "when": {
+        "in": {
+          "source": "EventID || EventData.EventID",
+          "values": [
+            4698,
+            4702,
+            4699,
+            4700,
+            4701,
+            "4698",
+            "4702",
+            "4699",
+            "4700",
+            "4701"
+          ]
+        }
+      },
       "default": null
     },
     {
       "target": "normalized.src_endpoint.ip",
-      "source": "IpAddress || EventData.IpAddress",
-      "default": null
+      "source": "IpAddress",
+      "fallback_source": [
+        "EventData.IpAddress"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      }
     },
     {
       "target": "normalized.src_endpoint.port",
-      "source": "IpPort || EventData.IpPort",
-      "default": null
+      "source": "IpPort",
+      "fallback_source": [
+        "EventData.IpPort"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      }
     },
     {
       "target": "normalized.src_endpoint.name",
-      "source": "WorkstationName || EventData.WorkstationName",
-      "default": null
+      "source": "WorkstationName",
+      "fallback_source": [
+        "EventData.WorkstationName",
+        "Workstation",
+        "EventData.Workstation"
+      ],
+      "value_map": {
+        "-": null,
+        "": null
+      }
     },
     {
       "target": "normalized.logon_type",
-      "source": "LogonType || EventData.LogonType",
+      "source": "LogonType",
+      "fallback_source": [
+        "EventData.LogonType"
+      ],
       "default": null
     },
     {
-      "target": "normalized.status",
-      "source": "Status || EventData.Status",
-      "default": null
+      "target": "normalized.logon_type_id",
+      "source": "LogonType",
+      "fallback_source": [
+        "EventData.LogonType"
+      ],
+      "value_map": {
+        "0": 0,
+        "2": 2,
+        "3": 3,
+        "4": 4,
+        "5": 5,
+        "7": 7,
+        "8": 8,
+        "9": 9,
+        "10": 10,
+        "11": 11,
+        "12": 12,
+        "13": 13
+      },
+      "default": 99,
+      "when": {
+        "exists": "LogonType || EventData.LogonType"
+      }
     },
     {
       "target": "normalized.device.hostname",

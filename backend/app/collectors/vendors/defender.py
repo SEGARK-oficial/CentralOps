@@ -259,7 +259,8 @@ def _register() -> None:
                 AuthField(key="tenant_id", label="Tenant ID", type="string", required=True,
                           help_text="Azure AD Tenant ID"),
                 AuthField(key="client_id", label="Client ID", type="string", required=True,
-                          help_text="Azure AD App Registration Client ID"),
+                          help_text="Azure AD App Registration Client ID (perms SecurityAlert.Read.All, "
+                                    "SecurityIncident.Read.All e, para KQL, ThreatHunting.Read.All)"),
                 AuthField(key="client_secret", label="Client Secret", type="secret", required=True),
             ),
         )

@@ -162,7 +162,7 @@ def test_compliance_report_counts_validate_quarantine(client_factory) -> None:
     r = client.get("/api/ocsf/compliance")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["validation_enabled"] is False
+    assert body["validation_enabled"] is True
     assert body["global_default"] == "tag_and_pass"
     assert body["ocsf_version"] == "1.8.0"
     item = next(i for i in body["items"] if i["integration_id"] == iid)

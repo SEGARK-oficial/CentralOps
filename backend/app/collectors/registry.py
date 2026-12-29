@@ -289,6 +289,51 @@ def _resolve_dynamic(platform: str) -> None:
         logger.warning("registry: resolver de streams de %r falhou", platform, exc_info=True)
 
 
+# Plataformas INTEIRAS que vivem no banco (conector REST declarativo): prefixo do
+# slug → resolver. O prefixo evita consultar o banco para plataforma de código.
+_PLATFORM_RESOLVERS: Dict[str, Callable[[], Any]] = {}
+
+
+def register_platform_resolver(prefix: str, resolver: Callable[[], Any]) -> None:
+    _PLATFORM_RESOLVERS[prefix] = resolver
+
+
+def _resolve_platforms(platform: Optional[str] = None) -> None:
+    """Sincroniza as plataformas do banco. ``platform=None`` = todas.
+
+    Roda mesmo quando a plataforma já está registrada: ela pode ter sido EDITADA em
+    outro processo. O cache é do resolver."""
+    for prefix, fn in list(_PLATFORM_RESOLVERS.items()):
+        if platform is not None and not platform.startswith(prefix):
+            continue
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 — banco fora não derruba o chamador
+            # Sem traceback: com o banco fora isto se repete a cada sincronização.
+            logger.warning("registry: resolver de plataformas %r falhou: %s", prefix, type(exc).__name__)
+
+
+def replace_dynamic_platform(
+    platform: PlatformRegistration, streams: List[CollectorRegistration]
+) -> None:
+    """Publica (ou troca) uma plataforma do banco com TODOS os seus streams.
+
+    Os streams que saíram da definição somem daqui, e o próximo disparo do beat para
+    eles vira "não registrado"."""
+    for reg in streams:
+        _REGISTRY[(reg.platform, reg.stream)] = reg
+    _PLATFORM_REGISTRY[platform.platform] = platform
+    keep = {reg.stream for reg in streams}
+    for key in [k for k in _REGISTRY if k[0] == platform.platform and k[1] not in keep]:
+        _REGISTRY.pop(key, None)
+
+
+def remove_dynamic_platform(platform: str) -> None:
+    _PLATFORM_REGISTRY.pop(platform, None)
+    for key in [k for k in _REGISTRY if k[0] == platform]:
+        _REGISTRY.pop(key, None)
+
+
 def register(reg: CollectorRegistration) -> None:
     """Registra uma (platform, stream). Idempotente; sobrescreve warns."""
     key = (reg.platform, reg.stream)
@@ -301,6 +346,7 @@ def register(reg: CollectorRegistration) -> None:
 
 
 def get(platform: str, stream: str) -> CollectorRegistration:
+    _resolve_platforms(platform)
     if (platform, stream) not in _REGISTRY:
         _resolve_dynamic(platform)
     try:
@@ -313,6 +359,7 @@ def get(platform: str, stream: str) -> CollectorRegistration:
 
 
 def has(platform: str, stream: str) -> bool:
+    _resolve_platforms(platform)
     if (platform, stream) not in _REGISTRY:
         _resolve_dynamic(platform)
     return (platform, stream) in _REGISTRY
@@ -325,6 +372,7 @@ def is_registered(platform: str, stream: str) -> bool:
 
 
 def iter_for_platform(platform: str) -> Iterator[CollectorRegistration]:
+    _resolve_platforms(platform)
     _resolve_dynamic(platform)
     for reg in list(_REGISTRY.values()):
         if reg.platform == platform:
@@ -332,6 +380,7 @@ def iter_for_platform(platform: str) -> Iterator[CollectorRegistration]:
 
 
 def all_registrations() -> List[CollectorRegistration]:
+    _resolve_platforms()
     return list(_REGISTRY.values())
 
 
@@ -375,6 +424,7 @@ def register_platform(reg: PlatformRegistration) -> None:
 
 
 def get_platform(platform: str) -> Optional[PlatformRegistration]:
+    _resolve_platforms(platform)
     return _PLATFORM_REGISTRY.get(platform)
 
 
@@ -387,6 +437,7 @@ def is_push_platform(platform: str) -> bool:
 
 def all_platforms() -> List[PlatformRegistration]:
     """Catálogo ordenado (order, depois display_name) para a galeria da UI."""
+    _resolve_platforms()
     return sorted(
         _PLATFORM_REGISTRY.values(), key=lambda r: (r.order, r.display_name.lower())
     )
@@ -397,6 +448,7 @@ def clear() -> None:
     _REGISTRY.clear()
     _PLATFORM_REGISTRY.clear()
     _STREAM_RESOLVERS.clear()
+    _PLATFORM_RESOLVERS.clear()
 
 
 # ── Resolução de provider (registry de fonte ÚNICO) ─────────────
