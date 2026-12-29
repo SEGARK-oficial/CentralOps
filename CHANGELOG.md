@@ -1,5 +1,36 @@
 # Changelog
 
+## [2.30.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.29.0...v2.30.0) (2026-12-29)
+
+
+### Features
+
+* **coleta:** conector REST declarativo, importador OpenAPI e catálogo de fontes ([ad1800f](https://github.com/SEGARK-oficial/CentralOps/commit/ad1800fed6ea0dad117e925303aaebcdcc34e936))
+* **coleta:** conector REST declarativo, importador OpenAPI e catálogo de fontes (backend) ([409dc43](https://github.com/SEGARK-oficial/CentralOps/commit/409dc431fb0f883b2416f328f1e35f894631a530))
+* **defender:** evidências do alerta no OCSF e o motivo do KQL recusado ([7bf26ff](https://github.com/SEGARK-oficial/CentralOps/commit/7bf26ff0e65c380e4b90cdbdfeb374d201b7c31c))
+* **defender:** o alerta leva host, conta, processo, arquivo, hash, IP e URL ([7d49779](https://github.com/SEGARK-oficial/CentralOps/commit/7d4977934de9f5b79054c04aab29561f636711d7))
+* **ocsf:** validação ligada por padrão, taxa de inválidos na tela e classe OCSF por tipo de evento ([7da137d](https://github.com/SEGARK-oficial/CentralOps/commit/7da137dae6a4a9ac79bc1906602cf48532ea4000))
+* **ocsf:** validação ligada por padrão, taxa de inválidos na tela e classe OCSF por tipo de evento ([afb77d7](https://github.com/SEGARK-oficial/CentralOps/commit/afb77d7b3dc4ff6f2d1f9d2e9e32db558939ef68))
+* **syslog:** receptor por padrão, identidade por certificado, limites e quebra de linha ([3d30a80](https://github.com/SEGARK-oficial/CentralOps/commit/3d30a8045c2ee880d5dd34ca71b609f555c82888))
+* **syslog:** receptor sobe por padrão no compose e no Helm ([b2742bc](https://github.com/SEGARK-oficial/CentralOps/commit/b2742bc9909be836667162a56d45487e52718dfb))
+* **ui:** catálogo de fontes e editor de conectores REST ([a883a6c](https://github.com/SEGARK-oficial/CentralOps/commit/a883a6c69e980f07181ead42064aa83c28769d9d))
+
+
+### Bug Fixes
+
+* **coleta:** conector REST não perde registro atrasado, backfill nem página ([6f4db35](https://github.com/SEGARK-oficial/CentralOps/commit/6f4db35d1ff3c303f947e98681535f26f03338e6))
+* **defender:** a consulta KQL recusada devolve o motivo da Microsoft ([25867bc](https://github.com/SEGARK-oficial/CentralOps/commit/25867bc73ab127e3c786275dc374e67576d0132c))
+* **defender:** o teste de conexão confere as permissões do app e o KQL diz qual falta ([84f2d63](https://github.com/SEGARK-oficial/CentralOps/commit/84f2d63c361a1cdb4d44cdbac83ab7d9e23706f2))
+* **defender:** o teste de conexão confere as permissões do app e o KQL diz qual falta ([0e02f70](https://github.com/SEGARK-oficial/CentralOps/commit/0e02f70b27a2d27643f905148c5a975de8fbaf5d))
+* **syslog:** a migração 0008 passa a partir da 0007 ([d952998](https://github.com/SEGARK-oficial/CentralOps/commit/d952998b355c9d12ede018a7172f93d6c55c8bc0))
+* **syslog:** encerramento sem perda e origem sem ambiguidade com certificado ([218a388](https://github.com/SEGARK-oficial/CentralOps/commit/218a3884aa1810a66e5618bfa334aff9b53df634))
+* **syslog:** identidade por certificado, limite de conexões e quebra de linha ([0c835b4](https://github.com/SEGARK-oficial/CentralOps/commit/0c835b49bb0beb2ee2d11d074ebb3ec02c0017bf))
+
+
+### Performance Improvements
+
+* **normalize:** cada expressão de when roda uma vez por evento ([ad6e11e](https://github.com/SEGARK-oficial/CentralOps/commit/ad6e11ec4cc8c7546e6829164a05d9c720e83eda))
+
 ## [2.29.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.28.0...v2.29.0) (2026-12-23)
 
 
