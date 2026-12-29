@@ -28,6 +28,49 @@ _GRAPH = "https://graph.microsoft.com/v1.0"
 _LOGIN = "https://login.microsoftonline.com"
 _SCOPE = "https://graph.microsoft.com/.default"
 
+#: Teto do texto da Microsoft que entra no erro da consulta.
+_ERROR_TEXT_MAX = 600
+
+
+def _graph_error(resp) -> str:
+    """Código e mensagem do erro do Graph (``{"error": {"code", "message", "innererror"}}``), numa linha.
+
+    Num KQL recusado é esse texto que diz o motivo ("Failed to resolve column 'X'"); sem ele, só o
+    código HTTP. Um corpo fora desse formato (HTML de um proxy, por exemplo) não entra no erro."""
+    try:
+        error = (resp.json() or {}).get("error")
+    except Exception:  # noqa: BLE001 - corpo que não é JSON
+        return ""
+    if not isinstance(error, dict):
+        return ""
+    codes = [error.get("code")]
+    inner = error.get("innererror") or error.get("innerError")
+    while isinstance(inner, dict):  # o mais interno é o específico
+        codes.append(inner.get("code"))
+        inner = inner.get("innererror") or inner.get("innerError")
+    code = next((c for c in reversed(codes) if isinstance(c, str) and c.strip()), "")
+    message = error.get("message") if isinstance(error.get("message"), str) else ""
+    text = ": ".join(p for p in (" ".join(code.split()), " ".join(message.split())) if p)
+    return text if len(text) <= _ERROR_TEXT_MAX else text[: _ERROR_TEXT_MAX - 1] + "…"
+
+
+def _query_error(resp) -> ProviderQueryError:
+    status = resp.status_code
+    said = _graph_error(resp)
+    text = f"Defender runHuntingQuery falhou (HTTP {status})" + (f": {said}" if said else "")
+    if status == 403:
+        text += (
+            ". Confira no Microsoft Entra a permissão de aplicativo ThreatHunting.Read.All, com o "
+            "consentimento do administrador, e se a licença do Defender inclui advanced hunting"
+        )
+    if status == 429:
+        wait = str(resp.headers.get("Retry-After") or "").strip()
+        text += ". A cota de advanced hunting do tenant acabou por agora" + (
+            f"; tente de novo em {wait} s" if wait.isdigit() else "; tente de novo em alguns minutos"
+        )
+        return ProviderQueryError(text, code="DEFENDER_QUERY_THROTTLED", status_code=429)
+    return ProviderQueryError(text, code="DEFENDER_QUERY_FAILED")
+
 
 class DefenderProvider(BaseProvider):
     platform = "microsoft_defender"
@@ -97,18 +140,14 @@ class DefenderProvider(BaseProvider):
                     },
                 )
                 if resp.status_code != 200:
-                    hint = (
-                        ". Confira no Microsoft Entra a permissão de aplicativo ThreatHunting.Read.All, com o "
-                        "consentimento do administrador, e se a licença do Defender inclui advanced hunting"
-                        if resp.status_code == 403
-                        else ""
-                    )
-                    raise ProviderQueryError(
-                        f"Defender runHuntingQuery falhou (HTTP {resp.status_code}){hint}",
-                        code="DEFENDER_QUERY_FAILED",
-                    )
+                    raise _query_error(resp)
                 payload = resp.json()
-                items = payload.get("results") or []
+                # O Graph anota o tipo de alguns valores ao lado deles ("Count@odata.type"):
+                # anotação, não coluna da consulta.
+                items = [
+                    {k: v for k, v in row.items() if "@odata." not in k} if isinstance(row, dict) else row
+                    for row in payload.get("results") or []
+                ]
         except ProviderError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -116,4 +155,4 @@ class DefenderProvider(BaseProvider):
                 f"Defender query erro: {exc}", code="DEFENDER_QUERY_ERROR"
             ) from exc
 
-        return QueryResult(items=list(items), total=len(items))
+        return QueryResult(items=items, total=len(items))

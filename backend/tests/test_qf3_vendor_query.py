@@ -23,9 +23,10 @@ from backend.app.providers.errors import ProviderConfigurationError, ProviderQue
 
 
 class _Resp:
-    def __init__(self, status_code, payload):
+    def __init__(self, status_code, payload, headers=None):
         self.status_code = status_code
         self._payload = payload
+        self.headers = headers or {}
         self.text = str(payload)
 
     def json(self):
@@ -147,6 +148,59 @@ def test_defender_403_names_the_permission_that_kql_needs(monkeypatch):
     monkeypatch.setattr(p, "_credentials", lambda: ("tid", "cid", "secret"))
     with pytest.raises(ProviderQueryError, match="HTTP 403.*ThreatHunting.Read.All"):
         p.run_query("DeviceInfo", "2026-06-21T00:00:00Z", "2026-06-22T00:00:00Z")
+
+
+def _refused(monkeypatch, response):
+    p = _def_provider()
+    fake = _Client([_Resp(200, {"access_token": "tok"}), response])
+    monkeypatch.setattr(p, "_client", lambda: fake)
+    monkeypatch.setattr(p, "_credentials", lambda: ("tid", "cid", "secret"))
+    with pytest.raises(ProviderQueryError) as caught:
+        p.run_query("DeviceInfo | project X", "2026-06-21T00:00:00Z", "2026-06-22T00:00:00Z")
+    return caught.value
+
+
+def test_defender_error_carries_what_microsoft_said(monkeypatch):
+    """Sem o texto do Graph, um KQL com a coluna errada e um com a sintaxe errada dão o mesmo erro."""
+    error = _refused(monkeypatch, _Resp(400, {"error": {
+        "code": "BadRequest",
+        "message": "'project' operator: Failed to resolve column\n named 'X'. Fix semantic errors in your query.",
+        "innererror": {"code": "SEM0100", "request-id": "6f0a0c1e"},
+    }}))
+    assert error.code == "DEFENDER_QUERY_FAILED"
+    assert "HTTP 400): SEM0100: 'project' operator: Failed to resolve column named 'X'." in error.message
+    assert "6f0a0c1e" not in error.message
+
+
+@pytest.mark.parametrize("body", [{"error": "bad kql"}, {"error": {"code": None, "message": 7}}, {}, [], None, "<html>"])
+def test_defender_error_with_another_body_still_says_the_status(monkeypatch, body):
+    assert _refused(monkeypatch, _Resp(500, body)).message == "Defender runHuntingQuery falhou (HTTP 500)"
+
+
+def test_defender_error_text_has_a_ceiling(monkeypatch):
+    message = _refused(monkeypatch, _Resp(400, {"error": {"code": "BadRequest", "message": "x" * 5000}})).message
+    assert len(message) < 700 and message.endswith("…")
+
+
+@pytest.mark.parametrize("headers, said", [
+    ({"Retry-After": "120"}, "tente de novo em 120 s"),
+    ({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, "tente de novo em alguns minutos"),
+    ({}, "tente de novo em alguns minutos"),
+])
+def test_defender_429_says_the_quota_ended_and_when_to_try_again(monkeypatch, headers, said):
+    error = _refused(monkeypatch, _Resp(429, {"error": {"code": "TooManyRequests"}}, headers))
+    assert error.code == "DEFENDER_QUERY_THROTTLED" and error.status_code == 429 and said in error.message
+
+
+def test_defender_rows_come_without_the_annotations_of_odata(monkeypatch):
+    p = _def_provider()
+    fake = _Client([_Resp(200, {"access_token": "tok"}), _Resp(200, {"results": [
+        {"@odata.type": "#microsoft.graph.security.huntingRowResult", "hostname": "pc1",
+         "events@odata.type": "#Int64", "events": 3}]})])
+    monkeypatch.setattr(p, "_client", lambda: fake)
+    monkeypatch.setattr(p, "_credentials", lambda: ("tid", "cid", "secret"))
+    res = p.run_query("DeviceInfo", "2026-06-21T00:00:00Z", "2026-06-22T00:00:00Z")
+    assert res.items == [{"hostname": "pc1", "events": 3}]
 
 
 def test_defender_empty_kql_rejected(monkeypatch):
