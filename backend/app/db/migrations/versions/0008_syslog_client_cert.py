@@ -1,7 +1,7 @@
 """certificado de cliente por fonte syslog (syslog_sources.client_cert_pem)
 
 Revision ID: 0008_syslog_client_cert
-Revises: 0005_daily_counts
+Revises: 0007_rest_connectors
 Create Date: 2026-12-24
 
 Coluna anulável, sem valor padrão: só catálogo no Postgres. Idempotente porque o
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = "0008_syslog_client_cert"
-down_revision = "0005_daily_counts"
+down_revision = "0007_rest_connectors"
 branch_labels = None
 depends_on = None
 

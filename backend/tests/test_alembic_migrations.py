@@ -190,7 +190,7 @@ def test_0008_adds_the_syslog_client_cert_and_downgrades(temp_db):
     column = "client_cert_pem"
     database.initialize_database()
     assert column in _columns(temp_db, "syslog_sources")
-    command.downgrade(database._alembic_config(), "0005_daily_counts")
+    command.downgrade(database._alembic_config(), "0007_rest_connectors")
     assert column not in _columns(temp_db, "syslog_sources")
     command.upgrade(database._alembic_config(), "0008_syslog_client_cert")
     assert column in _columns(temp_db, "syslog_sources")
