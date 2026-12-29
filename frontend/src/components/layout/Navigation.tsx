@@ -22,6 +22,7 @@ import {
   PackageXIcon,
   HeartPulseIcon,
   LayoutTemplateIcon,
+  LibraryIcon,
   SparklesIcon,
   XIcon,
 } from "lucide-react"
@@ -263,6 +264,7 @@ export const Navigation: React.FC<NavigationProps> = ({ open = false, onClose, c
       items: [
         { key: "integrations", label: t("navigation.items.integrations"), path: "/integrations", icon: <PlugIcon size={18} /> },
         { key: "collectors", label: t("navigation.items.collectors"), path: "/collectors", icon: <ZapIcon size={18} /> },
+        { key: "catalog", label: t("navigation.items.catalog"), path: "/catalog", icon: <LibraryIcon size={18} /> },
       ],
     },
     {
