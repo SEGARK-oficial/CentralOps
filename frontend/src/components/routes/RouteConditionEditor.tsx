@@ -13,6 +13,7 @@ import type { RouteCondition } from "@/types"
 // aqui o value permanece cru — só o label exibido é amigável.
 const FIELDS = [
   "severity_id",
+  "class_uid",
   "vendor",
   "platform",
   "organization_id",
@@ -23,7 +24,7 @@ const FIELDS = [
   "data_geography",
   "detection_matched",
 ] as const
-const NUMERIC = new Set(["severity_id", "organization_id", "integration_id", "customer_id"])
+const NUMERIC = new Set(["severity_id", "class_uid", "organization_id", "integration_id", "customer_id"])
 
 // Campos cujo valor é BOOLEANO no envelope. Sem isto, `coerce` devolveria a
 // string "true" (ele só converte NUMERIC) e a condição seria gravada como

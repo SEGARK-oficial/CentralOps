@@ -5,8 +5,9 @@
 - ``PUT    /api/ocsf/policies/{org_id}``       — set an org's enforcement mode (audited)
 - ``DELETE /api/ocsf/policies/{org_id}``       — back to the global default (audited)
 - ``POST   /api/ocsf/policies/bulk``           — set mode (or reset) for N orgs (audited)
-- ``GET    /api/ocsf/compliance``              — per-integration OCSF-quarantine counts
-                                                  (24h) + optional per-org aggregate
+- ``GET    /api/ocsf/compliance``              — per-integration checked/invalid events by
+                                                  reason (N days, every mode), quarantined
+                                                  count (24h), optional per-org aggregate
 
 Admin-only (admin is always global — see rbac). Enforcement modes come from
 ``collectors.ocsf_policy.ENFORCEMENT_MODES``.
@@ -33,6 +34,7 @@ from sqlalchemy.orm import Session
 from ..api.bulk import BULK_MAX_IDS, BulkItemError, dedupe, item_error
 from ..collectors import ocsf_policy
 from ..collectors import quarantine
+from ..collectors.normalize.ocsf import validator as ocsf_validator
 from ..core import auth as app_auth
 from ..core.config import settings
 from ..core.datetime_utils import UtcDateTime
@@ -117,6 +119,11 @@ class OcsfComplianceItem(BaseModel):
     #: ``tag_and_pass`` o inválido segue em frente e em ``fail_closed`` é
     #: descartado — nos dois o 0 é "não medido neste modo", não conformidade.
     measured: bool
+    #: Eventos verificados, inválidos e motivos na janela ``days``, em QUALQUER modo
+    #: (``integration_ocsf_daily_counts``). ``checked=0`` é "nada verificado".
+    checked: int = 0
+    invalid: int = 0
+    reasons: Dict[str, int] = Field(default_factory=dict)
 
 
 class OcsfComplianceOrgItem(BaseModel):
@@ -127,6 +134,9 @@ class OcsfComplianceOrgItem(BaseModel):
     measured: bool
     integrations: int
     invalid_quarantined_24h: int
+    checked: int = 0
+    invalid: int = 0
+    reasons: Dict[str, int] = Field(default_factory=dict)
 
 
 class OcsfComplianceResponse(BaseModel):
@@ -136,6 +146,8 @@ class OcsfComplianceResponse(BaseModel):
     generated_at: UtcDateTime
     #: Janela das contagens, em horas.
     window_hours: int = 24
+    #: Janela de ``checked``/``invalid``/``reasons``, em dias UTC, hoje inclusive.
+    days: int = 7
     items: List[OcsfComplianceItem]
     #: Só com ``group_by=organization``: uma linha por organização (com ao menos
     #: uma integração coletora), ordenada por ``sort``.
@@ -445,24 +457,19 @@ def compliance_report(
     sort: Literal["invalid_desc", "invalid_asc", "name"] = Query(
         "invalid_desc", description="Ordenação de ``items`` e ``organizations``."
     ),
+    days: int = Query(7, ge=1, le=30, description="Janela da taxa de inválidos (dias UTC)."),
     _: models.AppUser = Depends(app_auth.require_admin_user),
     db: Session = Depends(database.get_session),
 ) -> OcsfComplianceResponse:
-    """Per-integration OCSF conformance signal from the DB: how many events each
-    integration had QUARANTINED as OCSF-invalid in the last 24h, plus the org's
-    enforcement mode.
+    """Per-integration OCSF conformance, from the database.
 
-    ``measured`` says whether that count is a real measurement: only the
-    ``quarantine`` mode (with validation enabled) writes invalid events to the
-    quarantine. In ``tag_and_pass`` they pass through tagged and in
-    ``fail_closed`` they are dropped — that signal lives only in the
-    ``collector_ocsf_*`` metrics, so the UI must say "not measured in this mode"
-    instead of showing 0.
+    ``checked``/``invalid``/``reasons`` cover the last ``days`` UTC days and are
+    measured in EVERY mode: the processor counts each verdict, dispatched or not.
+    ``out_of_scope`` (a real OCSF class we do not vendor) is reported in ``reasons``
+    but is neither checked nor invalid.
 
-    No denominator: the database keeps no per-integration processed-events count
-    for a 24h window (``CollectionState.events_collected_total`` is a lifetime
-    counter, and the events/min in pipeline health is a 5-minute Redis delta), so
-    ``events_24h`` is deliberately NOT returned rather than approximated."""
+    ``invalid_quarantined_24h`` is what sits in the quarantine, so it only means
+    something in ``quarantine`` mode — that is what ``measured`` says."""
     now = datetime.utcnow()
     cutoff = now - timedelta(hours=24)
     global_default = settings.OCSF_DEFAULT_ENFORCEMENT
@@ -483,6 +490,15 @@ def compliance_report(
             .group_by(models.QuarantineEvent.integration_id)
         ).all()
     )
+
+    daily = models.IntegrationOcsfDailyCount
+    verdicts: Dict[int, Dict[str, int]] = {}
+    for iid, reason, events in db.execute(
+        select(daily.integration_id, daily.reason, func.sum(daily.events))
+        .where(daily.day > now.date() - timedelta(days=days))
+        .group_by(daily.integration_id, daily.reason)
+    ).all():
+        verdicts.setdefault(iid, {})[reason] = int(events)
 
     integrations = db.execute(
         select(
@@ -505,6 +521,7 @@ def compliance_report(
     items: List[OcsfComplianceItem] = []
     for iid, name, org_id, org_name in integrations:
         mode = policies.get(org_id, global_default)
+        by_reason = verdicts.get(iid, {})
         items.append(
             OcsfComplianceItem(
                 integration_id=iid,
@@ -514,6 +531,17 @@ def compliance_report(
                 enforcement_mode=mode,
                 invalid_quarantined_24h=int(counts.get(iid, 0)),
                 measured=_measured(mode),
+                checked=sum(
+                    n for r, n in by_reason.items() if r != ocsf_validator.REASON_OUT_OF_SCOPE
+                ),
+                invalid=sum(
+                    n
+                    for r, n in by_reason.items()
+                    if r not in (ocsf_validator.REASON_OK, ocsf_validator.REASON_OUT_OF_SCOPE)
+                ),
+                reasons={
+                    r: n for r, n in by_reason.items() if r != ocsf_validator.REASON_OK
+                },
             )
         )
 
@@ -525,7 +553,7 @@ def compliance_report(
     if sort == "name":
         items.sort(key=lambda i: (_name_key(i.organization_name), _name_key(i.integration_name)))
     else:
-        items.sort(key=lambda i: (sign * i.invalid_quarantined_24h, _name_key(i.integration_name)))
+        items.sort(key=lambda i: (sign * i.invalid, sign * i.invalid_quarantined_24h, _name_key(i.integration_name)))
 
     organizations: Optional[List[OcsfComplianceOrgItem]] = None
     if group_by == "organization":
@@ -546,12 +574,20 @@ def compliance_report(
                 )
             row.integrations += 1
             row.invalid_quarantined_24h += item.invalid_quarantined_24h
+            row.checked += item.checked
+            row.invalid += item.invalid
+            for reason, events in item.reasons.items():
+                row.reasons[reason] = row.reasons.get(reason, 0) + events
         organizations = list(agg.values())
         if sort == "name":
             organizations.sort(key=lambda o: _name_key(o.organization_name))
         else:
             organizations.sort(
-                key=lambda o: (sign * o.invalid_quarantined_24h, _name_key(o.organization_name))
+                key=lambda o: (
+                    sign * o.invalid,
+                    sign * o.invalid_quarantined_24h,
+                    _name_key(o.organization_name),
+                )
             )
 
     return OcsfComplianceResponse(
@@ -559,6 +595,7 @@ def compliance_report(
         global_default=global_default,
         ocsf_version=settings.OCSF_VALIDATION_VERSION,
         generated_at=now,
+        days=days,
         items=items,
         organizations=organizations,
     )

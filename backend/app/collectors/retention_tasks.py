@@ -432,6 +432,11 @@ def prune_expired_daily_counts(self: Any) -> dict[str, int]:
                 models.IntegrationDailyCount.day < cutoff
             )
         ).rowcount
+        deleted += db.execute(
+            delete(models.IntegrationOcsfDailyCount).where(
+                models.IntegrationOcsfDailyCount.day < cutoff
+            )
+        ).rowcount
         db.commit()
     return {"deleted": deleted} if deleted else {}
 
@@ -680,6 +685,12 @@ def execute_data_deletion(self: Any, job_id: str) -> dict[str, Any]:
                     )
                 )
                 rows["integration_daily_counts"] = r.rowcount
+                r = db.execute(
+                    delete(models.IntegrationOcsfDailyCount).where(
+                        models.IntegrationOcsfDailyCount.integration_id.in_(integration_ids)
+                    )
+                )
+                rows["integration_ocsf_daily_counts"] = r.rowcount
 
             # 5. BackfillJob
             if integration_ids:

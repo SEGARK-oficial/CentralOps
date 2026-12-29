@@ -1260,6 +1260,18 @@ async def _fail_cycle(
     await _notify_cycle_aborted(collector, integration_id, stream)
 
 
+def _ocsf_verdicts(batch: list[Dict[str, Any]]) -> Dict[str, int]:
+    """``{motivo: eventos}`` do lote, lido da etiqueta que a validação deixou no
+    envelope. Vazio com a validação desligada (não há etiqueta)."""
+    verdicts: Dict[str, int] = {}
+    for envelope in batch:
+        cc = envelope.get("_centralops") or {}
+        if "ocsf_valid" in cc:
+            reason = cc.get("ocsf_reason") or ocsf_validator.REASON_OK
+            verdicts[reason] = verdicts.get(reason, 0) + 1
+    return verdicts
+
+
 class StreamProcessor:
     """Estágio de PROCESSAMENTO de um (integração, stream) — ADR-0018 Onda 3.
 
@@ -1308,6 +1320,9 @@ class StreamProcessor:
         # vale quando o lote termina bem (``finish``): no lote que falha, o retry
         # passa de novo por estes eventos.
         self._rejected_counts: Dict[Any, list[int]] = {}
+        # Vereditos OCSF dos retidos (dia UTC → {motivo: eventos}); os que saem são
+        # contados no flush, pela etiqueta do próprio envelope.
+        self._rejected_ocsf: Dict[Any, Dict[str, int]] = {}
         self.batch_msg_ids: list[str] = []
         # Buffer PARALELO ao ``batch``, para os desfechos de coleta (received/deduped).
         # Não pode ser o próprio ``batch``: o dedupe sai antes dele, e um evento
@@ -1812,7 +1827,7 @@ class StreamProcessor:
             )
 
         # validação OCSF (structural gate + política por-org).
-        # No-op de custo zero com a flag OFF (fail-open, comportamento atual).
+        # Ligada por default; a flag OFF é o kill-switch (no-op de custo zero).
         # Com ON: valida ``normalized`` contra o manifest OCSF vendorado (~µs,
         # puro-Python), emite métricas de conformidade e ETIQUETA
         # ``_centralops.ocsf_valid``. A AÇÃO em inválido segue a política da org
@@ -1870,7 +1885,7 @@ class StreamProcessor:
                         event_type=event_type,
                         error_kind=quarantine.ERROR_KIND_VALIDATE,
                     ).inc()
-                    self._count_rejected(quarantined=1)
+                    self._count_rejected(quarantined=1, ocsf_reason=_ocsf.reason)
                     if _quarantine_budget_ok(
                         quarantine.ERROR_KIND_VALIDATE,
                         settings.OCSF_QUARANTINE_MAX_PER_RUN,
@@ -1892,7 +1907,7 @@ class StreamProcessor:
                     # modo quarantine/fail_closed); só a escrita é pulada.
                     return
                 if _action == ocsf_policy.ACTION_DROP:
-                    self._count_rejected(dropped=1)
+                    self._count_rejected(dropped=1, ocsf_reason=_ocsf.reason)
                     return
                 # ACTION_PASS (tag_and_pass ou out_of_scope): etiqueta e segue.
                 _cc["ocsf_valid"] = False if _ocsf.in_scope else None
@@ -2162,6 +2177,9 @@ class StreamProcessor:
             daily_counts.COUNTS.add(
                 integration_id, daily_counts.utc_today(), normalized=len(batch)
             )
+            daily_counts.COUNTS.add_ocsf(
+                integration_id, daily_counts.utc_today(), _ocsf_verdicts(batch)
+            )
         self.batch_msg_ids = []
         self.batch = []
         self.batch_suppressed = {}
@@ -2174,10 +2192,16 @@ class StreamProcessor:
         mapping = self.mapping_current
         return (mapping[0] if mapping is not None else None, self._ocsf_enforcement)
 
-    def _count_rejected(self, *, quarantined: int = 0, dropped: int = 0) -> None:
-        row = self._rejected_counts.setdefault(daily_counts.utc_today(), [0, 0])
+    def _count_rejected(
+        self, *, quarantined: int = 0, dropped: int = 0, ocsf_reason: Optional[str] = None
+    ) -> None:
+        day = daily_counts.utc_today()
+        row = self._rejected_counts.setdefault(day, [0, 0])
         row[0] += quarantined
         row[1] += dropped
+        if ocsf_reason is not None:
+            verdicts = self._rejected_ocsf.setdefault(day, {})
+            verdicts[ocsf_reason] = verdicts.get(ocsf_reason, 0) + 1
 
     def finish(self) -> None:
         """Fecha um lote que terminou SEM exceção, depois do último ``flush``.
@@ -2196,7 +2220,10 @@ class StreamProcessor:
                 daily_counts.COUNTS.add(
                     self.integration_id, day, quarantined=quarantined, dropped=dropped
                 )
+            for day, verdicts in self._rejected_ocsf.items():
+                daily_counts.COUNTS.add_ocsf(self.integration_id, day, verdicts)
         self._rejected_counts = {}
+        self._rejected_ocsf = {}
 
     async def _flush_side_effects(self) -> None:
         """Gravações best-effort do lote, UMA de cada (ADR-0018 Onda 3c). Rodam
@@ -2546,7 +2573,7 @@ INTERNAL_PRODUCER_VENDOR = "centralops"
 
 
 def _gate_internal_producers(batch: list[Dict[str, Any]]) -> list[Dict[str, Any]]:
-    """Gate estrutural OCSF (GATES 1-5) para os eventos que a CentralOps monta.
+    """Gate estrutural OCSF (GATES 1-7) para os eventos que a CentralOps monta.
 
     O hook de validação do laço de coleta (acima, no ``async for``) só vê o que
     um coletor normalizou; o 1006/2004 da scheduled query, o 2004 em voo,

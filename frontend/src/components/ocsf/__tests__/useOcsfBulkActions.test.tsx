@@ -22,6 +22,7 @@ const rows: OcsfOrgRow[] = Array.from({ length: 501 }, (_, i) => ({
   measured: false,
   integrations: 1,
   invalid: 0,
+  rate: { checked: 0, invalid: 0, reasons: [] },
   integrationItems: [],
   updatedAt: null,
   updatedBy: null,

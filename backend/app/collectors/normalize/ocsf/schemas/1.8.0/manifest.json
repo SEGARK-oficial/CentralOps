@@ -127,6 +127,39 @@
         "type_uid"
       ]
     },
+    "1008": {
+      "name": "Event Log Activity",
+      "category_uid": 1,
+      "activity_ids": {
+        "0": "Unknown",
+        "1": "Clear",
+        "2": "Delete",
+        "3": "Export",
+        "4": "Archive",
+        "5": "Rotate",
+        "6": "Start",
+        "7": "Stop",
+        "8": "Restart",
+        "9": "Enable",
+        "10": "Disable",
+        "99": "Other"
+      },
+      "status_ids": {
+        "0": "Unknown",
+        "1": "Success",
+        "2": "Failure",
+        "99": "Other"
+      },
+      "required": [
+        "activity_id",
+        "category_uid",
+        "class_uid",
+        "metadata",
+        "severity_id",
+        "time",
+        "type_uid"
+      ]
+    },
     "2002": {
       "name": "Vulnerability Finding",
       "category_uid": 2,
@@ -286,6 +319,38 @@
         "time",
         "type_uid",
         "user"
+      ]
+    },
+    "3006": {
+      "name": "Group Management",
+      "category_uid": 3,
+      "activity_ids": {
+        "0": "Unknown",
+        "1": "Assign Privileges",
+        "2": "Revoke Privileges",
+        "3": "Add User",
+        "4": "Remove User",
+        "5": "Delete",
+        "6": "Create",
+        "7": "Add Subgroup",
+        "8": "Remove Subgroup",
+        "99": "Other"
+      },
+      "status_ids": {
+        "0": "Unknown",
+        "1": "Success",
+        "2": "Failure",
+        "99": "Other"
+      },
+      "required": [
+        "activity_id",
+        "category_uid",
+        "class_uid",
+        "group",
+        "metadata",
+        "severity_id",
+        "time",
+        "type_uid"
       ]
     },
     "4001": {

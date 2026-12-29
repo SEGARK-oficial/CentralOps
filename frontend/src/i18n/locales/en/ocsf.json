@@ -22,7 +22,7 @@
   },
   "validationDisabled": {
     "title": "OCSF validation is off",
-    "body": "No event is validated: the modes below have no effect and invalid events are not measured. Mode controls stay disabled until validation is turned on in the server.",
+    "body": "No event is validated: the modes below have no effect and nothing is measured. Mode controls stay disabled until validation is turned on in the server.",
     "controlReason": "OCSF validation is off: the mode has no effect."
   },
   "table": {
@@ -33,14 +33,16 @@
       "organization": "Organization",
       "mode": "Effective mode",
       "integrations": "Integrations",
-      "invalid": "Invalid {{hours}} h",
+      "invalid": "In quarantine, {{hours}} h",
       "changed": "Changed",
-      "action": "Action"
+      "action": "Action",
+      "rate_one": "Invalid in {{count}} day",
+      "rate_other": "Invalid in {{count}} days"
     },
-    "invalidHelp": "Invalid OCSF events sent to quarantine in the last {{hours}} h. Only measured in Quarantine mode with validation on: in the other modes invalid events do not go through quarantine.",
+    "invalidHelp": "OCSF-invalid events sent to quarantine in the last {{hours}} h. Only Quarantine mode holds events.",
     "explicit": "set for the organization",
-    "notMeasured": "Not measured in this mode",
-    "notMeasuredValidationOff": "Not measured: validation is off",
+    "notMeasured": "This mode does not use quarantine",
+    "notMeasuredValidationOff": "Validation is off",
     "never": "Never changed",
     "changedBy": "{{who}} · {{when}}",
     "unknownActor": "author not recorded",
@@ -55,7 +57,10 @@
     "openQuarantineFor_other": "Open {{count}} invalid events in quarantine for {{name}}",
     "noIntegrations": "No integrations in this organization.",
     "integrationColumn": "Integration",
-    "empty": "No organizations."
+    "empty": "No organizations.",
+    "rateHelp_one": "Events that do not follow OCSF, out of all checked, in {{count}} day (UTC). Measured in every mode.",
+    "rateHelp_other": "Events that do not follow OCSF, out of all checked, in {{count}} days (UTC). Measured in every mode.",
+    "reasonsColumn": "Reasons"
   },
   "review": {
     "title": "Change mode of {{org}}",
@@ -65,11 +70,14 @@
     "next": "After",
     "invalidCount_one": "{{count}} invalid event quarantined in the last {{hours}} h",
     "invalidCount_other": "{{count}} invalid events quarantined in the last {{hours}} h",
-    "notMeasured": "Invalid events: not measured in the current mode",
     "integrations_one": "{{count}} integration",
     "integrations_other": "{{count}} integrations",
     "failClosedWarning": "Invalid events from this organization will be dropped without quarantine and cannot be recovered.",
-    "confirm": "Apply change"
+    "confirm": "Apply change",
+    "rate_one": "{{invalid}} of {{checked}} events invalid in {{count}} day",
+    "rate_other": "{{invalid}} of {{checked}} events invalid in {{count}} days",
+    "notMeasured_one": "No events checked in {{count}} day",
+    "notMeasured_other": "No events checked in {{count}} days"
   },
   "reset": {
     "title": "Move {{org}} back to the global default",
@@ -91,7 +99,7 @@
     "applyMode": "Apply mode…",
     "resetToDefault": "Back to global default",
     "openQuarantine": "Open quarantine of affected",
-    "quarantineNone": "No selected integration has measured invalid events.",
+    "quarantineNone": "No selected integration has invalid events in quarantine.",
     "quarantineMany": "Quarantine filters one integration at a time: open each one from the organization row.",
     "needsQuarantineRead": "Requires quarantine read permission.",
     "itemsLabel": "Organizations",
@@ -103,10 +111,10 @@
       "modeLabel": "New mode",
       "item": "{{org}}: {{from}} → {{to}}",
       "unchanged": "{{org}}: already in {{mode}}",
-      "invalidSum_one": "Measured invalid events ({{hours}} h): {{count}}",
-      "invalidSum_other": "Measured invalid events ({{hours}} h): {{count}}",
-      "notMeasured_one": "{{count}} organization not measured in its current mode.",
-      "notMeasured_other": "{{count}} organizations not measured in their current mode.",
+      "invalidSum_one": "Total in quarantine ({{hours}} h): {{count}}",
+      "invalidSum_other": "Total in quarantine ({{hours}} h): {{count}}",
+      "notMeasured_one": "{{count}} organization in a mode that does not use quarantine.",
+      "notMeasured_other": "{{count}} organizations in a mode that does not use quarantine.",
       "typedPhrase": "DROP",
       "confirm": "Apply"
     },
@@ -124,5 +132,20 @@
       "failed_one": "{{count}} failed.",
       "failed_other": "{{count}} failed."
     }
+  },
+  "rate": {
+    "noneChecked": "No events checked",
+    "ofChecked": "{{invalid}} of {{checked}}"
+  },
+  "reasons": {
+    "out_of_scope": "Class outside the catalog (not counted as invalid)",
+    "unknown_class": "Unknown class",
+    "bad_activity_id": "Invalid activity",
+    "bad_status_id": "Invalid status",
+    "bad_time": "Missing or invalid time",
+    "bad_type": "Field with the wrong type",
+    "category_mismatch": "Wrong category",
+    "bad_severity_id": "Invalid severity",
+    "type_uid_mismatch": "Wrong type_uid"
   }
 }

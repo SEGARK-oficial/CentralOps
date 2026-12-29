@@ -251,7 +251,7 @@ class TestFindingIsValidOcsf:
 
         result = validate_normalized(_finding([_ROW]))
         assert result.valid is True, result.reason
-        # ``missing_required`` é advisory (GATE-6) e não invalida o evento, mas
+        # ``missing_required`` é advisory (GATE-8) e não invalida o evento, mas
         # um achado sem os campos da classe não serviria a ninguém.
         assert result.reason == "ok", result.reason
         assert result.in_scope is True

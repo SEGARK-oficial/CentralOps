@@ -182,6 +182,26 @@ def _to_int(value: Any) -> int:
 
 
 @register_type_cast(
+    "hex_to_int",
+    description=(
+        "Converte inteiro em hexadecimal com prefixo 0x (\"0x1a2c\") ou decimal para int. "
+        "Valor não numérico vira None em vez de derrubar o evento. Usado para PIDs do Windows."
+    ),
+    signature="str|int → int | None",
+)
+def _hex_to_int(value: Any) -> Any:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    try:
+        text = str(value).strip().lower()
+        return int(text, 16) if text.startswith("0x") else int(text)
+    except ValueError:
+        return None
+
+
+@register_type_cast(
     "to_bool",
     description="Converte str/int/float para bool. Strings ambíguas levantam OperatorError.",
     signature="str|int|float|bool → bool",

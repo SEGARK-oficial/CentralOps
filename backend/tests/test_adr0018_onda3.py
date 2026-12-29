@@ -247,6 +247,8 @@ def harness(monkeypatch):
             "_centralops": {"event_id": vendor_msg_id, "organization_id": 7, "customer_id": 7}
         },
     )
+    # O envelope do dublê não tem corpo OCSF para validar.
+    monkeypatch.setattr(pipeline.settings, "OCSF_VALIDATION_ENABLED", False)
     monkeypatch.setattr(pipeline, "likely_no_session", lambda oid: True)
     monkeypatch.setattr(pipeline, "_record_source_ingested", lambda *a, **k: None)
     monkeypatch.setattr(pipeline.drift, "should_capture", lambda *a, **k: False)

@@ -24,6 +24,7 @@ def _out(**over) -> dict:
     base = {
         "class_uid": 3002, "category_uid": 3, "activity_id": 1,
         "type_uid": 300201, "severity_id": 1, "user": {"name": "x"},
+        "time": 1_782_079_200_000,
     }
     base.update(over)
     return {"normalized": base}
