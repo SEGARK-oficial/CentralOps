@@ -30,6 +30,7 @@ import { DestinationForm } from "@/components/destinations/DestinationForm"
 import { CredentialPanel } from "@/components/destinations/CredentialPanel"
 import { LineageLookup } from "@/components/destinations/LineageLookup"
 import { formatDateTime } from "@/lib/intl"
+import { RAW_DLQ_ID } from "@/types"
 import type {
   Destination,
   DestinationCreateRequest,
@@ -57,6 +58,7 @@ const DestinationDetailPage: React.FC = () => {
   const { t } = useTranslation(["routing", "destinations"])
   const { id = "" } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const isRaw = id === RAW_DLQ_ID
 
   const STATUS_LABEL: Record<DestinationHealthStatus, string> = useMemo(
     () => ({
@@ -143,11 +145,17 @@ const DestinationDetailPage: React.FC = () => {
   }, [id])
 
   useEffect(() => {
+    if (isRaw) {
+      // Não há destino a carregar: só a lista.
+      setLoading(false)
+      void loadDlq()
+      return
+    }
     void load()
     void loadHealth()
     void loadDlq()
     void loadTap()
-  }, [load, loadHealth, loadDlq, loadTap])
+  }, [isRaw, load, loadHealth, loadDlq, loadTap])
 
   useEffect(() => {
     if (!feedback) return
@@ -231,6 +239,156 @@ const DestinationDetailPage: React.FC = () => {
       </div>
     )
   }
+
+  // Linha ``__raw__`` já regravada continua na lista, mas não se reprocessa.
+  const dlqPending = dlq ? dlq.total - (dlq.by_error_kind.reprocessed ?? 0) : 0
+
+  const dlqReprocessAllDescription =
+    dlqPending > 0
+      ? t(isRaw ? "detailPage.rawDlq.reprocessAllDescription" : "detailPage.dlq.reprocessAllDescriptionWithCount", { count: dlqPending })
+      : t("detailPage.dlq.reprocessAllDescriptionEmpty")
+
+  const dlqReprocessEntryDescription = reprocessEntryId
+    ? t(isRaw ? "detailPage.rawDlq.reprocessEntryDescription" : "detailPage.dlq.reprocessEntryDescription", { eventId: reprocessEntryId })
+    : ""
+
+  const dlqCard = (
+    <Card padding="md" className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-text">{t("detailPage.dlq.title")}</h3>
+        <div className="flex gap-2">
+          {dlqPending > 0 && (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<RotateCcwIcon size={14} />}
+              onClick={() => setReprocessAll(true)}
+              data-testid="btn-reprocess-all"
+            >
+              {t("detailPage.dlq.reprocessAll", { count: dlqPending })}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={() => void loadDlq()} leftIcon={<RefreshCcwIcon size={14} />}>
+            {t("common:actions.refresh")}
+          </Button>
+        </div>
+      </div>
+
+      <p className="text-xs text-text-secondary">{t(isRaw ? "detailPage.rawDlq.explanation" : "detailPage.dlq.onlyRejections")}</p>
+
+      {!dlq || dlq.total === 0 ? (
+        <p className="text-sm text-text-tertiary">{t(isRaw ? "detailPage.rawDlq.empty" : "detailPage.dlq.empty")}</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <Badge variant="outline">{t("detailPage.dlq.total", { count: dlq.total })}</Badge>
+            {Object.entries(dlq.by_error_kind).map(([k, n]) => (
+              <Badge key={k} variant="danger">{k}: {n}</Badge>
+            ))}
+          </div>
+          <div className="divide-y divide-border">
+            {dlq.entries.map((e) => (
+              <div key={e.id} className="py-2">
+                <button
+                  type="button"
+                  className="flex w-full items-center justify-between gap-2 text-left"
+                  onClick={() => setExpandedDlq(expandedDlq === e.id ? null : e.id)}
+                  aria-expanded={expandedDlq === e.id}
+                  aria-controls={`dlq-payload-${e.id}`}
+                >
+                  <span className="flex flex-wrap items-center gap-2">
+                    <Badge variant="danger" size="sm">{e.error_kind}</Badge>
+                    <span className="font-mono text-xs text-text-secondary">{e.event_id}</span>
+                    {e.error_detail && <span className="text-xs text-text-tertiary">— {e.error_detail}</span>}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-text-tertiary">{formatDateTime(e.created_at)}</span>
+                    {e.error_kind !== "reprocessed" && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        leftIcon={<RotateCcwIcon size={12} />}
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          setReprocessEntryId(e.event_id)
+                        }}
+                        aria-label={t("detailPage.dlq.reprocessEntryAria", { eventId: e.event_id })}
+                        data-testid={`btn-reprocess-entry-${e.event_id}`}
+                      >
+                        {t("detailPage.dlq.reprocessEntry")}
+                      </Button>
+                    )}
+                  </div>
+                </button>
+                {expandedDlq === e.id && (
+                  <pre
+                    id={`dlq-payload-${e.id}`}
+                    className="mt-2 max-h-64 overflow-auto rounded-md bg-surface-tertiary p-3 font-mono text-xs text-text"
+                  >
+                    {e.payload ? JSON.stringify(e.payload, null, 2) : t("detailPage.dlq.noPayload")}
+                  </pre>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </Card>
+  )
+
+  const dlqDialogs = (
+    <>
+      {/* ConfirmDialog: reprocessar tudo */}
+      <ConfirmDialog
+        open={reprocessAll}
+        title={t("detailPage.dlq.reprocessAllTitle")}
+        description={dlqReprocessAllDescription}
+        confirmLabel={t("detailPage.dlq.reprocessEntry")}
+        confirmVariant="primary"
+        loading={reprocessing}
+        onConfirm={handleReprocess}
+        onClose={() => setReprocessAll(false)}
+        data-testid="dlq-reprocess-all-dialog"
+      />
+
+      {/* ConfirmDialog: reprocessar entrada única */}
+      <ConfirmDialog
+        open={reprocessEntryId !== null}
+        title={t("detailPage.dlq.reprocessEntryTitle")}
+        description={dlqReprocessEntryDescription}
+        confirmLabel={t("detailPage.dlq.reprocessEntry")}
+        confirmVariant="primary"
+        loading={reprocessing}
+        onConfirm={handleReprocess}
+        onClose={() => setReprocessEntryId(null)}
+        data-testid="dlq-reprocess-entry-dialog"
+      />
+    </>
+  )
+
+  if (isRaw) {
+    return (
+      <div className="space-y-6">
+        <Button variant="ghost" size="sm" leftIcon={<ArrowLeftIcon size={14} />} asChild>
+          <Link to="/destinations">{t("detailPage.backToDestinations")}</Link>
+        </Button>
+        <PageHeader
+          icon={<InboxIcon size={24} />}
+          eyebrow={t("detailPage.dlqTab")}
+          title={t("detailPage.rawDlq.title")}
+          description={t("detailPage.rawDlq.description")}
+        />
+        {feedback && (
+          <Notice variant={feedback.type === "success" ? "success" : "danger"} live={feedback.type === "error" ? "assertive" : undefined} title={feedback.type === "success" ? t("detailPage.feedbackOkTitle") : t("detailPage.feedbackErrorTitle")}>
+            {feedback.message}
+          </Notice>
+        )}
+        {dlqCard}
+        {dlqDialogs}
+      </div>
+    )
+  }
+
   if (error || !destination) {
     return (
       <div className="space-y-4">
@@ -248,15 +406,6 @@ const DestinationDetailPage: React.FC = () => {
       </div>
     )
   }
-
-  const dlqReprocessAllDescription =
-    dlq && dlq.total > 0
-      ? t("detailPage.dlq.reprocessAllDescriptionWithCount", { count: dlq.total })
-      : t("detailPage.dlq.reprocessAllDescriptionEmpty")
-
-  const dlqReprocessEntryDescription = reprocessEntryId
-    ? t("detailPage.dlq.reprocessEntryDescription", { eventId: reprocessEntryId })
-    : ""
 
   return (
     <div className="space-y-6">
@@ -434,85 +583,7 @@ const DestinationDetailPage: React.FC = () => {
 
         {/* ── DLQ ───────────────────────────────────────────────────────────── */}
         <TabsPanel value="dlq">
-          <Card padding="md" className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-text">{t("detailPage.dlq.title")}</h3>
-              <div className="flex gap-2">
-                {dlq && dlq.total > 0 && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    leftIcon={<RotateCcwIcon size={14} />}
-                    onClick={() => setReprocessAll(true)}
-                    data-testid="btn-reprocess-all"
-                  >
-                    {t("detailPage.dlq.reprocessAll", { count: dlq.total })}
-                  </Button>
-                )}
-                <Button variant="outline" size="sm" onClick={() => void loadDlq()} leftIcon={<RefreshCcwIcon size={14} />}>
-                  {t("common:actions.refresh")}
-                </Button>
-              </div>
-            </div>
-
-            <p className="text-xs text-text-secondary">{t("detailPage.dlq.onlyRejections")}</p>
-
-            {!dlq || dlq.total === 0 ? (
-              <p className="text-sm text-text-tertiary">{t("detailPage.dlq.empty")}</p>
-            ) : (
-              <>
-                <div className="flex flex-wrap gap-2">
-                  <Badge variant="outline">{t("detailPage.dlq.total", { count: dlq.total })}</Badge>
-                  {Object.entries(dlq.by_error_kind).map(([k, n]) => (
-                    <Badge key={k} variant="danger">{k}: {n}</Badge>
-                  ))}
-                </div>
-                <div className="divide-y divide-border">
-                  {dlq.entries.map((e) => (
-                    <div key={e.id} className="py-2">
-                      <button
-                        type="button"
-                        className="flex w-full items-center justify-between gap-2 text-left"
-                        onClick={() => setExpandedDlq(expandedDlq === e.id ? null : e.id)}
-                        aria-expanded={expandedDlq === e.id}
-                        aria-controls={`dlq-payload-${e.id}`}
-                      >
-                        <span className="flex flex-wrap items-center gap-2">
-                          <Badge variant="danger" size="sm">{e.error_kind}</Badge>
-                          <span className="font-mono text-xs text-text-secondary">{e.event_id}</span>
-                          {e.error_detail && <span className="text-xs text-text-tertiary">— {e.error_detail}</span>}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-text-tertiary">{formatDateTime(e.created_at)}</span>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            leftIcon={<RotateCcwIcon size={12} />}
-                            onClick={(ev) => {
-                              ev.stopPropagation()
-                              setReprocessEntryId(e.event_id)
-                            }}
-                            aria-label={t("detailPage.dlq.reprocessEntryAria", { eventId: e.event_id })}
-                            data-testid={`btn-reprocess-entry-${e.event_id}`}
-                          >
-                            {t("detailPage.dlq.reprocessEntry")}
-                          </Button>
-                        </div>
-                      </button>
-                      {expandedDlq === e.id && (
-                        <pre
-                          id={`dlq-payload-${e.id}`}
-                          className="mt-2 max-h-64 overflow-auto rounded-md bg-surface-tertiary p-3 font-mono text-xs text-text"
-                        >
-                          {e.payload ? JSON.stringify(e.payload, null, 2) : t("detailPage.dlq.noPayload")}
-                        </pre>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </Card>
+          {dlqCard}
         </TabsPanel>
 
         {/* ── Tap ao vivo ───────────────────────────────────────────────────── */}
@@ -560,31 +631,7 @@ const DestinationDetailPage: React.FC = () => {
         )}
       </Tabs>
 
-      {/* ConfirmDialog: reprocessar tudo */}
-      <ConfirmDialog
-        open={reprocessAll}
-        title={t("detailPage.dlq.reprocessAllTitle")}
-        description={dlqReprocessAllDescription}
-        confirmLabel={t("detailPage.dlq.reprocessEntry")}
-        confirmVariant="primary"
-        loading={reprocessing}
-        onConfirm={handleReprocess}
-        onClose={() => setReprocessAll(false)}
-        data-testid="dlq-reprocess-all-dialog"
-      />
-
-      {/* ConfirmDialog: reprocessar entrada única */}
-      <ConfirmDialog
-        open={reprocessEntryId !== null}
-        title={t("detailPage.dlq.reprocessEntryTitle")}
-        description={dlqReprocessEntryDescription}
-        confirmLabel={t("detailPage.dlq.reprocessEntry")}
-        confirmVariant="primary"
-        loading={reprocessing}
-        onConfirm={handleReprocess}
-        onClose={() => setReprocessEntryId(null)}
-        data-testid="dlq-reprocess-entry-dialog"
-      />
+      {dlqDialogs}
     </div>
   )
 }

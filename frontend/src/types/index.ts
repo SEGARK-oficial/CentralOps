@@ -2270,6 +2270,10 @@ export interface FlowGraph {
 
 // ── observabilidade por destino ───────────────────────
 
+/** `destination_id` da DLQ de eventos crus que o processor não conseguiu
+ *  processar. Não é um destino: só a DLQ e o reprocesso existem para ele. */
+export const RAW_DLQ_ID = "__raw__"
+
 export interface DestinationDlqEntry {
   id: string
   event_id: string

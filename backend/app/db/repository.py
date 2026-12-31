@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -3440,12 +3440,20 @@ class DestinationRepository:
         (e.g. wazuh-default) aggregate events from all tenants, so a non-global
         caller must only see their org's (or NULL) rows — mirrors RouteRepository.
         Global callers see everything (default, preserves existing behavior)."""
-        if global_scope or org_id is None:
+        if global_scope:
             return q
+        # Na DLQ ``__raw__``, linha sem organização pode ser de QUALQUER uma
+        # (integração apagada, ou gravada antes de a org ser registrada): só o
+        # escopo global a vê.
+        not_raw = (
+            models.DestinationDeadLetter.destination_id != models.RAW_DLQ_DESTINATION
+        )
+        if org_id is None:
+            return q.filter(not_raw)
         return q.filter(
             or_(
                 models.DestinationDeadLetter.organization_id == org_id,
-                models.DestinationDeadLetter.organization_id.is_(None),
+                and_(models.DestinationDeadLetter.organization_id.is_(None), not_raw),
             )
         )
 
@@ -3549,6 +3557,10 @@ class DestinationRepository:
         )
         if event_ids:
             q = q.filter(models.DestinationDeadLetter.event_id.in_(event_ids))
+        if destination_id == models.RAW_DLQ_DESTINATION:
+            q = q.filter(
+                models.DestinationDeadLetter.error_kind != self.DLQ_KIND_REPROCESSADO
+            )
         return q.order_by(models.DestinationDeadLetter.created_at.asc()).all()
 
     def delete_dlq_entry(self, dlq_id: str) -> bool:
@@ -3567,6 +3579,25 @@ class DestinationRepository:
     #: ``error_kind`` que o dreno carimba ANTES de reenviar, para saber depois
     #: se o destino recusou de novo. Ver ``marcar_dlq_em_reprocesso``.
     DLQ_KIND_EM_REPROCESSO = "reprocessing"
+    #: Linha ``__raw__`` já regravada no tópico raw (fica até a retenção).
+    DLQ_KIND_REPROCESSADO = "reprocessed"
+
+    def marcar_dlq_reprocessada(self, dlq_ids: list[str]) -> int:
+        """Só a linha que AINDA tem o carimbo: se o processor já falhou de novo e
+        reescreveu o motivo, ela continua pendente."""
+        n = (
+            self.db.query(models.DestinationDeadLetter)
+            .filter(
+                models.DestinationDeadLetter.id.in_(dlq_ids),
+                models.DestinationDeadLetter.error_kind == self.DLQ_KIND_EM_REPROCESSO,
+            )
+            .update(
+                {models.DestinationDeadLetter.error_kind: self.DLQ_KIND_REPROCESSADO},
+                synchronize_session=False,
+            )
+        )
+        self.db.commit()
+        return int(n)
 
     def marcar_dlq_em_reprocesso(self, dlq_ids: list[str]) -> int:
         """Carimba as linhas com o sentinela, antes do reenvio. Devolve quantas.

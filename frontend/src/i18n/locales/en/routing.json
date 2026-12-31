@@ -97,6 +97,9 @@
     "noSamplesEvaluated": "No samples evaluated (no recent events in the audit buffer, or no test event)."
   },
   "destinationsPage": {
+    "rawDlqTitle": "Unprocessed events",
+    "rawDlqMessage": "Events stopped before reaching a destination: {{count}}.",
+    "rawDlqLink": "View and reprocess",
     "eyebrow": "Routing",
     "title": "Destinations",
     "description": "First-class outputs. Where events go once they are routed.",
@@ -147,6 +150,14 @@
     "deleteDialogDescription": "Delete \"{{name}}\"? This action is permanent. DLQ entries already recorded are preserved for forensics."
   },
   "detailPage": {
+    "rawDlq": {
+      "title": "Unprocessed events",
+      "description": "Raw events that processing could not complete.",
+      "explanation": "Each row keeps the event as received, with integration, stream and error type. Fix the cause before reprocessing.",
+      "empty": "No events stopped in processing.",
+      "reprocessAllDescription": "Reprocess the {{count}} events? They go back to the raw topic and are processed again.",
+      "reprocessEntryDescription": "Reprocess only event {{eventId}}? It goes back to the raw topic."
+    },
     "backToDestinations": "Destinations",
     "idLabel": "ID {{id}}",
     "testAction": "Test",

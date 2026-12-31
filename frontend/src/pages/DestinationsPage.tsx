@@ -36,6 +36,7 @@ import type {
   DestinationType,
   DestinationHealthItem,
 } from "@/types"
+import { RAW_DLQ_ID } from "@/types"
 
 type Feedback = { type: "success" | "error"; message: string }
 
@@ -116,6 +117,8 @@ const DestinationsPage: React.FC = () => {
   const [editing, setEditing] = useState<Destination | null>(null)
   const [deleting, setDeleting] = useState<Destination | null>(null)
   const [testingId, setTestingId] = useState<string | null>(null)
+  // Eventos crus que o processor não processou (DLQ ``__raw__``) e ainda esperam.
+  const [rawPending, setRawPending] = useState(0)
 
   // Filtros
   const [searchInput, setSearchInput] = useState("")
@@ -153,6 +156,17 @@ const DestinationsPage: React.FC = () => {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const dlq = await api.getDestinationDlq(RAW_DLQ_ID, { limit: 1 })
+        setRawPending(dlq.total - (dlq.by_error_kind.reprocessed ?? 0))
+      } catch {
+        setRawPending(0) // aviso opcional: a página vive sem ele
+      }
+    })()
+  }, [])
 
   useEffect(() => {
     if (!feedback) return
@@ -296,6 +310,15 @@ const DestinationsPage: React.FC = () => {
           title={feedback.type === "success" ? t("destinationsPage.feedbackSuccessTitle") : t("destinationsPage.feedbackErrorTitle")}
         >
           {feedback.message}
+        </Notice>
+      )}
+
+      {rawPending > 0 && (
+        <Notice variant="warning" title={t("destinationsPage.rawDlqTitle")}>
+          {t("destinationsPage.rawDlqMessage", { count: rawPending })}{" "}
+          <Link to={`/destinations/${RAW_DLQ_ID}`} className="underline">
+            {t("destinationsPage.rawDlqLink")}
+          </Link>
         </Notice>
       )}
 
