@@ -239,6 +239,14 @@ def parse_cef(msg: str) -> Optional[Dict[str, Any]]:
     }
 
 
+def _leef_delimiter(field: str) -> str:
+    """``xHH`` vira o caractere; vazio vale TAB, o padrão do LEEF; o resto é literal.
+    Nunca levanta: a linha vem de fora, e um erro aqui derrubaria a conexão TCP com tudo
+    que o equipamento já tinha mandado."""
+    code = re.fullmatch(r"0?x([0-9A-Fa-f]{1,4})", field)
+    return chr(int(code.group(1), 16)) if code else field or "\t"
+
+
 def parse_leef(msg: str) -> Optional[Dict[str, Any]]:
     idx = msg.find("LEEF:")
     if idx < 0:
@@ -250,11 +258,11 @@ def parse_leef(msg: str) -> Optional[Dict[str, Any]]:
     version, vendor, product, pversion, event_id = parts[:5]
     rest = parts[5] if len(parts) > 5 else ""
     delim = "\t"
-    if version.strip().startswith("2") and rest[:1] and rest[:1] != "|":
+    if version.strip().startswith("2"):
         # LEEF 2.0: o 6º campo é o delimitador (1 char ou xHH) seguido de |
         d, sep, attrs = rest.partition("|")
         if sep:
-            delim = chr(int(d[1:], 16)) if d.startswith("x") and len(d) > 1 else (d or "\t")
+            delim = _leef_delimiter(d)
             rest = attrs
     return {
         "version": version.strip(), "vendor": vendor, "product": product, "product_version": pversion,

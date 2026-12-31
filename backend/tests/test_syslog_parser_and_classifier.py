@@ -86,6 +86,15 @@ def test_leef_2_com_delimitador_declarado():
     assert parse_cef("nada") is None and parse_leef("nada") is None
 
 
+@pytest.mark.parametrize("field, sep", [
+    ("", "\t"), ("^", "^"), ("x5E", "^"), ("0x09", "\t"),
+    # Fora do formato: valem ao pé da letra. O que não pode é levantar.
+    ("xyz", "xyz"), ("x110000", "x110000"), ("xffffffffff", "xffffffffff"),
+])
+def test_leef_2_com_delimitador_estranho_nao_levanta(field, sep):
+    assert parse_leef(f"LEEF:2.0|V|P|1|E|{field}|src=1{sep}dst=2")["ext"] == {"src": "1", "dst": "2"}
+
+
 def test_structured_data_malformado_nao_levanta():
     sd, msg = parse_structured_data('[bad param] resto')
     assert isinstance(sd, dict) and "resto" in msg or msg
