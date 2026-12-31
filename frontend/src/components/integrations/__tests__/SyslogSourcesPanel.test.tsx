@@ -3,7 +3,7 @@
  * Prova: auto-oculta para pull; estado vazio avisa que 514 descarta tudo;
  * cadastro manda CIDR/stream/regras certos; o testador mostra o stream escolhido.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/services/api")
@@ -23,6 +23,13 @@ const source: api.SyslogSource = {
   enabled: true, created_at: "2026-09-06T00:00:00Z", updated_at: "2026-09-06T00:00:00Z",
 }
 
+/** O painel aparece antes de a lista chegar: espera o "carregando" sair. */
+const loadedPanel = async () => {
+  const panel = await screen.findByTestId("syslog-sources")
+  await waitFor(() => expect(within(panel).queryByRole("status", { name: "Carregando as fontes" })).toBeNull())
+  return panel
+}
+
 describe("SyslogSourcesPanel", () => {
   beforeEach(() => vi.clearAllMocks())
 
@@ -40,7 +47,7 @@ describe("SyslogSourcesPanel", () => {
     mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
     mocked.listSyslogSources.mockResolvedValue([])
     const { unmount } = render(<SyslogSourcesPanel integrationId={7} canManage />)
-    expect((await screen.findByTestId("syslog-sources")).textContent).toContain("Nenhuma fonte cadastrada")
+    expect((await loadedPanel()).textContent).toContain("Nenhuma fonte cadastrada")
     unmount()
     mocked.listSyslogSources.mockResolvedValue([source])
     render(<SyslogSourcesPanel integrationId={7} canManage />)
@@ -55,7 +62,7 @@ describe("SyslogSourcesPanel", () => {
     mocked.listSyslogSources.mockResolvedValue([])
     mocked.createSyslogSource.mockResolvedValue(source)
     render(<SyslogSourcesPanel integrationId={7} canManage />)
-    await screen.findByTestId("syslog-sources")
+    await loadedPanel()
     fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
     expect(screen.getByTestId("syslog-create")).toBeDisabled() // sem CIDR
     fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "10.0.5.7/32" } })
@@ -97,7 +104,7 @@ describe("SyslogSourcesPanel", () => {
     mocked.listSyslogSources.mockResolvedValue([])
     mocked.createSyslogSource.mockResolvedValue({ ...source, timezone: "America/Sao_Paulo" })
     render(<SyslogSourcesPanel integrationId={7} canManage />)
-    await screen.findByTestId("syslog-sources")
+    await loadedPanel()
     fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
     fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "192.0.2.7/32" } })
     fireEvent.change(screen.getByTestId("syslog-timezone"), { target: { value: " America/Sao_Paulo " } })
@@ -116,7 +123,7 @@ describe("SyslogSourcesPanel", () => {
       parsed: { format: "rfc3164", host: "fw01", app: null }, stream: "traffic", matched_rule: true, trace: [],
     })
     render(<SyslogSourcesPanel integrationId={7} canManage />)
-    await screen.findByTestId("syslog-sources")
+    await loadedPanel()
     fireEvent.change(screen.getByTestId("syslog-test-line"), { target: { value: '<134>Sep  6 01:02:03 fw01 devname="fw" logid="1"' } })
     fireEvent.click(screen.getByTestId("syslog-test-run"))
     const res = await screen.findByTestId("syslog-test-result")
@@ -135,7 +142,7 @@ describe("SyslogSourcesPanel", () => {
       mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
       mocked.listSyslogSources.mockResolvedValue([])
       render(<SyslogSourcesPanel integrationId={7} canManage />)
-      const panel = await screen.findByTestId("syslog-sources")
+      const panel = await loadedPanel()
 
       fireEvent.submit(panel.querySelector("form")!)
 
@@ -149,7 +156,7 @@ describe("SyslogSourcesPanel", () => {
       mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
       mocked.listSyslogSources.mockResolvedValue([])
       render(<SyslogSourcesPanel integrationId={7} canManage />)
-      const panel = await screen.findByTestId("syslog-sources")
+      const panel = await loadedPanel()
       fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
 
       fireEvent.submit(panel.querySelector("form")!)
@@ -164,7 +171,7 @@ describe("SyslogSourcesPanel", () => {
       mocked.listSyslogSources.mockResolvedValue([])
       mocked.createSyslogSource.mockRejectedValue(new Error("CIDR já cadastrado por outra fonte"))
       render(<SyslogSourcesPanel integrationId={7} canManage />)
-      await screen.findByTestId("syslog-sources")
+      await loadedPanel()
       fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
       fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "10.0.5.7/32" } })
       fireEvent.click(screen.getByTestId("syslog-create"))
@@ -179,7 +186,7 @@ describe("SyslogSourcesPanel", () => {
       mocked.listSyslogSources.mockResolvedValue([])
       mocked.createSyslogSource.mockResolvedValue(source)
       render(<SyslogSourcesPanel integrationId={7} canManage />)
-      const panel = await screen.findByTestId("syslog-sources")
+      const panel = await loadedPanel()
       fireEvent.submit(panel.querySelector("form")!)
       await screen.findByRole("alert")
 
@@ -356,6 +363,7 @@ describe("SyslogSourcesPanel", () => {
     it("falha ao carregar os agentes não impede a fonte direta nem diz que não há agente", async () => {
       mocked.listAgents.mockRejectedValueOnce(new Error("rede"))
       render(<SyslogSourcesPanel integrationId={7} organizationId={1} canManage />)
+      await loadedPanel()
       expect(await screen.findByText("Não deu para carregar os agentes.")).toBeInTheDocument()
       expect(screen.queryByText(/não tem agente/)).not.toBeInTheDocument()
       fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
