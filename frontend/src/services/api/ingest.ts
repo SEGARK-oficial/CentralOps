@@ -41,6 +41,8 @@ export interface SyslogSource {
   classifier: { rules: SyslogClassifierRule[] }
   /** Certificado que a fonte TLS tem de apresentar (só o resumo; o PEM não volta). */
   client_cert?: { sha256: string; subject: string; expires_at: string } | null
+  /** Fuso IANA do equipamento, para timestamp sem fuso. Nulo = UTC. */
+  timezone?: string | null
   enabled: boolean
   created_at: string
   updated_at: string
@@ -53,6 +55,7 @@ export interface SyslogSourceCreate {
   transport?: SyslogSource["transport"]
   default_stream: string
   client_cert_pem?: string
+  timezone?: string
   classifier?: { rules: SyslogClassifierRule[] }
   enabled?: boolean
 }

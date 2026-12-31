@@ -1597,10 +1597,10 @@ export type RequiredFields<T, K extends keyof T> = T & Required<Pick<T, K>>
 /**
  * PreprocessOp — operação executada ANTES das regras para popular campos
  * virtuais (prefixo `_`) com dados pré-processados.
- * Hoje o único `op` disponível é `json_parse`; a union cresce com novos ops.
+ * A union espelha os ops registrados no backend (`normalize/preprocess.py`).
  */
 export interface PreprocessOp {
-  op: "json_parse"
+  op: "json_parse" | "kv_parse" | "fortios_time"
   source: string
   target: string     // deve começar com _
   tolerant: boolean

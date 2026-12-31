@@ -8,6 +8,8 @@ Operadores cobertos:
 
 - ``json_parse``: parseia uma string JSON extraída do raw em objeto Python.
   Caso de uso canônico: ``processedData`` do Sophos Detection Event.
+- ``kv_parse``: parseia ``chave=valor`` (FortiGate por syslog). Objeto passa direto.
+- ``fortios_time``: relógio do equipamento FortiOS → epoch em milissegundos.
 
 Adicionando um novo operador
 -----------------------------
@@ -29,10 +31,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, TypeVar
 
 from jmespath.parser import ParsedResult
+
+from ...syslog.parser import local_to_utc
 
 from .registry import OperatorError  # noqa: F401 — re-export para callers
 from .registry import OperatorSizeError  # noqa: F401 — re-export para callers
@@ -194,6 +200,116 @@ def json_parse(value: Any, *, tolerant: bool = False, max_bytes: Optional[int] =
             logger.debug("json_parse: JSON inválido (tolerant=True), retornando None: %s", exc)
             return None
         raise OperatorError(f"json_parse: JSON inválido: {exc}") from exc
+
+
+# ── key=value ──────────────────────────────────────────────────────────
+
+_KV_MAX_BYTES = 1_048_576
+_KV_MAX_KEYS = 512
+
+# Linear: a chave só começa em início de palavra e os quantificadores são
+# possessivos, então não há retrocesso. Aspas sem fechamento vão até o fim.
+_KV_RE = re.compile(
+    r'(?<!\S)([^\s="]++)=(?:"((?:[^"\\]++|\\.)*+)(?:"|\\?\Z)|(\S*+))',
+    re.S,
+)
+_KV_ESCAPE_RE = re.compile(r'\\(["\\])')
+
+
+def _parse_kv(text: str) -> dict[str, str]:
+    byte_len = len(text.encode("utf-8", "replace"))
+    if byte_len > _KV_MAX_BYTES:
+        raise OperatorSizeError(f"kv_parse: payload excede {_KV_MAX_BYTES} bytes ({byte_len} bytes)")
+    out: dict[str, str] = {}
+    for pairs, m in enumerate(_KV_RE.finditer(text), 1):
+        if pairs > _KV_MAX_KEYS:
+            raise OperatorSizeError(f"kv_parse: mais de {_KV_MAX_KEYS} pares chave=valor")
+        key, quoted, bare = m.groups()
+        # "_" é o namespace do envelope (_ingest, _centralops): nunca vem do equipamento.
+        if key.startswith("_") or key in out:
+            continue
+        out[key] = bare if quoted is None else _KV_ESCAPE_RE.sub(r"\1", quoted)
+    return out
+
+
+@register_preprocess_op(
+    "kv_parse",
+    description=(
+        "Parseia pares chave=valor (com ou sem aspas; \\\" e \\\\ são escapes dentro de aspas). "
+        "Chave repetida: vale a PRIMEIRA, para texto livre no fim da linha não sobrescrever o "
+        "cabeçalho. Chaves com prefixo _ são descartadas. Objeto passa direto. Teto de 512 pares "
+        "e 1 MiB, sempre respeitado."
+    ),
+    signature="str | object → object | None → None",
+)
+def kv_parse(value: Any, *, tolerant: bool = False) -> Optional[dict[str, Any]]:
+    if value is None or isinstance(value, dict):
+        return value
+    if not isinstance(value, str):
+        if tolerant:
+            return None
+        raise OperatorError(f"kv_parse: espera str, recebeu {type(value).__name__}")
+    return _parse_kv(value)
+
+
+# ── relógio do FortiOS ─────────────────────────────────────────────────
+
+_TZ_OFFSET_RE = re.compile(r"^([+-])([01]\d|2[0-3]):?([0-5]\d)$")
+
+
+def _epoch_ms(value: Any) -> Optional[int]:
+    """``eventtime``: nanossegundos (FortiOS atual) ou segundos (firmware antigo);
+    a unidade sai da grandeza do número."""
+    text = str(value if value is not None else "").strip()
+    if not text.isascii() or not text.isdigit() or len(text) > 19:
+        return None
+    n = int(text)
+    if n <= 0:
+        return None
+    if n < 10**11:
+        return n * 1000
+    if n < 10**14:
+        return n
+    return n // (1000 if n < 10**17 else 1_000_000)
+
+
+@register_preprocess_op(
+    "fortios_time",
+    description=(
+        "Hora do evento pelo relógio do FortiOS, a partir do objeto ou da linha syslog parseada: "
+        "eventtime; senão date + time + tz (sem tz, o fuso da fonte syslog). None quando não há "
+        "como decidir, para a regra do cabeçalho valer."
+    ),
+    signature="object → int (epoch ms) | None",
+)
+def fortios_time(value: Any, *, tolerant: bool = False) -> Optional[int]:
+    if not isinstance(value, dict):
+        if value is None or tolerant:
+            return None
+        raise OperatorError(f"fortios_time: espera objeto, recebeu {type(value).__name__}")
+    syslog = bool(value.get("format") and value.get("raw"))
+    fields = _parse_kv(str(value.get("msg") or "")) if syslog else value
+    ms = _epoch_ms(fields.get("eventtime"))
+    if ms is not None:
+        return ms
+    try:
+        local = datetime.fromisoformat(f"{fields.get('date')}T{fields.get('time')}")
+    except ValueError:
+        return None
+    source_tz = value.get("source_tz") if syslog else None
+    offset = _TZ_OFFSET_RE.match(str(fields.get("tz") or ""))
+    if offset:
+        sign, hours, minutes = offset.groups()
+        delta = timedelta(hours=int(hours), minutes=int(minutes))
+        local = local.replace(tzinfo=timezone(-delta if sign == "-" else delta))
+    elif not source_tz and value.get("timestamp"):
+        # Sem fuso conhecido, o horário do cabeçalho (ou o que a borda calculou) é
+        # melhor que supor UTC.
+        return None
+    try:
+        return int(local_to_utc(local, source_tz).timestamp() * 1000)
+    except (ValueError, OverflowError):
+        return None
 
 
 # ── apply_preprocess_op ────────────────────────────────────────────────

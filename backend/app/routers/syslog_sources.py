@@ -14,6 +14,7 @@ import ipaddress
 import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
@@ -54,6 +55,8 @@ class SyslogSourceCreate(BaseModel):
     classifier: Optional[ClassifierConfig] = None
     #: Certificado de cliente (PEM) que a fonte TLS tem de apresentar.
     client_cert_pem: Optional[str] = Field(None, max_length=16_384)
+    #: Fuso IANA do equipamento; vale só para timestamp sem fuso. Vazio = UTC.
+    timezone: Optional[str] = Field(None, max_length=64)
     enabled: bool = True
 
 
@@ -65,6 +68,7 @@ class SyslogSourceUpdate(BaseModel):
     default_stream: Optional[str] = Field(None, min_length=1, max_length=63)
     classifier: Optional[ClassifierConfig] = None
     client_cert_pem: Optional[str] = Field(None, max_length=16_384)  # "" ou null = deixa de exigir
+    timezone: Optional[str] = Field(None, max_length=64)  # "" ou null = UTC
     enabled: Optional[bool] = None
 
 
@@ -86,6 +90,7 @@ class SyslogSourceRead(BaseModel):
     default_stream: str
     classifier: ClassifierConfig
     client_cert: Optional[ClientCertRead] = None
+    timezone: Optional[str] = None
     enabled: bool
     created_at: datetime
     updated_at: datetime
@@ -196,6 +201,20 @@ def _validate_client_cert(raw: Optional[str]) -> Optional[str]:
                    "certificado de cliente inválido: pegue un único certificado en PEM, sin la clave privada")
 
 
+def _validate_timezone(raw: Optional[str]) -> Optional[str]:
+    name = (raw or "").strip()
+    if not name:
+        return None
+    # Pertinência exata, e não ``ZoneInfo(name)``: em disco que ignora caixa ele
+    # aceitaria um nome que o receptor, em Linux, não encontra.
+    if name not in available_timezones():
+        raise _err("syslog.invalid_timezone", status.HTTP_422_UNPROCESSABLE_ENTITY,
+                   "fuso inválido: {tz} (use um nome IANA, como America/Sao_Paulo)",
+                   "invalid time zone: {tz} (use an IANA name, such as America/Sao_Paulo)",
+                   "zona horaria inválida: {tz} (use un nombre IANA, como America/Sao_Paulo)", tz=name)
+    return name
+
+
 def _check_origin(db: Session, row: models.SyslogSource, user: models.AppUser) -> None:
     """A origem precisa identificar UMA integração. Chamar antes de gravar ``row``.
 
@@ -258,6 +277,7 @@ def _read(row: models.SyslogSource, platform: str) -> SyslogSourceRead:
         name=row.name, source_cidr=row.source_cidr, listen_port=row.listen_port, transport=row.transport,
         default_stream=row.default_stream, classifier=ClassifierConfig(**cfg) if cfg else ClassifierConfig(),
         client_cert=_read_cert(row),
+        timezone=row.timezone,
         enabled=bool(row.enabled), created_at=row.created_at, updated_at=row.updated_at,
     )
 
@@ -329,6 +349,7 @@ def create_source(
         source_cidr=cidr, listen_port=payload.listen_port, transport=transport,
         default_stream=payload.default_stream, classifier_json=classifier_json, enabled=payload.enabled,
         client_cert_pem=_validate_client_cert(payload.client_cert_pem),
+        timezone=_validate_timezone(payload.timezone),
     )
     _check_origin(db, row, user)
     db.add(row)
@@ -367,6 +388,8 @@ def update_source(
         row.default_stream = default_stream
     if "client_cert_pem" in fields:
         row.client_cert_pem = _validate_client_cert(fields["client_cert_pem"])
+    if "timezone" in fields:
+        row.timezone = _validate_timezone(fields["timezone"])
     if fields.keys() & {"source_cidr", "transport", "listen_port", "client_cert_pem", "enabled"}:
         with db.no_autoflush:
             _check_origin(db, row, user)

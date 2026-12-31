@@ -232,3 +232,23 @@ def test_isolamento_entre_organizacoes(setup):
     assert [s["id"] for s in c2.get(f"{_BASE}/sources").json()] == []
     assert c2.delete(f"{_BASE}/sources/{src['id']}").status_code in (403, 404)
     c2.close()
+
+
+def test_fuso_da_fonte_grava_valida_e_chega_ao_receptor(setup, monkeypatch):
+    from backend.app.db import database
+    from backend.app.syslog.server import load_source_table
+
+    client, push_id, _, Session = setup
+    for bad in ("Marte/Olimpo", "america/sao_paulo", "../etc/passwd", "-03:00"):
+        r = client.post(f"{_BASE}/sources", json=_body(push_id, timezone=bad))
+        assert r.status_code == 422 and r.json()["error"]["code"] == "syslog.invalid_timezone", bad
+
+    src = client.post(f"{_BASE}/sources", json=_body(push_id, timezone="America/Sao_Paulo")).json()
+    assert src["timezone"] == "America/Sao_Paulo"
+    monkeypatch.setattr(database, "SessionLocal", Session)
+    assert load_source_table().resolve("10.0.5.7", 514, "udp").timezone == "America/Sao_Paulo"
+
+    url = f"{_BASE}/sources/{src['id']}"
+    assert client.patch(url, json={"name": "outro"}).json()["timezone"] == "America/Sao_Paulo"
+    assert client.patch(url, json={"timezone": "x"}).status_code == 422
+    assert client.patch(url, json={"timezone": ""}).json()["timezone"] is None

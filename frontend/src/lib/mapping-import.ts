@@ -5,6 +5,7 @@
  */
 
 import type { MappingRule, PreprocessOp } from "@/types"
+import { PREPROCESS_OPS } from "@/components/mappings/PreprocessRow"
 
 // ── Schema version ─────────────────────────────────────────────────────────────
 
@@ -113,7 +114,7 @@ function validateRule(rule: unknown, index: number): MappingRule {
 
 /**
  * Valida uma operação de preprocess.
- * Hoje o único `op` suportado é `json_parse`; outros ops são rejeitados com
+ * Só os ops listados em `PREPROCESS_OPS` são aceitos; outros são rejeitados com
  * uma mensagem forward-compat orientando a atualizar o frontend.
  */
 function validatePreprocessOp(op: unknown, index: number): PreprocessOp {
@@ -123,7 +124,7 @@ function validatePreprocessOp(op: unknown, index: number): PreprocessOp {
 
   const o = op as Record<string, unknown>
 
-  if (o.op !== "json_parse") {
+  if (!PREPROCESS_OPS.includes(o.op as PreprocessOp["op"])) {
     throw new MappingImportError(
       `preprocess[${index}]: operação "${o.op}" não suportada nesta versão; atualize o frontend.`,
     )

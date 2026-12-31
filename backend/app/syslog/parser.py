@@ -10,7 +10,7 @@ precisa VER o que chegou para escrever o mapping; descartar aqui seria o
 Saída (estável, é o que o mapping ``custom_json.<stream>`` enxerga)::
 
     {
-      "format": "rfc5424" | "rfc3164" | "unknown",
+      "format": "rfc5424" | "rfc3164" | "unknown",   # ASA/IOS entram como rfc3164
       "pri": 134, "facility": 16, "facility_name": "local0",
       "severity": 6, "severity_name": "informational",
       "version": 1,                      # 0 no RFC3164
@@ -20,15 +20,17 @@ Saída (estável, é o que o mapping ``custom_json.<stream>`` enxerga)::
       "sd": {"exampleSDID@32473": {"iut": "3", "eventSource": "App"}},
       "msg": "texto livre",
       "cef": {...} | "leef": {...}       # quando o msg carrega um deles
-      "raw": "<134>1 ..."               # a linha como chegou (sem framing)
+      "raw": "<134>1 ...",              # a linha como chegou (sem framing)
+      "source_tz": "America/Sao_Paulo"  # só quando a fonte declara fuso
     }
 """
 
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from typing import Any, Dict, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 FACILITY_NAMES = (
     "kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron",
@@ -49,6 +51,20 @@ _RFC3164_RE = re.compile(
     r"(?P<ts>[A-Z][a-z]{2}\s{1,2}\d{1,2}\s\d{2}:\d{2}:\d{2})\s+"
     r"(?P<host>\S+)\s+"
     r"(?P<rest>.*)$",
+    re.S,
+)
+# Cisco ASA (ano no timestamp, ``host :``) e IOS (número de sequência, ``*``/``.``
+# antes da data, milissegundos). Só vale com a etiqueta ``%FAC-n-NOME``.
+_CISCO_RE = re.compile(
+    r"^(?:<(?P<pri>\d{1,3})>)?"
+    r"(?:\d{1,12}:\s+)?"
+    r"(?:(?P<origin>(?![A-Z][a-z]{2}\s)[^\s:*%]{1,255}):\s+)?"
+    r"[*.]?"
+    r"(?P<ts>[A-Z][a-z]{2}\s{1,2}\d{1,2}(?:\s\d{4})?\s\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?)"
+    r"(?:\s(?P<zone>[A-Z]{2,5})(?=:))?"
+    r"(?::\s*|\s+)"
+    r"(?:(?P<host>[^\s:%]{1,255})\s*:?\s*|:\s*)?"
+    r"(?P<rest>%[A-Z0-9_]+(?:-[A-Z0-9_]+)*-\d-[A-Z0-9_]+.*)$",
     re.S,
 )
 _TAG_RE = re.compile(r"^(?P<app>[A-Za-z0-9_./-]+)(?:\[(?P<pid>[^\]]+)\])?:\s?(?P<msg>.*)$", re.S)
@@ -77,34 +93,59 @@ def _pri_fields(pri: Optional[int]) -> Dict[str, Any]:
     }
 
 
-def _iso(dt: datetime) -> str:
+def _zone(name: Optional[str]) -> tzinfo:
+    """Fuso IANA da fonte; vazio ou desconhecido = UTC. A API já valida na escrita:
+    aqui o nome ruim não pode derrubar a linha."""
+    if name:
+        try:
+            return ZoneInfo(name)
+        except (KeyError, ValueError, OSError):
+            pass
+    return timezone.utc
+
+
+def local_to_utc(dt: datetime, tz_name: Optional[str]) -> datetime:
+    """Horário sem fuso → UTC, no fuso da fonte. Nunca levanta na virada do horário
+    de verão: hora repetida vale a primeira, hora pulada usa o offset anterior."""
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        dt = dt.replace(tzinfo=_zone(tz_name))
+    return dt.astimezone(timezone.utc)
 
 
-def _parse_5424_ts(ts: str) -> Optional[str]:
+def _iso(dt: datetime, tz_name: Optional[str] = None) -> str:
+    return local_to_utc(dt, tz_name).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _parse_5424_ts(ts: str, tz_name: Optional[str] = None) -> Optional[str]:
     if ts == "-":
         return None
     try:
-        return _iso(datetime.fromisoformat(ts.replace("Z", "+00:00")))
-    except ValueError:
+        return _iso(datetime.fromisoformat(ts.replace("Z", "+00:00")), tz_name)
+    except (ValueError, OverflowError):
         return None
 
 
-def _parse_3164_ts(ts: str, *, now: Optional[datetime] = None) -> Optional[str]:
-    """``Sep  6 01:02:03`` não tem ano nem fuso: assume o ano corrente (ou o
-    anterior, se a data ficar no futuro — virada de ano) e UTC."""
+def _parse_3164_ts(ts: str, *, now: Optional[datetime] = None, tz_name: Optional[str] = None) -> Optional[str]:
+    """``Sep  6 01:02:03`` (BSD) ou ``Sep  6 2026 01:02:03.123`` (Cisco), sem fuso:
+    vale o fuso da fonte. Sem ano, fica o mais recente que não esteja no futuro
+    (virada de ano, nos dois sentidos)."""
     try:
-        mon, day, hms = ts.split()
+        mon, day, *year, hms = ts.split()
+        hms, _, frac = hms.partition(".")
         h, mi, s = (int(x) for x in hms.split(":"))
+        month, day_n, micro = _MONTHS[mon], int(day), int(frac.ljust(6, "0")) if frac else 0
         now = now or datetime.now(timezone.utc)
-        dt = datetime(now.year, _MONTHS[mon], int(day), h, mi, s, tzinfo=timezone.utc)
-        if dt > now.replace(microsecond=0) and (dt - now).days > 1:
-            dt = dt.replace(year=now.year - 1)
-        return _iso(dt)
+        local_year = now.astimezone(_zone(tz_name)).year
     except (ValueError, KeyError):
         return None
+    for y in [int(year[0])] if year else [local_year + 1, local_year, local_year - 1]:
+        try:
+            dt = local_to_utc(datetime(y, month, day_n, h, mi, s, micro), tz_name)
+        except (ValueError, OverflowError):  # 29/02 fora de ano bissexto
+            continue
+        if year or (dt - now).days <= 1:
+            return _iso(dt)
+    return None
 
 
 def parse_structured_data(rest: str) -> Tuple[Dict[str, Dict[str, str]], str]:
@@ -221,8 +262,10 @@ def parse_leef(msg: str) -> Optional[Dict[str, Any]]:
     }
 
 
-def parse_syslog_line(raw: Any, *, now: Optional[datetime] = None) -> Dict[str, Any]:
-    """Uma linha (bytes ou str, sem framing) → dict. Nunca levanta."""
+def parse_syslog_line(raw: Any, *, now: Optional[datetime] = None, tz: Optional[str] = None) -> Dict[str, Any]:
+    """Uma linha (bytes ou str, sem framing) → dict. Nunca levanta.
+
+    ``tz`` é o fuso IANA da fonte; só vale para timestamp que não traz o seu."""
     if isinstance(raw, (bytes, bytearray)):
         line = bytes(raw).decode("utf-8", "replace")
     else:
@@ -231,13 +274,16 @@ def parse_syslog_line(raw: Any, *, now: Optional[datetime] = None) -> Dict[str, 
     out: Dict[str, Any] = {"format": "unknown", "raw": line, "version": 0, "timestamp": None, "ts_inferred": False,
                            "host": None, "app": None, "procid": None, "msgid": None, "sd": {}, "msg": line}
     out.update(_pri_fields(None))
+    if tz:
+        # Segue no evento: o mapping precisa dele para relógios dentro da mensagem.
+        out["source_tz"] = tz
 
     m = _RFC5424_RE.match(line)
     if m and m.group("version") in ("1",):
         out.update(_pri_fields(int(m.group("pri"))))
         out["format"] = "rfc5424"
         out["version"] = 1
-        out["timestamp"] = _parse_5424_ts(m.group("ts"))
+        out["timestamp"] = _parse_5424_ts(m.group("ts"), tz)
         out["host"] = None if m.group("host") == "-" else m.group("host")
         out["app"] = None if m.group("app") == "-" else m.group("app")
         out["procid"] = None if m.group("procid") == "-" else m.group("procid")
@@ -248,11 +294,25 @@ def parse_syslog_line(raw: Any, *, now: Optional[datetime] = None) -> Dict[str, 
         out["msg"] = msg[1:] if msg.startswith("﻿") else msg
     else:
         m = _RFC3164_RE.match(line)
-        if m:
+        # ``host`` terminado em ":" é a zona do IOS (``UTC:``), não um nome.
+        cisco = _CISCO_RE.match(line) if not m or m.group("host").endswith(":") else None
+        if cisco:
+            out.update(_pri_fields(int(cisco.group("pri")) if cisco.group("pri") else None))
+            out["format"] = "rfc3164"
+            host, zone = cisco.group("host"), cisco.group("zone")
+            if zone and cisco.group("rest").startswith(("%ASA-", "%FTD-")):
+                host, zone = zone, None  # nome curto em maiúsculas, não zona
+            # Só UTC/GMT são inequívocas; as demais abreviações ficam com o fuso da fonte.
+            ts_tz = "UTC" if zone in ("UTC", "GMT") else tz
+            out["timestamp"] = _parse_3164_ts(cisco.group("ts"), now=now, tz_name=ts_tz)
+            out["ts_inferred"] = out["timestamp"] is not None and len(cisco.group("ts").split()) == 3
+            out["host"] = host or cisco.group("origin")
+            out["msg"] = cisco.group("rest")
+        elif m:
             pri = int(m.group("pri")) if m.group("pri") else None
             out.update(_pri_fields(pri))
             out["format"] = "rfc3164"
-            out["timestamp"] = _parse_3164_ts(m.group("ts"), now=now)
+            out["timestamp"] = _parse_3164_ts(m.group("ts"), now=now, tz_name=tz)
             out["ts_inferred"] = out["timestamp"] is not None
             out["host"] = m.group("host")
             rest = m.group("rest")

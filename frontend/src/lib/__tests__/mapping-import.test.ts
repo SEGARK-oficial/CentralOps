@@ -363,3 +363,16 @@ describe("buildExportFilename", () => {
     expect(name).toMatch(/^mapping-rules-sophos-alert-/)
   })
 })
+
+describe("parseMappingExport — ops do FortiGate por syslog", () => {
+  it.each(["kv_parse", "fortios_time"])("aceita o op %s que o mapping de fábrica usa", (op) => {
+    const out = parseMappingExport(
+      JSON.stringify({
+        schema_version: 2,
+        preprocess: [{ op, source: "@", target: "_x", tolerant: true }],
+        rules: [{ target: "normalized.a", source: "_x.a" }],
+      }),
+    )
+    expect(out.preprocess?.[0]?.op).toBe(op)
+  })
+})

@@ -1394,6 +1394,8 @@ class SyslogSource(Base):
     #: Certificado (público) que o cliente TLS tem de apresentar. Separa clientes que
     #: saem pelo mesmo IP, como os de um console em nuvem.
     client_cert_pem = Column(Text, nullable=True)
+    #: Fuso IANA do equipamento, para timestamp sem fuso (RFC3164). NULL = UTC.
+    timezone = Column(String(64), nullable=True)
     enabled = Column(Boolean, nullable=False, default=True, server_default=_sa_text("true"))
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

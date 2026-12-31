@@ -285,9 +285,14 @@ _SEED_UPGRADE_COMMIT = "Mapping de fábrica atualizado"
 
 #: Mappings de fábrica cuja correção chega a instalações EXISTENTES. Lista explícita:
 #: trocar o mapping muda o evento entregue, e isso não pode vir de carona em qualquer
-#: ajuste de JSON. Os dois abaixo gravavam todo evento como Authentication/Logon.
+#: ajuste de JSON. Okta e Windows gravavam todo evento como Authentication/Logon; o
+#: FortiGate por syslog direto saía sem IP, porta e ação.
 _SEED_UPGRADES = frozenset(
-    {("okta", "okta.system_log"), ("windows_event_log", "windows_event_log.security")}
+    {
+        ("okta", "okta.system_log"),
+        ("windows_event_log", "windows_event_log.security"),
+        ("fortinet_fortigate", "fortinet_fortigate.traffic"),
+    }
 )
 
 

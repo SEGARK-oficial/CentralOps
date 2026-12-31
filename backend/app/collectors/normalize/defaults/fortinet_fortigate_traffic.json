@@ -1,4 +1,8 @@
 {
+  "preprocess": [
+    { "op": "kv_parse", "source": "(format && raw && msg) || @", "target": "_kv", "tolerant": true },
+    { "op": "fortios_time", "source": "@", "target": "_device_time", "tolerant": true }
+  ],
   "rules": [
     { "target": "normalized.class_uid", "const": 4001, "required": true },
     { "target": "normalized.class_name", "const": "Network Activity" },
@@ -8,42 +12,43 @@
     { "target": "normalized.type_uid", "const": 400106 },
 
     { "target": "normalized.time", "source": "timestamp || _ingest.received_at", "type_cast": "iso_to_epoch", "required": true },
+    { "target": "normalized.time", "source": "_device_time", "type_cast": "iso_to_epoch", "when": { "exists": "_device_time" } },
     { "target": "normalized.severity_id", "const": 1, "required": true },
-    { "target": "normalized.severity", "source": "level", "default": "Informational" },
+    { "target": "normalized.severity", "source": "_kv.level", "default": "Informational" },
 
-    { "target": "normalized.message", "source": "msg", "default": null },
-    { "target": "normalized.action", "source": "action", "default": null },
-    { "target": "normalized.status", "source": "action", "default": null },
+    { "target": "normalized.message", "source": "_kv.msg", "default": null },
+    { "target": "normalized.action", "source": "_kv.action", "default": null },
+    { "target": "normalized.status", "source": "_kv.action", "default": null },
 
-    { "target": "normalized.src_endpoint.ip", "source": "srcip", "default": null },
-    { "target": "normalized.src_endpoint.port", "source": "srcport", "default": null },
-    { "target": "normalized.src_endpoint.interface_name", "source": "srcintf", "default": null },
-    { "target": "normalized.dst_endpoint.ip", "source": "dstip", "default": null },
-    { "target": "normalized.dst_endpoint.port", "source": "dstport", "default": null },
-    { "target": "normalized.dst_endpoint.interface_name", "source": "dstintf", "default": null },
+    { "target": "normalized.src_endpoint.ip", "source": "_kv.srcip", "default": null },
+    { "target": "normalized.src_endpoint.port", "source": "_kv.srcport", "type_cast": "hex_to_int", "default": null },
+    { "target": "normalized.src_endpoint.interface_name", "source": "_kv.srcintf", "default": null },
+    { "target": "normalized.dst_endpoint.ip", "source": "_kv.dstip", "default": null },
+    { "target": "normalized.dst_endpoint.port", "source": "_kv.dstport", "type_cast": "hex_to_int", "default": null },
+    { "target": "normalized.dst_endpoint.interface_name", "source": "_kv.dstintf", "default": null },
 
-    { "target": "normalized.connection_info.protocol_num", "source": "proto", "default": null },
-    { "target": "normalized.traffic.bytes_out", "source": "sentbyte", "default": null },
-    { "target": "normalized.traffic.bytes_in", "source": "rcvdbyte", "default": null },
+    { "target": "normalized.connection_info.protocol_num", "source": "_kv.proto", "type_cast": "hex_to_int", "default": null },
+    { "target": "normalized.traffic.bytes_out", "source": "_kv.sentbyte", "type_cast": "hex_to_int", "default": null },
+    { "target": "normalized.traffic.bytes_in", "source": "_kv.rcvdbyte", "type_cast": "hex_to_int", "default": null },
 
-    { "target": "normalized.app_name", "source": "app || service", "default": null },
-    { "target": "normalized.actor.user.name", "source": "user", "default": null },
+    { "target": "normalized.app_name", "source": "_kv.app || _kv.service", "default": null },
+    { "target": "normalized.actor.user.name", "source": "_kv.user", "default": null },
 
     { "target": "normalized.metadata.version", "const": "1.8.0" },
     { "target": "normalized.metadata.product.name", "const": "FortiGate" },
     { "target": "normalized.metadata.product.vendor_name", "const": "Fortinet" },
-    { "target": "normalized.metadata.event_code", "source": "subtype || type", "default": null },
-    { "target": "normalized.metadata.log_name", "source": "logid", "default": null },
+    { "target": "normalized.metadata.event_code", "source": "_kv.subtype || _kv.type", "default": null },
+    { "target": "normalized.metadata.log_name", "source": "_kv.logid", "default": null },
 
-    { "target": "normalized.cloud.region", "source": "devname", "default": null },
+    { "target": "normalized.cloud.region", "source": "_kv.devname", "default": null },
 
     {
       "target": "normalized.observables",
       "kind": "array_builder",
       "items": [
-        { "name": "src_ip", "type": "IP Address", "type_id": 2, "source": "srcip", "skip_null": true },
-        { "name": "dst_ip", "type": "IP Address", "type_id": 2, "source": "dstip", "skip_null": true },
-        { "name": "actor_user", "type": "User Name", "type_id": 4, "source": "user", "skip_null": true }
+        { "name": "src_ip", "type": "IP Address", "type_id": 2, "source": "_kv.srcip", "skip_null": true },
+        { "name": "dst_ip", "type": "IP Address", "type_id": 2, "source": "_kv.dstip", "skip_null": true },
+        { "name": "actor_user", "type": "User Name", "type_id": 4, "source": "_kv.user", "skip_null": true }
       ],
       "skip_null": true,
       "dedup_by": ["value"]

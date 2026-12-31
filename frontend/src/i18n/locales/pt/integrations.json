@@ -417,6 +417,8 @@
       "transport": "Transporte",
       "transportAny": "qualquer",
       "defaultStream": "Stream padrão",
+      "timezone": "Fuso do equipamento (opcional)",
+      "timezoneHelp": "Nome IANA. Vale só para horário que chega sem fuso. Vazio = UTC.",
       "clientCert": "Certificado de cliente (opcional)",
       "clientCertHelp": "Cole o certificado em PEM, sem a chave privada. Só quem o apresentar é aceito. Necessário quando dois clientes chegam pelo mesmo IP, como em consoles em nuvem.",
       "rulesTitle": "Classificação por conteúdo",

@@ -824,6 +824,8 @@ def apply_compiled(
     extracted: Dict[str, Any] = {}
     _default_hits: list[str] = []
     _ingest_fallback: list[str] = []
+    # Targets cujo preprocess devolveu o próprio raw (ex.: kv_parse de um objeto).
+    views: list[str] = []
 
     # Phase 1: preprocess (v2 only; empty tuple for v1)
     for op in compiled.preprocess_ops:
@@ -831,6 +833,8 @@ def apply_compiled(
             source_value = op.compiled_source.search(raw)
             result = apply_preprocess_op(source_value, op.op, tolerant=op.tolerant)
             extracted[op.target] = result
+            if result is raw:
+                views.append(f"{op.target}.")
             if source_value is not None:
                 consumed.add(f"source:{op.source_str}")
         except OperatorSizeError:
@@ -1009,6 +1013,11 @@ def apply_compiled(
         if compiled.raw_reduction
         else None
     )
+
+    # ``_kv.srcip`` sobre uma visão do raw É a leitura de ``srcip``: sem isto o
+    # drift acusaria como desconhecido todo campo que o mapping consome.
+    for prefix in views:
+        consumed |= {c.replace(prefix, "") for c in consumed if c.startswith("source:") and prefix in c}
 
     return ApplyResult(
         output=output,
