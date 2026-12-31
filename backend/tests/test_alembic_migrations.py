@@ -196,6 +196,17 @@ def test_0008_adds_the_syslog_client_cert_and_downgrades(temp_db):
     assert column in _columns(temp_db, "syslog_sources")
 
 
+def test_0009_adds_the_syslog_source_timezone_and_downgrades(temp_db):
+    from alembic import command
+
+    database.initialize_database()
+    assert "timezone" in _columns(temp_db, "syslog_sources")
+    command.downgrade(database._alembic_config(), "0008_syslog_client_cert")
+    assert "timezone" not in _columns(temp_db, "syslog_sources")
+    command.upgrade(database._alembic_config(), "0009_syslog_source_timezone")
+    assert "timezone" in _columns(temp_db, "syslog_sources")
+
+
 def test_0005_creates_the_daily_counts_table_and_downgrades(temp_db):
     """Banco na 0004 (deploy anterior) ganha a tabela; o banco novo e o já criado
     pelo ``create_all`` são os ``test_fresh_db_*`` e ``test_legacy_db_*`` acima."""

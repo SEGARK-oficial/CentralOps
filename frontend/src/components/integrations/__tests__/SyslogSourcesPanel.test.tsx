@@ -92,6 +92,23 @@ describe("SyslogSourcesPanel", () => {
     )
   })
 
+  it("manda o fuso do equipamento e o mostra na lista", async () => {
+    mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
+    mocked.listSyslogSources.mockResolvedValue([])
+    mocked.createSyslogSource.mockResolvedValue({ ...source, timezone: "America/Sao_Paulo" })
+    render(<SyslogSourcesPanel integrationId={7} canManage />)
+    await screen.findByTestId("syslog-sources")
+    fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
+    fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "192.0.2.7/32" } })
+    fireEvent.change(screen.getByTestId("syslog-timezone"), { target: { value: " America/Sao_Paulo " } })
+    fireEvent.click(screen.getByTestId("syslog-create"))
+    await waitFor(() =>
+      expect(mocked.createSyslogSource).toHaveBeenCalledWith(expect.objectContaining({ timezone: "America/Sao_Paulo" })),
+    )
+    expect((await screen.findByTestId("syslog-source-3")).textContent).toContain("America/Sao_Paulo")
+    expect((screen.getByTestId("syslog-timezone") as HTMLInputElement).value).toBe("")
+  })
+
   it("testa uma linha e mostra o stream escolhido", async () => {
     mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
     mocked.listSyslogSources.mockResolvedValue([])

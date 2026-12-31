@@ -53,6 +53,7 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
   const [transport, setTransport] = useState<SyslogSource["transport"]>("any")
   const [defaultStream, setDefaultStream] = useState("")
   const [clientCert, setClientCert] = useState("")
+  const [timeZone, setTimeZone] = useState("")
   const [rules, setRules] = useState<SyslogClassifierRule[]>([])
   const [creating, setCreating] = useState(false)
 
@@ -130,6 +131,7 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
         default_stream: defaultStream,
         classifier: rules.length ? { rules: rules.map((r) => ({ when: r.when.trim(), stream: r.stream })) } : undefined,
         ...(transport === "tls" && clientCert.trim() ? { client_cert_pem: clientCert.trim() } : {}),
+        ...(timeZone.trim() ? { timezone: timeZone.trim() } : {}),
       })
       setSources((prev) => [...prev, created])
       setName("")
@@ -137,13 +139,14 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
       setPort("")
       setRules([])
       setClientCert("")
+      setTimeZone("")
       setNotice(t("syslog.form.created", { name: created.name }))
     } catch (e) {
       failGeneral(e instanceof Error ? e.message : t("syslog.form.createError"))
     } finally {
       setCreating(false)
     }
-  }, [canCreate, integrationId, name, cidr, cidrValid, port, transport, defaultStream, rules, clientCert, t, failField, failGeneral, clearError])
+  }, [canCreate, integrationId, name, cidr, cidrValid, port, transport, defaultStream, rules, clientCert, timeZone, t, failField, failGeneral, clearError])
 
   const handleDelete = useCallback(
     async (src: SyslogSource) => {
@@ -216,7 +219,10 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
             <tbody>
               {sources.map((s) => (
                 <tr key={s.id} className="border-t border-border" data-testid={`syslog-source-${s.id}`}>
-                  <td className="py-1.5 pr-3 font-medium text-text">{s.name}</td>
+                  <td className="py-1.5 pr-3 font-medium text-text">
+                    {s.name}
+                    {s.timezone && <span className="block font-normal text-text-tertiary">{s.timezone}</span>}
+                  </td>
                   <td className="py-1.5 pr-3"><code>{s.source_cidr}</code></td>
                   <td className="py-1.5 pr-3">{s.listen_port ?? t("syslog.col.anyPort")}</td>
                   <td className="py-1.5 pr-3">
@@ -288,6 +294,15 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
               error={errorField === "defaultStream" ? error ?? undefined : undefined}
             />
           </div>
+
+          <Input
+            label={t("syslog.form.timezone")}
+            helperText={t("syslog.form.timezoneHelp")}
+            placeholder="America/Sao_Paulo"
+            value={timeZone}
+            onChange={(e) => setTimeZone(e.target.value)}
+            data-testid="syslog-timezone"
+          />
 
           {transport === "tls" && (
             <Textarea

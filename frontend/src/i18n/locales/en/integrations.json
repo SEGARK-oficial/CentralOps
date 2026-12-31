@@ -417,6 +417,8 @@
       "transport": "Transport",
       "transportAny": "any",
       "defaultStream": "Default stream",
+      "timezone": "Device time zone (optional)",
+      "timezoneHelp": "IANA name. Applies only to timestamps sent without a zone. Empty = UTC.",
       "clientCert": "Client certificate (optional)",
       "clientCertHelp": "Paste the PEM certificate, without the private key. Only a sender presenting it is accepted. Required when two clients arrive from the same IP, as with cloud consoles.",
       "rulesTitle": "Content classification",

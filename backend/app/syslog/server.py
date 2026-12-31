@@ -75,6 +75,7 @@ class SourceMatch:
     platform: str
     classifier: Classifier
     name: str
+    timezone: Optional[str] = None
 
 
 @dataclass
@@ -186,7 +187,7 @@ def load_source_table() -> SourceTable:
                 match=SourceMatch(
                     source_id=int(src.id), integration_id=int(integ.id),
                     organization_id=int(integ.organization_id), platform=str(integ.platform),
-                    classifier=clf, name=str(src.name),
+                    classifier=clf, name=str(src.name), timezone=src.timezone,
                 ),
                 client_cert_pem=cert.pem if cert else None, cert_sha256=cert.sha256 if cert else None,
             ))
@@ -297,7 +298,7 @@ class Receiver:
         if match is None:
             self.reject_unknown(peer_ip, port, transport)
             return "unknown_source"
-        event = parse_syslog_line(raw)
+        event = parse_syslog_line(raw, tz=match.timezone)
         stream = match.classifier.classify(event)
         if not stream or not self._registry_has(match.platform, stream):
             self._bump("unclassified"); _count(transport, "unclassified")

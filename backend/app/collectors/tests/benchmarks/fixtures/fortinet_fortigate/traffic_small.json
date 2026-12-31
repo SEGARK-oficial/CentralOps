@@ -10,5 +10,9 @@
   "proto": 6,
   "action": "accept",
   "sentbyte": 1024,
-  "rcvdbyte": 4096
+  "rcvdbyte": 4096,
+  "date": "2026-06-21",
+  "time": "10:00:00",
+  "tz": "+0000",
+  "eventtime": "1782036000000000000"
 }

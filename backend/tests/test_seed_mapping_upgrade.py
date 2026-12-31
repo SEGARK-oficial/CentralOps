@@ -85,3 +85,24 @@ def test_rollback_is_respected(env):
     assert _upgrade(engine, Session) is False
     with Session() as s:
         assert s.get(models.MappingDefinition, "d").current_version_id == "v1"
+
+
+def test_boot_leva_o_fortigate_novo_a_quem_nao_mexeu(env, monkeypatch):
+    """Sem isto o syslog cru continuaria sem IP em toda instalação já existente."""
+    engine, Session = env
+    key = ("fortinet_fortigate", "fortinet_fortigate.traffic")
+    with Session() as s:
+        s.add(models.MappingDefinition(id="fg", vendor=key[0], event_type=key[1], ocsf_class_uid=4001))
+        s.add(models.MappingVersion(
+            id="fg1", definition_id="fg", version_number=1, rules=json.dumps(OLD), commit_message="Initial seed",
+        ))
+        s.flush()
+        s.get(models.MappingDefinition, "fg").current_version_id = "fg1"
+        s.commit()
+    monkeypatch.setattr(database, "engine", engine)
+    monkeypatch.setattr(database, "SessionLocal", Session)
+    database._run_schema_init()
+    with Session() as s:
+        current = s.get(models.MappingVersion, s.get(models.MappingDefinition, "fg").current_version_id)
+        assert current.version_number == 2
+        assert json.loads(current.rules)["preprocess"] == load_default_rules(*key)["preprocess"]

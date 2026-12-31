@@ -15,7 +15,7 @@ import { TruncatedText } from "@/components/ui/TruncatedText/TruncatedText"
 import type { PreprocessOp } from "@/types"
 
 // ── Constante de ops disponíveis — adicionar aqui para novos ops ──────────────
-export const PREPROCESS_OPS: Array<PreprocessOp["op"]> = ["json_parse"]
+export const PREPROCESS_OPS: Array<PreprocessOp["op"]> = ["json_parse", "kv_parse", "fortios_time"]
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
