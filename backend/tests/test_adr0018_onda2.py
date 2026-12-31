@@ -182,6 +182,12 @@ class _FakeConsumer:
     def seek(self, tp, offset):
         self.seeks.append((tp.partition, offset))
 
+    def pause(self, tp):
+        pass
+
+    def resume(self, tp):
+        pass
+
     def assignment(self):
         tps = {tp for batch in self._all for tp in batch}
         return tps - self.revoked
@@ -203,6 +209,7 @@ def _install(monkeypatch, batches, *, cycle, dlq_ok=True, dlq=None):
     monkeypatch.setattr(raw_mod, "_ensure_raw_topic", lambda: None)
     monkeypatch.setattr(proc, "process_group", cycle)
     monkeypatch.setattr(proc, "_touch", lambda path: None)
+    monkeypatch.setattr(proc, "_integration_org", lambda iid: (True, 7))
     monkeypatch.setattr(settings, "KAFKA_LAG_REFRESH_SECONDS", 3600)
 
     # Backoff sem esperar, mas CEDENDO o loop: um sleep que não cede deixa a

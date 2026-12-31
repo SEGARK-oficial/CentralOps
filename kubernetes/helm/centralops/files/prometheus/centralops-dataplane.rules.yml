@@ -120,16 +120,18 @@ groups:
           runbook: https://docs.segark.com/centralops/runbooks/dlq-and-destination-delivery
 
       - alert: CentralOpsRawProcessingRetrying
-        expr: sum(rate(collector_raw_processed_total{outcome="retry"}[10m])) > 0
+        expr: sum(rate(collector_raw_processed_total{outcome=~"retry|infra"}[10m])) > 0
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "O processor do tópico raw está re-tentando lotes há 15 min"
           description: >-
-            O ciclo de processamento falha para algum lote push (rota inválida,
-            Postgres fora, entrega indisponível). O push não se perde: espera no
-            tópico raw até a retenção (24 h por padrão).
+            O ciclo de processamento falha para algum lote push. outcome=retry é
+            defeito do lote (rota inválida, mapping); outcome=infra é dependência
+            fora (Postgres, Redis, broker) e a partição fica pausada até ela
+            voltar. O push não se perde: espera no tópico raw até a retenção
+            (24 h por padrão).
           runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
 
       - alert: CentralOpsRawProcessorLagHigh

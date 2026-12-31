@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 from typing import Optional
 
@@ -298,6 +299,96 @@ def reprocess_quarantine_event(self, event_id: str, actor_user_id: int) -> None:
         db.commit()
 
 
+def _ler_linha_raw(linha) -> Optional[tuple]:
+    """``(integração, stream, historical, msg_id, evento)`` de uma linha ``__raw__``,
+    ou None quando o evento não está íntegro na linha."""
+    try:
+        doc = json.loads(str(linha.payload))
+        if not isinstance(doc, dict) or not doc:
+            return None  # ``{}`` = o evento não pôde ser serializado na gravação
+        meta = doc.get("raw")
+        if isinstance(meta, dict) and "event" in doc:
+            return (
+                int(meta["integration_id"]), str(meta["stream"]),
+                meta.get("historical") is True, str(meta.get("msg_id") or ""),
+                doc["event"],
+            )
+        # Linha antiga: o payload é o próprio evento, e a origem só está no motivo.
+        legado = re.match(r"integration=(\d+) stream=([^:]+):", str(linha.error_detail))
+        if legado is None:
+            return None
+        return int(legado[1]), legado[2], False, "", doc
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def _regravar_no_raw(repo, linhas) -> tuple[int, int]:
+    """Regrava linhas ``__raw__`` no tópico raw, com os mesmos ids. A linha só é
+    marcada como reprocessada depois do ack. Devolve ``(regravadas, falhas)``."""
+    from .dataplane.raw import OversizedRawEventError, produce_raw
+
+    lotes: dict[tuple, list[tuple]] = {}
+    falhas = 0
+    for linha in linhas:
+        lido = _ler_linha_raw(linha)
+        if lido is None:
+            repo.update_dlq_error(
+                str(linha.id),
+                error_kind="reprocess_parse_error",
+                error_detail=str(linha.error_detail),
+            )
+            falhas += 1
+            continue
+        iid, stream, historical, msg_id, evento = lido
+        lotes.setdefault((iid, stream, historical, bool(msg_id)), []).append(
+            (str(linha.id), evento, msg_id)
+        )
+
+    def _publicar(chave: tuple, itens: list[tuple]) -> int:
+        iid, stream, historical, com_id = chave
+        dlq_ids = [i[0] for i in itens]
+        repo.marcar_dlq_em_reprocesso(dlq_ids)
+        try:
+            produce_raw(
+                iid, stream, [i[1] for i in itens],
+                ids=[i[2] for i in itens] if com_id else None,
+                historical=historical,
+            )
+        except Exception as exc:  # noqa: BLE001 — a linha fica, com o motivo
+            # Evento grande demais é recusado antes de qualquer gravação: um a um,
+            # ele não segura os vizinhos.
+            if isinstance(exc, OversizedRawEventError) and len(itens) > 1:
+                return sum(_publicar(chave, [item]) for item in itens)
+            kind, motivo = "reprocess_failed", type(exc).__name__
+            if isinstance(exc, OversizedRawEventError):
+                kind = "size"
+                motivo = (
+                    "evento maior que o teto do tópico raw — NÃO foi regravado. "
+                    "Suba KAFKA_MAX_REQUEST_BYTES (e o do broker) e reprocesse"
+                )
+            for dlq_id in dlq_ids:
+                repo.update_dlq_error(
+                    dlq_id,
+                    error_kind=kind,
+                    error_detail=f"integration={iid} stream={stream}: {motivo}",
+                )
+            logger.warning(
+                "drain_destination_dlq: regravação no raw falhou integration=%s "
+                "stream=%s n=%d: %s",
+                iid, stream, len(itens), type(exc).__name__,
+            )
+            return 0
+        repo.marcar_dlq_reprocessada(dlq_ids)
+        return len(itens)
+
+    regravadas = 0
+    for chave, itens in lotes.items():
+        ok = _publicar(chave, itens)
+        regravadas += ok
+        falhas += len(itens) - ok
+    return regravadas, falhas
+
+
 @celery_app.task(
     name="collectors.drain_destination_dlq",
     bind=True,
@@ -345,7 +436,7 @@ def drain_destination_dlq(
         org_id:         escopo de org da consulta (o que o endpoint resolveu).
         global_scope:   True quando o chamador é admin de plataforma.
     """
-    from ..db import database, repository
+    from ..db import database, models, repository
     from .delivery import persist_batch_dlq
 
     delivered = 0
@@ -366,6 +457,11 @@ def drain_destination_dlq(
         # task de dezenas de minutos que o ``task_time_limit`` mata no meio.
         alvo, sobra = linhas[:_DRENO_MAX_POR_EXECUCAO], linhas[_DRENO_MAX_POR_EXECUCAO:]
         restantes = [str(r.event_id) for r in sobra]
+
+        if destination_id == models.RAW_DLQ_DESTINATION:
+            # Não há destino para despachar: o evento volta ao tópico raw.
+            delivered, failed = _regravar_no_raw(repo, alvo)
+            alvo = []
 
         # Decodifica antes de despachar: payload inválido não deve consumir
         # espaço de lote nem tentativa de rede.

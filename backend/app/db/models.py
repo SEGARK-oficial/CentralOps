@@ -1644,6 +1644,11 @@ class RouteAuditLog(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
+#: ``destination_id`` das linhas da DLQ que o ``processor`` grava: eventos crus
+#: que não chegaram a destino nenhum. Não existe ``Destination`` com esse id.
+RAW_DLQ_DESTINATION = "__raw__"
+
+
 class DestinationDeadLetter(Base):
     """Dead-letter queue for failed destination deliveries.
 

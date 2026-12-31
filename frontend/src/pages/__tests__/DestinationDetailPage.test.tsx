@@ -161,6 +161,32 @@ beforeEach(() => {
   setupDefaultMocks()
 })
 
+describe("DestinationDetailPage — DLQ __raw__ (eventos não processados)", () => {
+  const RAW_DLQ: DestinationDlqResponse = {
+    destination_id: "__raw__",
+    total: 2,
+    by_error_kind: { processing_failed: 1, reprocessed: 1 },
+    entries: [
+      { id: "1", event_id: "raw:1:a", error_kind: "processing_failed", error_detail: null, payload: null, organization_id: 1, created_at: "2026-01-01T00:00:00Z" },
+      { id: "2", event_id: "raw:1:b", error_kind: "reprocessed", error_detail: null, payload: null, organization_id: 1, created_at: "2026-01-01T00:00:00Z" },
+    ],
+  }
+
+  it("lista e reprocessa sem carregar destino", async () => {
+    mockedApi.getDestinationDlq.mockResolvedValue(RAW_DLQ)
+    mockedApi.reprocessDestinationDlq.mockResolvedValue({ destination_id: "__raw__", task_id: "t", queued: 1 })
+    renderPage("__raw__")
+
+    fireEvent.click(await screen.findByTestId("btn-reprocess-entry-raw:1:a"))
+    expect(screen.queryByTestId("btn-reprocess-entry-raw:1:b")).not.toBeInTheDocument()
+    expect(screen.getByTestId("btn-reprocess-all")).toHaveTextContent("1")
+    const buttons = await screen.findAllByRole("button", { name: /^Reprocessar$/ })
+    fireEvent.click(buttons[buttons.length - 1])
+    await waitFor(() => expect(mockedApi.reprocessDestinationDlq).toHaveBeenCalledWith("__raw__", ["raw:1:a"]))
+    expect(mockedApi.getDestination).not.toHaveBeenCalled()
+  })
+})
+
 describe("DestinationDetailPage — loading + erro", () => {
   // Pilar 4: era um texto fixo ("Carregando…") num Card — virou SkeletonCard
   // (role="status", anunciado via aria-label, sem texto visível).

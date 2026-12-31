@@ -10,11 +10,20 @@ onde o evento é processado.
 Semântica:
   * o offset só é commitado DEPOIS que o ciclo terminou — os eventos já saíram
     para o tópico de entrega (ou para a quarentena/DLQ do próprio ciclo);
-  * falha do ciclo → ``seek`` + backoff, até ``KAFKA_MAX_DELIVERY_ATTEMPTS``;
-    esgotado, o lote vai à DLQ ``__raw__`` e só então o offset avança;
+  * falha do ciclo → ``seek`` + ``pause`` da partição até o backoff vencer (o laço
+    segue atendendo as outras), até ``KAFKA_MAX_DELIVERY_ATTEMPTS``; esgotado, o
+    lote é partido por bisseção e só os eventos que falham sozinhos vão à DLQ
+    ``__raw__``; só então o offset avança;
+  * banco, Redis ou broker fora NÃO contam como tentativa nem vão à DLQ: a
+    partição fica pausada até a dependência voltar;
   * lote que não foi processado (integração inativa, coletor não registrado)
     → DLQ ``__raw__`` (``integration_unavailable``), nunca um commit mudo;
   * a DLQ que não grava segura o offset (o lote continua no tópico).
+
+O que divide a MESMA partição com o lote pendente espera junto: o offset do Kafka
+é por partição. A espera por um lote com defeito é limitada a
+``sum(min(2**n, 30))`` (210 s com 10 tentativas); enquanto o mesmo stream seguir
+falhando, os lotes seguintes dele têm uma única re-tentativa (2 s).
 
 Vários processors tratam o mesmo (integração, stream) em partições diferentes, então
 o processamento roda SEM a trava do stream, com a janela de dedupe da partição:
@@ -27,13 +36,18 @@ na imagem Cython o módulo é ``.so`` e ``python -m`` não funciona.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import signal
 import threading
+import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from ...core.config import settings
+from ...db.models import RAW_DLQ_DESTINATION
+from ..config_snapshot import is_store_outage
 from . import stall_watchdog
 from .raw import decode_raw, raw_topic
 
@@ -43,7 +57,44 @@ _READY_FILE = "/tmp/processor-ready"
 _HEARTBEAT_FILE = "/tmp/processor-heartbeat"
 _DRAIN_DEADLINE_S = 900.0
 _DLQ_FAILURE_BACKOFF_S = 10.0
-RAW_DLQ_DESTINATION = "__raw__"
+_INFRA_BACKOFF_MAX_S = 60.0
+#: Espera por dependência fora que passa disto, com outra partição processando
+#: normalmente depois, não é dependência fora: é o lote (um ``TimeoutError`` que só
+#: ele provoca). Sem este limite ele segurava a partição até a retenção do tópico
+#: apagar os dados de todas as organizações que dividem a partição com ele.
+_INFRA_SUSPECT_AFTER_S = 1800.0
+#: Falhas que a bisseção aceita num lote antes de mandar os pedaços restantes
+#: inteiros à DLQ. Isola vários eventos ruins sem virar uma chamada por evento
+#: quando o lote TODO falha (rota que não compila, por exemplo).
+_ISOLATION_MAX_FAILURES = 64
+_now = time.monotonic
+
+
+@dataclass
+class _RetryState:
+    """Re-tentativas em andamento deste processo."""
+
+    # (partição, primeiro offset) → falhas determinísticas do lote.
+    attempts: Dict[Tuple[int, int], int] = field(default_factory=dict)
+    # partição → falhas seguidas de dependência (só governa o backoff).
+    outages: Dict[int, int] = field(default_factory=dict)
+    # partição → quando começou a espera por dependência.
+    held_since: Dict[int, float] = field(default_factory=dict)
+    # Último lote processado com sucesso, em qualquer partição.
+    last_ok: float = float("-inf")
+    # (integração, stream) cujo último lote foi à DLQ por falha de processamento.
+    failing: Set[Tuple[Optional[int], str]] = field(default_factory=set)
+    # partição pausada → instante de retomar.
+    paused: Dict[Any, float] = field(default_factory=dict)
+
+    def dependency_down(self, partition: int, exc: BaseException) -> bool:
+        """A falha é da dependência, e não do lote (ver ``_INFRA_SUSPECT_AFTER_S``)."""
+        since = self.held_since.get(partition, float("inf"))
+        return _is_infra_failure(exc) and self.last_ok - since < _INFRA_SUSPECT_AFTER_S
+
+
+#: (início, fim, error_kind, exceção) — fatia do grupo que vai à DLQ.
+_Bad = Tuple[int, int, str, Optional[BaseException]]
 
 
 @dataclass
@@ -146,22 +197,180 @@ def _touch(path: str) -> None:
     _touch_health(path)
 
 
-async def _persist_raw_dlq(group: _Group, error_kind: str, detail: str) -> bool:
+def _is_infra_failure(exc: BaseException) -> bool:
+    """Falha de dependência (banco, Redis, broker), e não defeito do lote."""
+    if is_store_outage(exc):
+        return True
+    from aiokafka import errors as kafka_errors
+    from redis import exceptions as redis_errors
+
+    seen: Set[int] = set()
+    cur: Optional[BaseException] = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, (
+            redis_errors.ConnectionError, redis_errors.TimeoutError,
+            redis_errors.ReadOnlyError, redis_errors.OutOfMemoryError,
+            kafka_errors.KafkaTimeoutError,
+        )):
+            return True
+        # Disco do Redis cheio: ele recusa escrita com um ResponseError genérico.
+        if isinstance(cur, redis_errors.ResponseError) and str(cur).startswith("MISCONF"):
+            return True
+        if isinstance(cur, kafka_errors.KafkaError) and cur.retriable:
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _error_label(exc: BaseException) -> str:
+    """Só os TIPOS: mensagem de exceção de banco ou de vendor embute os valores do
+    evento."""
+    cause = exc.__cause__
+    name = type(exc).__name__
+    return name if cause is None else f"{name} (causa: {type(cause).__name__})"
+
+
+def _integration_org(integration_id: int) -> Tuple[bool, Optional[int]]:
+    """(a integração existe?, organização dela)."""
+    from sqlalchemy import select
+
+    from ...db import database, models
+
+    with database.SessionLocal() as db:
+        row = db.execute(
+            select(models.Integration.organization_id).where(
+                models.Integration.id == integration_id
+            )
+        ).first()
+    if row is None:
+        return False, None
+    return True, row[0]
+
+
+def _dead_letter(
+    integration_id: int, stream: str, event: Any, msg_id: str, historical: bool
+) -> Dict[str, Any]:
+    """Linha da DLQ de UM evento: o cru inteiro mais o que o replay precisa para
+    regravá-lo no raw com o mesmo id."""
+    # Hash: estável entre re-tentativas (não duplica a linha), muda se o conteúdo
+    # muda, e cabe no índice único seja qual for o tamanho do id do vendor.
+    digest = hashlib.sha256(
+        f"{msg_id}\n{json.dumps(event, sort_keys=True, default=str)}".encode(
+            "utf-8", "surrogatepass"
+        )
+    ).hexdigest()[:32]
+    return {
+        "_centralops": {"event_id": f"raw:{integration_id}:{stream}:{digest}"},
+        "raw": {
+            "integration_id": integration_id,
+            "stream": stream,
+            "msg_id": msg_id,
+            "historical": historical,
+        },
+        "event": event,
+    }
+
+
+def persist_raw_dead_letters(
+    integration_id: int,
+    stream: str,
+    events: List[Any],
+    *,
+    error_kind: str,
+    reason: str,
+    ids: Optional[List[str]] = None,
+    historical: bool = False,
+) -> bool:
+    """Grava eventos CRUS na DLQ ``__raw__``, no formato que o replay lê. Único
+    caminho de escrita dessas linhas (processor e coleta).
+
+    A organização sai da integração. ``reason`` vai para a tela: passe tipos ou
+    texto fixo, nunca mensagem de exceção. SÍNCRONA (banco). True = gravado;
+    qualquer outro desfecho, o chamador NÃO pode avançar offset nem cursor."""
     from ..delivery import persist_batch_dlq
 
     try:
-        ok = await asyncio.to_thread(
-            persist_batch_dlq,
-            group.events,
+        exists, organization_id = _integration_org(integration_id)
+        if not exists:
+            reason += " — integração removida, organização desconhecida"
+        return persist_batch_dlq(
+            [
+                _dead_letter(
+                    integration_id, stream, event, ids[i] if ids else "", historical
+                )
+                for i, event in enumerate(events)
+            ],
             destination_id=RAW_DLQ_DESTINATION,
             error_kind=error_kind,
-            organization_id=None,
-            error_detail=f"integration={group.integration_id} stream={group.stream}: {detail}",
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception("processor: falha ao gravar DLQ __raw__")
+            organization_id=organization_id,
+            error_detail=f"integration={integration_id} stream={stream}: {reason}",
+        ) is True
+    except Exception as exc:  # noqa: BLE001
+        logger.error("processor: falha ao gravar DLQ __raw__: %s", type(exc).__name__)
         return False
-    return ok is True
+
+
+async def _persist_raw_dlq(group: _Group, bad: List[_Bad]) -> bool:
+    def _write() -> bool:
+        # Uma gravação por (tipo, motivo), não uma por fatia da bisseção.
+        slices: Dict[Tuple[str, str], List[int]] = {}
+        for lo, hi, kind, exc in bad:
+            reason = (
+                "integração inativa ou sem coletor" if exc is None else _error_label(exc)
+            )
+            slices.setdefault((kind, reason), []).extend(range(lo, hi))
+        return all(
+            persist_raw_dead_letters(
+                group.integration_id, group.stream, [group.events[i] for i in indices],
+                error_kind=kind, reason=reason, ids=[group.ids[i] for i in indices],
+                historical=group.historical,
+            )
+            for (kind, reason), indices in slices.items()
+        )
+
+    return await asyncio.to_thread(_write)
+
+
+async def _isolate(
+    group: _Group, partition: int, error: BaseException, state: _RetryState, drain: Any
+) -> Optional[List[_Bad]]:
+    """Parte o lote que esgotou as tentativas até achar o que falha sozinho; o
+    resto é entregue (o dedupe da partição barra o que já tinha saído). Devolve as
+    fatias que vão à DLQ, ou None se um rebalance interrompeu. Falha de
+    dependência no meio do caminho sobe."""
+    total = len(group.events)
+    if total <= 1:
+        return [(0, total, "processing_failed", error)]
+
+    def _halves(lo: int, hi: int) -> List[Tuple[int, int]]:
+        mid = (lo + hi) // 2
+        return [(mid, hi), (lo, mid)]  # pilha: a metade da esquerda sai primeiro
+
+    stack = _halves(0, total)
+    bad: List[_Bad] = []
+    failures = 0
+    while stack:
+        if drain.revoking:
+            return None
+        lo, hi = stack.pop()
+        try:
+            consumed = await process_group(
+                group.integration_id, group.stream, group.events[lo:hi], partition,
+                ids=group.ids[lo:hi], historical=group.historical,
+            )
+        except Exception as exc:  # noqa: BLE001
+            if state.dependency_down(partition, exc):
+                raise
+            failures += 1
+            if hi - lo > 1 and failures < _ISOLATION_MAX_FAILURES:
+                stack.extend(_halves(lo, hi))
+            else:
+                bad.append((lo, hi, "processing_failed", exc))
+            continue
+        if not consumed:
+            bad.append((lo, hi, "integration_unavailable", None))
+    return bad
 
 
 def _revoke_drain_timeout_s() -> float:
@@ -253,7 +462,7 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
     logger.info(
         "processor: consumindo topic=%s group=%s", raw_topic(), settings.KAFKA_PROCESSOR_GROUP
     )
-    attempts: Dict[Tuple[int, int], int] = {}
+    state = _RetryState()
 
     async def _lag() -> None:
         while True:
@@ -280,6 +489,12 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
     counts_task = asyncio.create_task(daily_counts.run_flusher())
     try:
         while not (stop_event is not None and stop_event.is_set()):
+            for tp, resume_at in list(state.paused.items()):
+                if not owns_partition(consumer, tp):
+                    del state.paused[tp]  # a reatribuição já volta sem pausa
+                elif _now() >= resume_at:
+                    consumer.resume(tp)
+                    del state.paused[tp]
             batches = await consumer.getmany(
                 timeout_ms=1000, max_records=settings.RAW_PROCESSOR_MAX_RECORDS
             )
@@ -293,11 +508,11 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
                         break
                     drain.busy()
                     try:
-                        done = await _handle_group(consumer, tp, group, attempts, metrics)
+                        done = await _handle_group(consumer, tp, group, state, drain, metrics)
                     finally:
                         drain.done()
                     if not done:
-                        break  # seek feito: o resto desta partição é relido depois
+                        break  # o resto desta partição é relido depois
     finally:
         stall_watchdog.disarm()  # o drain abaixo não tem quem rearme
         for background in (lag_task, counts_task):
@@ -314,10 +529,41 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
             await asyncio.to_thread(daily_counts.COUNTS.flush)
 
 
-async def _handle_group(consumer: Any, tp: Any, group: _Group, attempts: Dict, metrics: Any) -> bool:
-    """Processa um grupo e decide o offset. True = commitado (segue); False = seek."""
+def _hold(consumer: Any, tp: Any, offset: int, delay: float, state: _RetryState) -> None:
+    """Volta ao offset e pausa SÓ esta partição; o laço retoma quando vencer. Um
+    ``sleep`` aqui parava todas as organizações do processo."""
+    from .kafka_transport import safe_seek
 
-    from .kafka_transport import safe_commit, safe_seek
+    if safe_seek(consumer, tp, offset):
+        consumer.pause(tp)
+        state.paused[tp] = _now() + delay
+
+
+def _hold_for_dependency(
+    consumer: Any, tp: Any, group: _Group, state: _RetryState, exc: BaseException,
+    metrics: Any,
+) -> None:
+    state.held_since.setdefault(tp.partition, _now())
+    count = state.outages[tp.partition] = state.outages.get(tp.partition, 0) + 1
+    delay = min(2.0 ** min(count, 10), _INFRA_BACKOFF_MAX_S)
+    logger.warning(
+        "processor: dependência indisponível (banco, Redis ou broker) — partição %s "
+        "pausada por %.0f s; NÃO conta como tentativa nem vai à DLQ "
+        "(integration=%s stream=%s offset=%s): %s",
+        tp.partition, delay, group.integration_id, group.stream, group.first_offset,
+        _error_label(exc),
+    )
+    metrics.RAW_PROCESSED.labels(outcome="infra").inc()
+    _hold(consumer, tp, group.first_offset, delay, state)
+
+
+async def _handle_group(
+    consumer: Any, tp: Any, group: _Group, state: _RetryState, drain: Any, metrics: Any
+) -> bool:
+    """Processa um grupo e decide o offset. True = commitado (segue); False = a
+    partição para aqui (pausada, ou revogada)."""
+
+    from .kafka_transport import safe_commit
 
     async def _commit() -> None:
         # Partição revogada num rebalance durante o ciclo: não commita (o novo dono
@@ -331,6 +577,7 @@ async def _handle_group(consumer: Any, tp: Any, group: _Group, attempts: Dict, m
         return True
 
     key = (tp.partition, group.first_offset)
+    stream_key = (group.integration_id, group.stream)
     error: Optional[BaseException] = None
     consumed = False
     try:
@@ -339,41 +586,59 @@ async def _handle_group(consumer: Any, tp: Any, group: _Group, attempts: Dict, m
             ids=group.ids, historical=group.historical,
         )
     except Exception as exc:  # noqa: BLE001 — classificado abaixo
+        if state.dependency_down(tp.partition, exc):
+            _hold_for_dependency(consumer, tp, group, state, exc, metrics)
+            return False
         error = exc
 
+    bad: Optional[List[_Bad]] = []
     if error is None and consumed:
-        attempts.pop(key, None)
-        metrics.RAW_PROCESSED.labels(outcome="ok").inc(len(group.events))
-        await _commit()
-        return True
-
-    if error is None:
+        state.last_ok = _now()
+        state.failing.discard(stream_key)
+    elif error is None:
         # O lote não foi processado: integração inativa/apagada ou coletor não
         # registrado. Commitar seria perda muda — vai à DLQ __raw__.
-        kind, detail = "integration_unavailable", "integração inativa ou sem coletor"
+        bad = [(0, len(group.events), "integration_unavailable", None)]
     else:
-        attempts[key] = attempts.get(key, 0) + 1
-        if attempts[key] <= settings.KAFKA_MAX_DELIVERY_ATTEMPTS:
+        state.attempts[key] = state.attempts.get(key, 0) + 1
+        limit = 1 if stream_key in state.failing else settings.KAFKA_MAX_DELIVERY_ATTEMPTS
+        if state.attempts[key] <= limit:
             logger.warning(
                 "processor: ciclo falhou integration=%s stream=%s offset=%s (tentativa %d): %s",
-                group.integration_id, group.stream, group.first_offset, attempts[key],
-                type(error).__name__,
+                group.integration_id, group.stream, group.first_offset,
+                state.attempts[key], _error_label(error),
             )
             metrics.RAW_PROCESSED.labels(outcome="retry").inc()
-            safe_seek(consumer, tp, group.first_offset)
-            await asyncio.sleep(float(min(2 ** attempts[key], 30)))
+            _hold(
+                consumer, tp, group.first_offset,
+                float(min(2 ** state.attempts[key], 30)), state,
+            )
             return False
-        kind, detail = "processing_failed", f"{type(error).__name__}: {error}"[:500]
+        try:
+            bad = await _isolate(group, tp.partition, error, state, drain)
+        except Exception as exc:  # noqa: BLE001 — ``_isolate`` só deixa subir dependência
+            _hold_for_dependency(consumer, tp, group, state, exc, metrics)
+            return False
+        if bad is None:
+            return False  # rebalance: sem commit, o dono da partição relê
 
-    if await _persist_raw_dlq(group, kind, detail):
-        attempts.pop(key, None)
-        metrics.RAW_PROCESSED.labels(outcome="dlq").inc(len(group.events))
-        await _commit()
-        return True
-    metrics.RAW_PROCESSED.labels(outcome="dlq_failed").inc()
-    safe_seek(consumer, tp, group.first_offset)
-    await asyncio.sleep(_DLQ_FAILURE_BACKOFF_S)
-    return False
+    if bad and not await _persist_raw_dlq(group, bad):
+        metrics.RAW_PROCESSED.labels(outcome="dlq_failed").inc()
+        _hold(consumer, tp, group.first_offset, _DLQ_FAILURE_BACKOFF_S, state)
+        return False
+
+    dead = sum(hi - lo for lo, hi, _, _ in bad)
+    if error is not None and bad:
+        state.failing.add(stream_key)
+    state.attempts.pop(key, None)
+    state.outages.pop(tp.partition, None)
+    state.held_since.pop(tp.partition, None)
+    if dead:
+        metrics.RAW_PROCESSED.labels(outcome="dlq").inc(dead)
+    if len(group.events) > dead:
+        metrics.RAW_PROCESSED.labels(outcome="ok").inc(len(group.events) - dead)
+    await _commit()
+    return True
 
 
 async def _amain() -> None:

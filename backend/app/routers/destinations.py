@@ -943,7 +943,9 @@ def destination_dlq(
 ) -> DestinationDlqResponse:
     """Dead-letter entries for a destination with the rejected payload (drill-in)
     + a breakdown by error_kind. Org-scoped + admin-only."""
-    _assert_visible(repo.get(destination_id), user)
+    # ``__raw__`` não é um destino: o isolamento é só o das linhas, por org.
+    if destination_id != models.RAW_DLQ_DESTINATION:
+        _assert_visible(repo.get(destination_id), user)
 
     is_global, caller_org = _resolve_scope(user)
     scope = {"org_id": caller_org, "global_scope": is_global}
@@ -1004,8 +1006,10 @@ def destination_dlq_reprocess(
     Org-scoped + admin-only (same RBAC as GET /{id}/dlq).
     """
     # Write-guard: reprocessar a DLQ de um destino GLOBAL re-despacha eventos de
-    # TODAS as orgs — só admin de plataforma.
-    _assert_mutable(repo.get(destination_id), user)
+    # TODAS as orgs — só admin de plataforma. Em ``__raw__`` o admin-de-org
+    # alcança apenas as linhas da própria org (escopo abaixo).
+    if destination_id != models.RAW_DLQ_DESTINATION:
+        _assert_mutable(repo.get(destination_id), user)
 
     is_global, caller_org = _resolve_scope(user)
     scope = {"org_id": caller_org, "global_scope": is_global}

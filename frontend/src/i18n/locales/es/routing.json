@@ -97,6 +97,9 @@
     "noSamplesEvaluated": "No se evaluó ninguna muestra (sin eventos recientes en el búfer de auditoría, o sin evento de prueba)."
   },
   "destinationsPage": {
+    "rawDlqTitle": "Eventos sin procesar",
+    "rawDlqMessage": "Eventos detenidos antes de llegar a un destino: {{count}}.",
+    "rawDlqLink": "Ver y reprocesar",
     "eyebrow": "Enrutamiento",
     "title": "Destinos",
     "description": "Salidas de primera clase. Adónde van los eventos una vez enrutados.",
@@ -147,6 +150,14 @@
     "deleteDialogDescription": "¿Eliminar \"{{name}}\"? Esta acción es permanente. Las entradas de DLQ ya registradas se conservan para análisis forense."
   },
   "detailPage": {
+    "rawDlq": {
+      "title": "Eventos sin procesar",
+      "description": "Eventos en bruto que el procesamiento no pudo completar.",
+      "explanation": "Cada fila conserva el evento tal como llegó, con la integración, el stream y el tipo de error. Corrija la causa antes de reprocesar.",
+      "empty": "No hay eventos detenidos en el procesamiento.",
+      "reprocessAllDescription": "¿Reprocesar los {{count}} eventos? Vuelven al tópico raw y se procesan de nuevo.",
+      "reprocessEntryDescription": "¿Reprocesar solo el evento {{eventId}}? Vuelve al tópico raw."
+    },
     "backToDestinations": "Destinos",
     "idLabel": "ID {{id}}",
     "testAction": "Probar",

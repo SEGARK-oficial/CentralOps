@@ -134,6 +134,27 @@ beforeEach(() => {
   mockedApi.listDestinationsHealth.mockResolvedValue(HEALTH_BATCH)
 })
 
+describe("DestinationsPage — eventos não processados", () => {
+  it("avisa e leva à DLQ __raw__ quando há linha pendente", async () => {
+    mockedApi.getDestinationDlq.mockResolvedValue({
+      destination_id: "__raw__",
+      total: 3,
+      by_error_kind: { processing_failed: 2, reprocessed: 1 },
+      entries: [],
+    })
+    render(
+      <MemoryRouter>
+        <DestinationsPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole("link", { name: "Ver e reprocessar" })).toHaveAttribute(
+      "href",
+      "/destinations/__raw__",
+    )
+    expect(screen.getByText(/antes de chegar a um destino: 2\./)).toBeInTheDocument()
+  })
+})
+
 describe("DestinationsPage — render padrão", () => {
   it("carrega destinos e exibe os cards", async () => {
     renderPage()
