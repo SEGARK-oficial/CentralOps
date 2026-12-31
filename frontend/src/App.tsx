@@ -57,6 +57,8 @@ const CollectorsPage = lazy(() => import("./pages/CollectorsPage"))
 const DestinationsPage = lazy(() => import("./pages/DestinationsPage"))
 const EnrichmentPage = lazy(() => import("./pages/EnrichmentPage"))
 const EnrichmentPolicyPage = lazy(() => import("./pages/EnrichmentPolicyPage"))
+const AgentsPage = lazy(() => import("./pages/AgentsPage"))
+const AgentDetailPage = lazy(() => import("./pages/AgentDetailPage"))
 const DestinationDetailPage = lazy(() => import("./pages/DestinationDetailPage"))
 const RoutesPage = lazy(() => import("./pages/RoutesPage"))
 const FlowPage = lazy(() => import("./pages/FlowPage"))
@@ -258,6 +260,14 @@ const AppCommandPalette: React.FC = () => {
         run: () => navigate("/integrations"),
       },
       {
+        id: "nav-agents",
+        label: t("commandPalette.items.agents.label"),
+        group: t("commandPalette.groups.navigate"),
+        keywords: t("commandPalette.items.agents.keywords").split(", "),
+        icon: <ServerIcon size={16} />,
+        run: () => navigate("/agents"),
+      },
+      {
         id: "nav-collectors",
         label: t("commandPalette.items.collectors.label"),
         group: t("commandPalette.groups.navigate"),
@@ -372,6 +382,22 @@ export const appRoutes = createRoutesFromElements(
       />
       <Route path="integrations" element={<IntegrationsPage />} />
       <Route path="integrations/:id" element={<IntegrationDetailPage />} />
+      <Route
+        path="agents"
+        element={
+          <RoleGuard requiredRole="admin">
+            <AgentsPage />
+          </RoleGuard>
+        }
+      />
+      <Route
+        path="agents/:id"
+        element={
+          <RoleGuard requiredRole="admin">
+            <AgentDetailPage />
+          </RoleGuard>
+        }
+      />
       <Route path="catalog" element={<SourceCatalogPage />} />
       <Route path="rest-connectors" element={<RestConnectorsPage />} />
       <Route path="rest-connectors/new" element={<RestConnectorEditorPage />} />

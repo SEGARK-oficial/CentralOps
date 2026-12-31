@@ -1,0 +1,230 @@
+{
+  "title": "Agents",
+  "description": "They receive syslog on the client network and deliver it to CentralOps.",
+  "new": "New agent",
+  "listHeading": "Agent list",
+  "noData": "no data",
+  "never": "never",
+  "atLastSignal": "at last signal",
+  "loadError": "Could not load the agents",
+  "refreshFailed": "Could not refresh",
+  "staleSince": "The data on screen is from {{time}}.",
+  "state": {
+    "pending": "Waiting for install",
+    "online": "Online",
+    "silent": "No signal",
+    "revoked": "Revoked",
+    "lostEvents": "Lost events"
+  },
+  "columns": {
+    "agent": "Agent",
+    "state": "State",
+    "lastSignal": "Last signal",
+    "eventsPerMin": "Events per minute",
+    "queue": "Queue",
+    "loss": "Lost events",
+    "version": "Version"
+  },
+  "queue": {
+    "empty": "empty",
+    "usedOf": "{{used}} of {{capacity}}",
+    "oldest": "oldest batch: {{age}}"
+  },
+  "loss": {
+    "none": "none",
+    "events_one": "{{value}} event",
+    "events_other": "{{value}} events",
+    "lastPrefix": "last:"
+  },
+  "filter": {
+    "label": "State",
+    "option": "{{label}} ({{count}})",
+    "all": "All",
+    "attention": "Need attention",
+    "online": "Online",
+    "silent": "No signal",
+    "pending": "Waiting for install",
+    "revoked": "Revoked"
+  },
+  "empty": {
+    "title": "No agents yet",
+    "description": "Add an agent when the client's devices cannot reach CentralOps directly.",
+    "client": "{{client}} has no agent",
+    "thisClient": "This client",
+    "allClients": "See all clients",
+    "filtered": "No agent in \"{{label}}\"",
+    "allStates": "See all states"
+  },
+  "form": {
+    "newTitle": "New agent",
+    "editTitle": "Edit {{name}}",
+    "name": "Name",
+    "nameHelp": "Use the site or the server, such as \"Head office\".",
+    "nameRequired": "Give the agent a name.",
+    "organization": "Client",
+    "organizationRequired": "Choose the client.",
+    "loadingClients": "Loading clients…",
+    "clientsLoadError": "Could not load the clients.",
+    "defaultIntegration": "Default integration",
+    "defaultIntegrationHelp": "Optional. It receives whatever arrives from a device with no registered source.",
+    "noDefault": "None",
+    "pickClientFirst": "Choose the client first.",
+    "loadingIntegrations": "Loading integrations…",
+    "noIntegrations": "This client has no integration that receives syslog. You can set it later.",
+    "integrationsLoadError": "Could not load the integrations.",
+    "stream": "Stream",
+    "streamHelp": "Tells how these events will be read.",
+    "create": "Create and show install steps",
+    "save": "Save changes",
+    "saveError": "Could not save the agent",
+    "saved": "{{name}} updated."
+  },
+  "copy": {
+    "copy": "Copy",
+    "copied": "Copied",
+    "selected": "The browser blocked the copy. The text is selected: press Ctrl+C or Cmd+C.",
+    "installCommand": "Copy the install command",
+    "enrollCommand": "Copy the enroll command",
+    "startCommand": "Copy the command that starts the service"
+  },
+  "enroll": {
+    "validUntilPrefix": "code valid until",
+    "expiredShort": "code expired",
+    "validUntil_one": "The code is valid until {{time}} ({{count}} minute left).",
+    "validUntil_other": "The code is valid until {{time}} ({{count}} minutes left).",
+    "shownOnce": "It is shown only this once and works for one enrollment.",
+    "renew": "Generate another code",
+    "renewed": "New code generated. The enroll command changed.",
+    "renewError": "Could not generate the code",
+    "expiredTitle": "The code expired",
+    "expiredBody": "Generate another one to enroll the agent."
+  },
+  "install": {
+    "title": "Install {{name}}",
+    "reinstallIntro": "The current agent keeps working until this code is used. After that, only the new install delivers events.",
+    "reactivateIntro": "The agent stays revoked until this code is used.",
+    "distro": "Server system",
+    "distros": {
+      "debian": "Debian or Ubuntu",
+      "rhel": "RHEL or Rocky Linux"
+    },
+    "arch": "Processor",
+    "archs": {
+      "amd64": "amd64 (Intel or AMD)",
+      "arm64": "arm64 (ARM)"
+    },
+    "archHelp": "If unsure, run uname -m: x86_64 is amd64 and aarch64 is arm64.",
+    "steps": {
+      "download": "Download the package on the server",
+      "install": "Install it",
+      "enroll": "Enroll in CentralOps",
+      "start": "Start the service",
+      "point": "Point the devices"
+    },
+    "downloadHelp": "On the downloads page, get this file:",
+    "fileName": "centralops-agent_<version>_linux_{{arch}}.{{ext}}",
+    "openDownloads": "Open downloads",
+    "newTab": "(opens in a new tab)",
+    "installHelp": "Run it in the folder where the file is.",
+    "urlHelp": "If the server reaches this console by another address, change the --url value.",
+    "pointHelp": "In the syslog settings of each device, use this server's IP and port 514.",
+    "progress": {
+      "waiting": "Waiting for the agent to enroll.",
+      "registered": "Agent enrolled. The service still has to be started.",
+      "online": "The agent is online.",
+      "onlineHost": "The agent is online on {{hostname}}.",
+      "pollFailed": "Could not check the agent right now. The screen will try again shortly."
+    },
+    "done": "Finish"
+  },
+  "alerts": {
+    "pendingTitle": "The agent is not installed yet",
+    "pendingBody": "The generated code is valid until {{time}}. If you no longer have the command, generate a new code.",
+    "pendingExpiredBody": "The code expired without being used. Generate a new code to install.",
+    "revokedTitle": "Agent revoked",
+    "revokedTitleAt": "Agent revoked on {{when}}",
+    "revokedBody": "It does not deliver events. To use it again, generate a new code and enroll it on the server.",
+    "silentTitle": "No signal. The last one was {{when}}.",
+    "neverSeenTitle": "Enrolled, but it never sent a signal",
+    "silentBody": "Check that the server is on and has network. On it, check the service with",
+    "lossTitle": "The agent lost events",
+    "lossBody": "This happens when more events arrive than the server can read, or when the queue fills up. Check the queue and the network path to CentralOps."
+  },
+  "detail": {
+    "loadError": "Could not load the agent",
+    "notFound": "Agent not found",
+    "notFoundHelp": "It may have been deleted.",
+    "backToList": "Back to Agents",
+    "newCode": "Generate new code",
+    "health": "Activity",
+    "server": "Server",
+    "lastEvent": "Last event",
+    "noEventYet": "none so far",
+    "lossSince": "Lost since {{when}}",
+    "noDefault": "none",
+    "streamName": "stream {{stream}}",
+    "hostname": "Server name",
+    "os": "System",
+    "arch": "Processor",
+    "ip": "IP",
+    "runningSince": "Running since",
+    "version": "Agent version"
+  },
+  "origins": {
+    "title": "Unregistered origins",
+    "help": "These devices sent events in the last 24 hours and nothing was kept. Register a source to start receiving them.",
+    "empty": "No unregistered device in the last 24 hours.",
+    "emptyWithDefault": "Whatever arrives without a registered source goes to {{integration}}, the default integration.",
+    "columns": {
+      "peer": "Device IP",
+      "transport": "Transport",
+      "events": "Dropped events",
+      "last": "Last event",
+      "action": "Action"
+    },
+    "eventsCount_one": "{{value}} event",
+    "eventsCount_other": "{{value}} events",
+    "register": "Register source",
+    "registerAria": "Register source for {{peer}}",
+    "covered": "already has a source",
+    "truncated": "Showing at most {{count}} origins."
+  },
+  "sources": {
+    "title": "Sources linked to this agent",
+    "loadError": "Could not load the sources",
+    "empty": "No linked source. Without a source or a default integration, events are dropped.",
+    "emptyWithDefault": "No linked source. Everything that arrives goes to the default integration.",
+    "columns": {
+      "name": "Source",
+      "origin": "Origin",
+      "integration": "Integration"
+    },
+    "enabled": "enabled",
+    "disabled": "disabled",
+    "anyTransport": "any"
+  },
+  "register": {
+    "title": "Register source for {{peer}}",
+    "integration": "Integration",
+    "integrationHelp": "The one that will handle this device's events.",
+    "noIntegration": "This client has no integration that receives syslog yet. Create one and come back to register the source.",
+    "openIntegrations": "Open Integrations",
+    "done": "Source {{name}} registered. It applies to the next events."
+  },
+  "revoke": {
+    "action": "Revoke",
+    "title": "Revoke {{name}}?",
+    "description": "The agent stops delivering right away. It keeps receiving and stores events on the server's disk up to the queue limit. After that, it starts losing events. To bring it back, generate a new code.",
+    "confirm": "Revoke agent",
+    "done": "{{name}} revoked.",
+    "error": "Could not revoke the agent"
+  },
+  "delete": {
+    "title": "Delete {{name}}?",
+    "description": "The record is removed and the program installed on the server stops delivering. Events already received are kept.",
+    "confirm": "Delete agent",
+    "done": "{{name}} deleted.",
+    "error": "Could not delete the agent",
+    "hasSources": "This agent still has linked sources. Open each one in the source list, change \"Arrives through\" or remove the source, and try again."
+  }
+}

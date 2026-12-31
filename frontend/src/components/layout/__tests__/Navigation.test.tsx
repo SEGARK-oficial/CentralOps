@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen, fireEvent, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { Navigation } from "@/components/layout/Navigation"
 import { useAuth } from "@/contexts/AuthContext"
@@ -227,6 +227,24 @@ describe("Navigation — grupos por estágio do pipeline", () => {
     expect(screen.queryByText("Roteia")).toBeNull()
     expect(screen.queryByText("Administração")).toBeNull()
     expect(screen.getByText("Coleta")).toBeInTheDocument()
+  })
+
+  it("mostra Agentes logo depois de Integrações, só para admin", () => {
+    const { unmount } = renderNav()
+    expect(screen.getByRole("link", { name: "Integrações" })).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Agentes" })).toBeNull()
+    unmount()
+
+    mockedUseAuth.mockReturnValue({
+      ...mockedUseAuth(),
+      user: makeUser("admin"),
+    } as ReturnType<typeof useAuth>)
+    mockedUsePermission.mockReturnValue(true)
+    renderNav(false, vi.fn(), "/agents/7")
+
+    const links = within(groupBlock("Coleta")).getAllByRole("link").map((a) => a.getAttribute("href"))
+    expect(links.slice(0, 2)).toEqual(["/integrations", "/agents"])
+    expect(screen.getByRole("link", { name: "Agentes" })).toHaveAttribute("aria-current", "page")
   })
 })
 

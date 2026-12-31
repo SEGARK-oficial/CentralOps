@@ -1,0 +1,230 @@
+{
+  "title": "Agentes",
+  "description": "Recebem o syslog na rede do cliente e entregam ao CentralOps.",
+  "new": "Novo agente",
+  "listHeading": "Lista de agentes",
+  "noData": "sem dado",
+  "never": "nunca",
+  "atLastSignal": "no último sinal",
+  "loadError": "Não deu para carregar os agentes",
+  "refreshFailed": "Não deu para atualizar",
+  "staleSince": "Os dados na tela são de {{time}}.",
+  "state": {
+    "pending": "Aguardando instalação",
+    "online": "No ar",
+    "silent": "Sem sinal",
+    "revoked": "Revogado",
+    "lostEvents": "Perdeu eventos"
+  },
+  "columns": {
+    "agent": "Agente",
+    "state": "Estado",
+    "lastSignal": "Último sinal",
+    "eventsPerMin": "Eventos por minuto",
+    "queue": "Fila",
+    "loss": "Eventos perdidos",
+    "version": "Versão"
+  },
+  "queue": {
+    "empty": "vazia",
+    "usedOf": "{{used}} de {{capacity}}",
+    "oldest": "lote mais antigo: {{age}}"
+  },
+  "loss": {
+    "none": "nenhum",
+    "events_one": "{{value}} evento",
+    "events_other": "{{value}} eventos",
+    "lastPrefix": "último:"
+  },
+  "filter": {
+    "label": "Estado",
+    "option": "{{label}} ({{count}})",
+    "all": "Todos",
+    "attention": "Precisam de atenção",
+    "online": "No ar",
+    "silent": "Sem sinal",
+    "pending": "Aguardando instalação",
+    "revoked": "Revogado"
+  },
+  "empty": {
+    "title": "Nenhum agente cadastrado",
+    "description": "Cadastre um agente quando os equipamentos do cliente não alcançam o CentralOps direto.",
+    "client": "{{client}} não tem agente",
+    "thisClient": "Este cliente",
+    "allClients": "Ver todos os clientes",
+    "filtered": "Nenhum agente em \"{{label}}\"",
+    "allStates": "Ver todos os estados"
+  },
+  "form": {
+    "newTitle": "Novo agente",
+    "editTitle": "Editar {{name}}",
+    "name": "Nome",
+    "nameHelp": "Use o local ou o servidor, como \"Matriz\".",
+    "nameRequired": "Dê um nome ao agente.",
+    "organization": "Cliente",
+    "organizationRequired": "Escolha o cliente.",
+    "loadingClients": "Carregando os clientes…",
+    "clientsLoadError": "Não deu para carregar os clientes.",
+    "defaultIntegration": "Integração padrão",
+    "defaultIntegrationHelp": "Opcional. Recebe o que chegar de um equipamento sem fonte cadastrada.",
+    "noDefault": "Nenhuma",
+    "pickClientFirst": "Escolha o cliente primeiro.",
+    "loadingIntegrations": "Carregando as integrações…",
+    "noIntegrations": "Este cliente não tem integração que receba syslog. Você pode definir depois.",
+    "integrationsLoadError": "Não deu para carregar as integrações.",
+    "stream": "Stream",
+    "streamHelp": "Diz como esses eventos serão lidos.",
+    "create": "Cadastrar e ver a instalação",
+    "save": "Salvar alterações",
+    "saveError": "Não deu para salvar o agente",
+    "saved": "{{name}} atualizado."
+  },
+  "copy": {
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "selected": "O navegador não deixou copiar. O texto está selecionado: use Ctrl+C ou Cmd+C.",
+    "installCommand": "Copiar o comando de instalação",
+    "enrollCommand": "Copiar o comando de registro",
+    "startCommand": "Copiar o comando que inicia o serviço"
+  },
+  "enroll": {
+    "validUntilPrefix": "código vale até",
+    "expiredShort": "código vencido",
+    "validUntil_one": "O código vale até {{time}} (falta {{count}} minuto).",
+    "validUntil_other": "O código vale até {{time}} (faltam {{count}} minutos).",
+    "shownOnce": "Ele aparece só desta vez e serve para um registro.",
+    "renew": "Gerar outro código",
+    "renewed": "Código novo gerado. O comando de registro mudou.",
+    "renewError": "Não deu para gerar o código",
+    "expiredTitle": "O código venceu",
+    "expiredBody": "Gere outro para registrar o agente."
+  },
+  "install": {
+    "title": "Instalar {{name}}",
+    "reinstallIntro": "O agente atual continua funcionando até este código ser usado. Depois disso, só a instalação nova entrega eventos.",
+    "reactivateIntro": "O agente continua revogado até este código ser usado.",
+    "distro": "Sistema do servidor",
+    "distros": {
+      "debian": "Debian ou Ubuntu",
+      "rhel": "RHEL ou Rocky Linux"
+    },
+    "arch": "Processador",
+    "archs": {
+      "amd64": "amd64 (Intel ou AMD)",
+      "arm64": "arm64 (ARM)"
+    },
+    "archHelp": "Na dúvida, rode uname -m: x86_64 é amd64 e aarch64 é arm64.",
+    "steps": {
+      "download": "Baixe o pacote no servidor",
+      "install": "Instale",
+      "enroll": "Registre no CentralOps",
+      "start": "Inicie o serviço",
+      "point": "Aponte os equipamentos"
+    },
+    "downloadHelp": "Na página de downloads, pegue este arquivo:",
+    "fileName": "centralops-agent_<versão>_linux_{{arch}}.{{ext}}",
+    "openDownloads": "Abrir downloads",
+    "newTab": "(abre em outra aba)",
+    "installHelp": "Rode na pasta onde o arquivo está.",
+    "urlHelp": "Se o servidor chega a este console por outro endereço, troque o valor de --url.",
+    "pointHelp": "No syslog de cada equipamento, use o IP deste servidor e a porta 514.",
+    "progress": {
+      "waiting": "Aguardando o registro do agente.",
+      "registered": "Agente registrado. Falta iniciar o serviço.",
+      "online": "O agente está no ar.",
+      "onlineHost": "O agente está no ar em {{hostname}}.",
+      "pollFailed": "Não deu para consultar o agente agora. A tela tenta de novo em seguida."
+    },
+    "done": "Concluir"
+  },
+  "alerts": {
+    "pendingTitle": "Falta instalar o agente",
+    "pendingBody": "O código gerado vale até {{time}}. Se você não tem mais o comando, gere um código novo.",
+    "pendingExpiredBody": "O código venceu sem ser usado. Gere um código novo para instalar.",
+    "revokedTitle": "Agente revogado",
+    "revokedTitleAt": "Agente revogado em {{when}}",
+    "revokedBody": "Ele não entrega eventos. Para voltar a usar, gere um código novo e registre no servidor.",
+    "silentTitle": "Sem sinal. O último foi {{when}}.",
+    "neverSeenTitle": "Registrado, mas nunca deu sinal",
+    "silentBody": "Veja se o servidor está ligado e com rede. Nele, confira o serviço com",
+    "lossTitle": "O agente perdeu eventos",
+    "lossBody": "Isso acontece quando chegam mais eventos do que o servidor consegue ler ou quando a fila enche. Confira a fila e a rede até o CentralOps."
+  },
+  "detail": {
+    "loadError": "Não deu para carregar o agente",
+    "notFound": "Agente não encontrado",
+    "notFoundHelp": "Ele pode ter sido excluído.",
+    "backToList": "Voltar para Agentes",
+    "newCode": "Gerar código novo",
+    "health": "Funcionamento",
+    "server": "Servidor",
+    "lastEvent": "Último evento",
+    "noEventYet": "nenhum até agora",
+    "lossSince": "Perdidos desde {{when}}",
+    "noDefault": "nenhuma",
+    "streamName": "stream {{stream}}",
+    "hostname": "Nome do servidor",
+    "os": "Sistema",
+    "arch": "Processador",
+    "ip": "IP",
+    "runningSince": "Ligado desde",
+    "version": "Versão do agente"
+  },
+  "origins": {
+    "title": "Origens sem cadastro",
+    "help": "Estes equipamentos mandaram eventos nas últimas 24 horas e nada foi guardado. Cadastre uma fonte para passar a receber.",
+    "empty": "Nenhum equipamento sem cadastro nas últimas 24 horas.",
+    "emptyWithDefault": "O que chega sem fonte cadastrada vai para {{integration}}, a integração padrão.",
+    "columns": {
+      "peer": "IP do equipamento",
+      "transport": "Transporte",
+      "events": "Eventos descartados",
+      "last": "Último evento",
+      "action": "Ação"
+    },
+    "eventsCount_one": "{{value}} evento",
+    "eventsCount_other": "{{value}} eventos",
+    "register": "Cadastrar fonte",
+    "registerAria": "Cadastrar fonte para {{peer}}",
+    "covered": "já tem fonte",
+    "truncated": "Mostrando no máximo {{count}} origens."
+  },
+  "sources": {
+    "title": "Fontes ligadas a este agente",
+    "loadError": "Não deu para carregar as fontes",
+    "empty": "Nenhuma fonte ligada. Sem fonte nem integração padrão, os eventos são descartados.",
+    "emptyWithDefault": "Nenhuma fonte ligada. Tudo o que chega vai para a integração padrão.",
+    "columns": {
+      "name": "Fonte",
+      "origin": "Origem",
+      "integration": "Integração"
+    },
+    "enabled": "ativa",
+    "disabled": "inativa",
+    "anyTransport": "qualquer"
+  },
+  "register": {
+    "title": "Cadastrar fonte para {{peer}}",
+    "integration": "Integração",
+    "integrationHelp": "Quem vai tratar os eventos deste equipamento.",
+    "noIntegration": "Este cliente ainda não tem integração que receba syslog. Crie uma e volte aqui para cadastrar a fonte.",
+    "openIntegrations": "Abrir Integrações",
+    "done": "Fonte {{name}} cadastrada. Vale para os próximos eventos."
+  },
+  "revoke": {
+    "action": "Revogar",
+    "title": "Revogar {{name}}?",
+    "description": "O agente para de entregar na hora. Ele continua recebendo e guarda os eventos no disco do servidor até o limite da fila. Depois disso, começa a perder eventos. Para voltar, gere um código novo.",
+    "confirm": "Revogar agente",
+    "done": "{{name}} revogado.",
+    "error": "Não deu para revogar o agente"
+  },
+  "delete": {
+    "title": "Excluir {{name}}?",
+    "description": "O cadastro some e o programa instalado no servidor deixa de entregar. Os eventos já recebidos ficam.",
+    "confirm": "Excluir agente",
+    "done": "{{name}} excluído.",
+    "error": "Não deu para excluir o agente",
+    "hasSources": "Este agente ainda tem fontes ligadas. Abra cada uma na lista de fontes, mude \"Por onde chega\" ou remova a fonte, e tente de novo."
+  }
+}

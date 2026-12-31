@@ -10,6 +10,7 @@ import {
   FileTextIcon,
   CalendarIcon,
   SettingsIcon,
+  ServerIcon,
   BotIcon,
   UserPlusIcon,
   ZapIcon,
@@ -263,6 +264,7 @@ export const Navigation: React.FC<NavigationProps> = ({ open = false, onClose, c
       label: t("navigation.groups.collect"),
       items: [
         { key: "integrations", label: t("navigation.items.integrations"), path: "/integrations", icon: <PlugIcon size={18} /> },
+        ...(isAdmin ? [{ key: "agents", label: t("navigation.items.agents"), path: "/agents", icon: <ServerIcon size={18} /> }] : []),
         { key: "collectors", label: t("navigation.items.collectors"), path: "/collectors", icon: <ZapIcon size={18} /> },
         { key: "catalog", label: t("navigation.items.catalog"), path: "/catalog", icon: <LibraryIcon size={18} /> },
       ],
