@@ -95,16 +95,27 @@ class _ParkedConsumer:
     async def position(self, tp):
         return self.pos[tp.partition]
 
-    async def getone(self):
+    def subscribe(self, topics, listener=None):
+        self.listener = listener
+
+    async def getmany(self, *, timeout_ms=0, max_records=None):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_ms / 1000.0
         while True:
+            out: dict = {}
             for p, recs in self.records.items():
-                if p in self.paused or self.pos[p] >= len(recs):
+                if p in self.paused:
                     continue
-                off = self.pos[p]
-                self.pos[p] += 1
-                return types.SimpleNamespace(
-                    topic=self.topic, partition=p, offset=off, value=recs[off]
-                )
+                while self.pos[p] < len(recs):
+                    off = self.pos[p]
+                    self.pos[p] += 1
+                    out.setdefault(self.tps[p], []).append(
+                        types.SimpleNamespace(
+                            topic=self.topic, partition=p, offset=off, value=recs[off]
+                        )
+                    )
+            if out or loop.time() >= deadline:
+                return out
             await _real_sleep(self._poll)
 
 
@@ -141,6 +152,10 @@ def _install(
     monkeypatch.setattr(parked, "ensure_parked_topic", _noop)
     monkeypatch.setattr(pipeline, "dispatch_batch_to_destination", dispatch)
     monkeypatch.setattr(settings, "KAFKA_LAG_REFRESH_SECONDS", 3600)
+    # Um registro por entrega: aqui se testa o desfecho POR REGISTRO. O
+    # agrupamento tem os testes dele em ``test_dataplane_parked_coalesce``.
+    monkeypatch.setattr(settings, "KAFKA_PARKED_COALESCE_MAX_EVENTS", 1)
+    monkeypatch.setattr(settings, "KAFKA_PARKED_INFLIGHT_PER_PARTITION", 1)
     client = redis if redis is not None else _Redis()
     monkeypatch.setattr("backend.app.collectors.celery_app.get_worker_redis", lambda: client)
 

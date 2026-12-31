@@ -79,16 +79,21 @@ groups:
           runbook: https://docs.segark.com/centralops/runbooks/dlq-and-destination-delivery
 
       - alert: CentralOpsParkedBacklog
-        expr: sum(collector_parked_lag) > 0
+        # max por partição antes de somar: durante um rebalance o dono antigo e o
+        # novo exportam a mesma partição, e o sum direto contava em dobro.
+        expr: sum(max by (partition) (collector_parked_lag)) > 0
         for: 30m
         labels:
           severity: warning
         annotations:
-          summary: "Lotes estacionados há 30 min esperando um destino voltar"
+          summary: "Há lotes estacionados há 30 min sem o dreno zerar"
           description: >-
-            Um destino está fora do ar ou recusando há pelo menos 30 minutos e os
-            lotes dele esperam no tópico de estacionamento (nada se perdeu). Eles
-            saem sozinhos quando o destino volta; a tela do destino mostra quantos.
+            Um destino está fora, recusando ou mais lento que a chegada, e os lotes
+            dele esperam no tópico de estacionamento. Eles saem quando o destino
+            aceita, mas só enquanto durar a retenção do tópico (7 dias por padrão,
+            KAFKA_PARKED_RETENTION_MS): o que passar disso o Kafka apaga e se perde,
+            mesmo com o destino de pé. A tela do destino mostra quantos esperam;
+            confira se o número cai.
           runbook: https://docs.segark.com/centralops/runbooks/destination-down
 
       - alert: CentralOpsParkedNearRetention
@@ -97,11 +102,13 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Lote estacionado há mais de 5 dias — perto da retenção do tópico"
+          summary: "Vai perder eventos: lote estacionado há mais de 5 dias"
           description: >-
             O tópico de estacionamento guarda lotes por 7 dias (KAFKA_PARKED_RETENTION_MS).
-            Passado isso, o Kafka apaga o lote e os eventos se perdem. Recupere o
-            destino ou aumente a retenção do tópico antes disso.
+            Em cerca de 2 dias o Kafka começa a apagar os mais antigos e os eventos se
+            perdem. Recupere o destino, aumente a vazão do dreno
+            (KAFKA_PARKED_INFLIGHT_PER_PARTITION, KAFKA_PARKED_COALESCE_MAX_EVENTS) ou
+            aumente a retenção do tópico antes disso.
           runbook: https://docs.segark.com/centralops/runbooks/destination-down
 
   - name: centralops-push
