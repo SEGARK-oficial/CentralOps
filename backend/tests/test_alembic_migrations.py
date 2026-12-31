@@ -207,6 +207,58 @@ def test_0009_adds_the_syslog_source_timezone_and_downgrades(temp_db):
     assert "timezone" in _columns(temp_db, "syslog_sources")
 
 
+def test_0010_creates_edge_agents_and_the_source_link_and_downgrades(temp_db):
+    from alembic import command
+
+    def shape():
+        with temp_db.connect() as conn:
+            insp = inspect(conn)
+            if not insp.has_table("edge_agents"):
+                assert "agent_id" not in _columns(temp_db, "syslog_sources")
+                return None
+            link = [fk for fk in insp.get_foreign_keys("syslog_sources") if fk["constrained_columns"] == ["agent_id"]]
+            return (
+                [(fk["referred_table"], fk["options"].get("ondelete")) for fk in link],
+                "ix_syslog_sources_agent" in {i["name"] for i in insp.get_indexes("syslog_sources")},
+                "ix_edge_agents_organization_id" in {i["name"] for i in insp.get_indexes("edge_agents")},
+            )
+
+    expected = ([("edge_agents", "CASCADE")], True, True)
+    cfg = database._alembic_config()
+    database.initialize_database()
+    assert shape() == expected
+    from backend.app.db import models
+
+    with database.SessionLocal() as db:
+        org = models.Organization(name="o", slug="o")
+        db.add(org)
+        db.flush()
+        integ = models.Integration(organization_id=org.id, name="i", platform="fortinet_fortigate")
+        agent = models.EdgeAgent(organization_id=org.id, name="a")
+        db.add_all([integ, agent])
+        db.flush()
+        for name, agent_id in (("do agente", agent.id), ("direta", None)):
+            db.add(models.SyslogSource(
+                organization_id=org.id, integration_id=integ.id, agent_id=agent_id, name=name,
+                source_cidr="10.0.0.0/24", default_stream="traffic",
+            ))
+        db.commit()
+
+    command.downgrade(cfg, "0009_syslog_source_timezone")
+    assert shape() is None
+    # Sem a coluna, o receptor antigo leria a fonte do agente como dele: ela sai desligada.
+    with temp_db.connect() as conn:
+        enabled = dict(conn.execute(text("SELECT name, enabled FROM syslog_sources")).all())
+    assert {k: bool(v) for k, v in enabled.items()} == {"do agente": False, "direta": True}
+
+    # Só o Alembic, sem o ``create_all`` na frente; e de novo com a tabela já criada.
+    command.upgrade(cfg, "head")
+    assert shape() == expected
+    command.downgrade(cfg, "0009_syslog_source_timezone")
+    database.initialize_database()
+    assert shape() == expected
+
+
 def test_0005_creates_the_daily_counts_table_and_downgrades(temp_db):
     """Banco na 0004 (deploy anterior) ganha a tabela; o banco novo e o já criado
     pelo ``create_all`` são os ``test_fresh_db_*`` e ``test_legacy_db_*`` acima."""

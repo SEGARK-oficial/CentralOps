@@ -235,6 +235,11 @@ SYSLOG_QUEUE_EVENTS = _instrument("collector_syslog_queue_events")
 SYSLOG_QUEUE_BYTES = _instrument("collector_syslog_queue_bytes")
 SYSLOG_SPOOL_USED_RATIO = _instrument("collector_syslog_spool_used_ratio")
 SYSLOG_HEARTBEAT = _instrument("collector_syslog_heartbeat_timestamp_seconds")
+# Agente de borda.
+EDGE_AGENT_EVENTS = _instrument("collector_edge_agent_events_total")
+EDGE_AGENT_LAST_SEEN = _instrument("collector_edge_agent_last_seen_timestamp_seconds")
+EDGE_AGENT_LAST_DROP = _instrument("collector_edge_agent_last_drop_timestamp_seconds")
+EDGE_AGENT_CHECKED = _instrument("collector_edge_agent_checked_timestamp_seconds")
 # Data-plane Kafka.
 DATAPLANE_PRODUCED = _instrument("collector_dataplane_produced_total")
 DATAPLANE_PRODUCE_LATENCY = _instrument("collector_dataplane_produce_latency_seconds")

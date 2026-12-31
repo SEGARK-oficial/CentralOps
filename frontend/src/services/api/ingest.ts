@@ -1,4 +1,4 @@
-import { apiRequest } from "./_core"
+import { apiRequest, type ApiRequestOptions } from "./_core"
 
 // ── Ingestão push (FortiGate/WEC) ────────────────────────────
 export interface IngestInfo {
@@ -43,6 +43,9 @@ export interface SyslogSource {
   client_cert?: { sha256: string; subject: string; expires_at: string } | null
   /** Fuso IANA do equipamento, para timestamp sem fuso. Nulo = UTC. */
   timezone?: string | null
+  /** Agente por onde a fonte chega. Nulo = direto no receptor do CentralOps. */
+  agent_id?: number | null
+  agent_name?: string | null
   enabled: boolean
   created_at: string
   updated_at: string
@@ -56,6 +59,7 @@ export interface SyslogSourceCreate {
   default_stream: string
   client_cert_pem?: string
   timezone?: string
+  agent_id?: number | null
   classifier?: { rules: SyslogClassifierRule[] }
   enabled?: boolean
 }
@@ -73,6 +77,13 @@ export interface SyslogClassifyTest {
 
 export async function listSyslogSources(integrationId: number): Promise<SyslogSource[]> {
   return apiRequest<SyslogSource[]>(`/syslog/sources?integration_id=${encodeURIComponent(integrationId)}`)
+}
+/** Fontes que chegam por um agente, de qualquer integração do cliente. */
+export async function listSyslogSourcesByAgent(
+  agentId: number,
+  options?: Pick<ApiRequestOptions, "signal">,
+): Promise<SyslogSource[]> {
+  return apiRequest<SyslogSource[]>(`/syslog/sources?agent_id=${encodeURIComponent(agentId)}`, options)
 }
 export async function createSyslogSource(payload: SyslogSourceCreate): Promise<SyslogSource> {
   return apiRequest<SyslogSource>("/syslog/sources", { method: "POST", body: JSON.stringify(payload) })

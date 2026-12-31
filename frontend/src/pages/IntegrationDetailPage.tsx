@@ -330,7 +330,9 @@ const IntegrationDetailPage: React.FC = () => {
       )}
 
       {/* Receptor syslog nativo — também auto-oculta para fontes pull. */}
-      {activeTab === "overview" && <SyslogSourcesPanel integrationId={integrationId} canManage={isAdmin} />}
+      {activeTab === "overview" && (
+        <SyslogSourcesPanel integrationId={integrationId} organizationId={integration.organization_id} canManage={isAdmin} />
+      )}
 
       {activeTab === "overview" && !tabLoading && overviewError && (
         <Notice

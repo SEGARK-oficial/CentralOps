@@ -391,8 +391,8 @@
     "link": "Descubra cómo actualizar"
   },
   "syslog": {
-    "title": "Fuentes syslog (receptor nativo)",
-    "help": "Equipos que hablan syslog directamente con CentralOps (UDP/TCP 514, TLS 6514), sin edge-collector. La red es la credencial: solo se acepta el CIDR registrado; el resto se descarta y se cuenta.",
+    "title": "Fuentes syslog",
+    "help": "Equipos que envían syslog directamente a CentralOps (UDP/TCP 514, TLS 6514) o por un agente instalado en el cliente. Solo se acepta la red registrada; el resto se descarta y se cuenta.",
     "empty": "Sin fuentes. Sin fuente, todo lo que llega al puerto 514 se descarta como origen desconocido.",
     "loadError": "Error al cargar las fuentes syslog.",
     "col": {
@@ -408,7 +408,11 @@
       "disabled": "inactiva",
       "state": "Estado",
       "actions": "Acciones",
-      "timezone": "zona horaria {{tz}}"
+      "timezone": "zona horaria {{tz}}",
+      "via": "Por dónde llega",
+      "viaDirect": "directo",
+      "viaAgent": "agente {{name}}",
+      "portUnused": "no se aplica"
     },
     "form": {
       "name": "Nombre",
@@ -450,7 +454,19 @@
       "clientCertKeep": "Ya existe el certificado de {{subject}}. Déjelo vacío para mantenerlo o pegue otro para cambiarlo.",
       "ruleWhenAria": "Condición de la regla {{n}}",
       "ruleStreamAria": "Stream de la regla {{n}}",
-      "removeRuleAria": "Quitar la regla {{n}}"
+      "removeRuleAria": "Quitar la regla {{n}}",
+      "via": "Por dónde llega",
+      "viaDirect": "Directo a CentralOps",
+      "viaAgent": "Agente {{name}}",
+      "viaAgentRevoked": "Agente {{name}} (revocado)",
+      "viaHelp": "Elija un agente cuando el equipo no alcanza CentralOps.",
+      "viaNoAgents": "Este cliente no tiene agente. Para usar uno, regístrelo en Agentes.",
+      "viaLoading": "Cargando los agentes…",
+      "viaLoadError": "No se pudieron cargar los agentes.",
+      "cidrAgentHelper": "Dirección del equipo en la red del cliente. Se acepta cualquier red.",
+      "createdAgent": "Fuente {{name}} registrada. Vale para los próximos eventos del agente.",
+      "updatedAgent": "Fuente {{name}} actualizada. Vale para los próximos eventos del agente.",
+      "deleteConfirmAgent": "¿Quitar la fuente {{name}}? Los eventos de ese origen pasarán a la integración predeterminada del agente. Si no tiene una, se descartan."
     },
     "test": {
       "title": "Probar una línea",

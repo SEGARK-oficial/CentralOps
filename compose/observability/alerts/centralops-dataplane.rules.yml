@@ -246,3 +246,39 @@ groups:
             Nenhum processo do receptor publicou o batimento nos últimos minutos:
             caiu, travou ou não consegue exportar métricas. Confira o container.
           runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+  - name: centralops-edge-agent
+    rules:
+      # As séries são instantes lidos do banco a cada minuto. O OTel repete para sempre
+      # a de um agente revogado ou excluído; ``checked`` parado é o que a tira daqui.
+      - alert: CentralOpsEdgeAgentSilent
+        expr: |
+          (time() - max by (agent_id) (collector_edge_agent_last_seen_timestamp_seconds) > 600)
+          and on (agent_id)
+          (time() - max by (agent_id) (collector_edge_agent_checked_timestamp_seconds) < 300)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Agente de borda {{ $labels.agent_id }} sem dar sinal há mais de 10 min"
+          description: >-
+            O agente avisa que está vivo a cada minuto. Ou o equipamento dele está
+            desligado, ou ele perdeu a saída para o CentralOps. Enquanto isso, nada
+            daquela rede chega; o que ele receber fica na fila em disco dele até encher.
+            Desligado de propósito? Revogue o agente na tela.
+          runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+      - alert: CentralOpsEdgeAgentDroppingEvents
+        expr: |
+          (time() - max by (agent_id) (collector_edge_agent_last_drop_timestamp_seconds) < 900)
+          and on (agent_id)
+          (time() - max by (agent_id) (collector_edge_agent_checked_timestamp_seconds) < 300)
+        labels:
+          severity: critical
+        annotations:
+          summary: "Agente de borda {{ $labels.agent_id }} perdendo eventos"
+          description: >-
+            O agente informou perda nos últimos 15 min: rajada UDP maior que o buffer do
+            sistema (suba net.core.rmem_max no equipamento dele) ou fila em disco cheia
+            (veja o uso da fila na tela do agente). Evento perdido na borda não volta.
+          runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog

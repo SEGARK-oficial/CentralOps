@@ -105,6 +105,14 @@ def _static_entries() -> Dict[str, Any]:
             "schedule": timedelta(seconds=60),
             "options": {"queue": "maintenance", "expires": 55},
         },
+        # Último contato de cada agente de borda, lido do banco. É o que sustenta o
+        # alerta de agente mudo: medida na chegada do sinal, a série sumiria com o
+        # reinício da API.
+        "edge-agent-health": {
+            "task": "collectors.edge_agent_sample_health",
+            "schedule": timedelta(seconds=60),
+            "options": {"queue": "maintenance", "expires": 55},
+        },
         # Reconciliação das entries dinâmicas do RedBeat. Sem ela, uma
         # integração ativa cuja entry não foi escrita (Redis fora do ar no
         # create, caminho de reativação que não registrava, etc.) fica

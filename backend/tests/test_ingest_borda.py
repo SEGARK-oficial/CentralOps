@@ -22,6 +22,7 @@ from backend.app.collectors.vendors.push_ingest import FortiGateTrafficCollector
 from backend.app.db import models
 from backend.app.db.database import Base, get_session
 from backend.app.main import app
+from backend.app.routers import agent_ingest
 from backend.app.routers import ingest as ingest_router
 
 _BODY = b'{"msg":"linha-do-cliente"}\n{"msg":"linha-do-cliente"}'
@@ -174,7 +175,7 @@ def test_token_management_is_still_audited(env):
 def test_every_ingest_route_is_classified(env):
     """Rota nova no router tem de cair num dos lados: dados ou gestão."""
     seen = {True: 0, False: 0}
-    for route in ingest_router.router.routes:
+    for route in [*ingest_router.router.routes, *agent_ingest.router.routes]:
         path = "/api" + re.sub(r"\{[^}]+\}", "x", route.path)
         is_data = not route.path.startswith("/ingest/integrations/")
         assert bool(ingest_router.DATA_PATH_RE.fullmatch(path)) is is_data, route.path

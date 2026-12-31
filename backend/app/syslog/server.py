@@ -9,7 +9,8 @@ como o dispatcher Kafka: não é worker Celery nem parte da API. O que ele sabe:
   DESCARTADA e contada (``collector_syslog_received_total{outcome="unknown_source"}``)
   — porta 514 aberta recebe lixo da rede inteira, e aceitar tudo seria um
   buffer envenenado sem dono. Em TCP/TLS o IP desconhecido é recusado já no
-  ``accept``, antes de gastar um handshake.
+  ``accept``, antes de gastar um handshake. Fonte de agente de borda
+  (``agent_id``) não é nossa: ela chega por ``POST /api/ingest/agent/events``.
 * **Qual cliente, com o mesmo IP** — fonte TLS pode exigir o certificado dela
   (``client_cert_pem``). Consoles em nuvem saem todos pelos mesmos IPs; aí o
   endereço não separa dois clientes, o certificado separa. Falha FECHADA: sem o
@@ -52,6 +53,7 @@ import sys
 import time
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
@@ -160,37 +162,51 @@ class SourceTable:
 
 
 def load_source_table() -> SourceTable:
-    """Lê ``syslog_sources`` habilitadas com a integração ativa. SÍNCRONO — o
-    servidor chama via ``to_thread``. Falha de banco ⇒ levanta; o chamador
-    mantém a tabela anterior."""
-    from ..db import database, models
+    """As fontes que falam DIRETO com o receptor. SÍNCRONO — o servidor chama via
+    ``to_thread``. Falha de banco ⇒ levanta; o chamador mantém a tabela anterior."""
+    from ..db import database
+
+    with database.SessionLocal() as db:
+        return read_source_table(db, None)
+
+
+def read_source_table(db: Any, agent_id: Optional[int]) -> SourceTable:
+    """``syslog_sources`` habilitadas, com a integração ativa, de UM agente de borda;
+    ``None`` = só as que não são de agente nenhum. A rede de um agente é a de dentro do
+    cliente dele e pode repetir a de outro: as tabelas nunca se misturam."""
+    from ..db import models
 
     entries: List[_SourceEntry] = []
-    with database.SessionLocal() as db:
-        rows = (
-            db.query(models.SyslogSource, models.Integration)
-            .join(models.Integration, models.Integration.id == models.SyslogSource.integration_id)
-            .filter(models.SyslogSource.enabled.is_(True), models.Integration.is_active.is_(True))
-            .all()
+    query = (
+        db.query(models.SyslogSource, models.Integration)
+        .join(models.Integration, models.Integration.id == models.SyslogSource.integration_id)
+        .filter(models.SyslogSource.enabled.is_(True), models.Integration.is_active.is_(True))
+    )
+    if agent_id is None:
+        query = query.filter(models.SyslogSource.agent_id.is_(None))
+    else:
+        # A API só liga agente e integração da mesma organização; aqui é o que garante.
+        query = query.join(models.EdgeAgent, models.EdgeAgent.id == models.SyslogSource.agent_id).filter(
+            models.EdgeAgent.id == agent_id, models.EdgeAgent.organization_id == models.Integration.organization_id,
         )
-        for src, integ in rows:
-            try:
-                net = ipaddress.ip_network(src.source_cidr, strict=False)
-                cfg = json.loads(src.classifier_json) if src.classifier_json else {}
-                clf = compile_classifier(cfg, default_stream=src.default_stream)
-                cert = load_client_cert(src.client_cert_pem) if src.client_cert_pem else None
-            except Exception:  # noqa: BLE001 — uma fonte ruim não derruba as outras
-                logger.warning("syslog: fonte %s ignorada (config inválida)", src.id, exc_info=True)
-                continue
-            entries.append(_SourceEntry(
-                network=net, listen_port=src.listen_port, transport=str(src.transport or "any"),
-                match=SourceMatch(
-                    source_id=int(src.id), integration_id=int(integ.id),
-                    organization_id=int(integ.organization_id), platform=str(integ.platform),
-                    classifier=clf, name=str(src.name), timezone=src.timezone,
-                ),
-                client_cert_pem=cert.pem if cert else None, cert_sha256=cert.sha256 if cert else None,
-            ))
+    for src, integ in query.all():
+        try:
+            net = ipaddress.ip_network(src.source_cidr, strict=False)
+            cfg = json.loads(src.classifier_json) if src.classifier_json else {}
+            clf = compile_classifier(cfg, default_stream=src.default_stream)
+            cert = load_client_cert(src.client_cert_pem) if src.client_cert_pem else None
+        except Exception:  # noqa: BLE001 — uma fonte ruim não derruba as outras
+            logger.warning("syslog: fonte %s ignorada (config inválida)", src.id, exc_info=True)
+            continue
+        entries.append(_SourceEntry(
+            network=net, listen_port=src.listen_port, transport=str(src.transport or "any"),
+            match=SourceMatch(
+                source_id=int(src.id), integration_id=int(integ.id),
+                organization_id=int(integ.organization_id), platform=str(integ.platform),
+                classifier=clf, name=str(src.name), timezone=src.timezone,
+            ),
+            client_cert_pem=cert.pem if cert else None, cert_sha256=cert.sha256 if cert else None,
+        ))
     return SourceTable(entries)
 
 
@@ -239,12 +255,31 @@ def _count_ingest(platform: str, stream: str, accepted: int) -> None:
 
 # ── receptor ───────────────────────────────────────────────────────────────
 
-def stamp_event(event: Dict[str, Any], stream: str, *, transport: str, peer: str, rid: str) -> Dict[str, Any]:
+def classify_line(
+    raw: bytes, match: SourceMatch, registry_has: Any, *, now: Optional[datetime] = None
+) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Linha → ``(evento, stream)``. ``None`` = nenhuma regra decidiu, ou decidiu por um
+    stream que a plataforma não tem. ``now`` é quando a linha chegou, se não foi agora."""
+    event = parse_syslog_line(raw, now=now, tz=match.timezone)
+    stream = match.classifier.classify(event)
+    return event, stream if stream and registry_has(match.platform, stream) else None
+
+
+def stamp_event(
+    event: Dict[str, Any], stream: str, *, transport: str, peer: str, rid: str,
+    received_at: Optional[str] = None, agent_id: Optional[int] = None,
+) -> Dict[str, Any]:
     """Carimbo ``_ingest`` do ``POST /api/ingest`` + de onde veio. O id é por
-    RECEPÇÃO, não por conteúdo: cinco linhas idênticas são cinco eventos."""
+    RECEPÇÃO, não por conteúdo: cinco linhas idênticas são cinco eventos.
+
+    ``received_at`` e ``agent_id`` são do agente de borda, que recebeu antes de nós."""
     from ..collectors.base import utcnow_iso
 
-    event["_ingest"] = {"id": rid, "received_at": utcnow_iso(), "stream": stream, "transport": transport, "peer": peer}
+    event["_ingest"] = {
+        "id": rid, "received_at": received_at or utcnow_iso(), "stream": stream, "transport": transport, "peer": peer,
+    }
+    if agent_id is not None:
+        event["_ingest"]["agent_id"] = agent_id
     return event
 
 
@@ -298,9 +333,8 @@ class Receiver:
         if match is None:
             self.reject_unknown(peer_ip, port, transport)
             return "unknown_source"
-        event = parse_syslog_line(raw, tz=match.timezone)
-        stream = match.classifier.classify(event)
-        if not stream or not self._registry_has(match.platform, stream):
+        event, stream = classify_line(raw, match, self._registry_has)
+        if stream is None:
             self._bump("unclassified"); _count(transport, "unclassified")
             return "unclassified"
         seq = next(self._seq)

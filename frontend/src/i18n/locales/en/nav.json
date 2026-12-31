@@ -18,6 +18,10 @@
         "label": "Integrations",
         "keywords": "integrations"
       },
+      "agents": {
+        "label": "Agents",
+        "keywords": "agents, agent, syslog"
+      },
       "collectors": {
         "label": "Collectors",
         "keywords": "collectors, agents"
@@ -76,6 +80,7 @@
       "dashboard": "Dashboard",
       "organizations": "Organizations",
       "integrations": "Integrations",
+      "agents": "Agents",
       "collectors": "Collectors",
       "destinations": "Destinations",
       "routes": "Routes",
@@ -110,6 +115,7 @@
       "dashboard": "Dashboard",
       "organizations": "Organizations",
       "integrations": "Integrations",
+      "agents": "Agents",
       "collectors": "Collectors",
       "destinations": "Destinations",
       "rawDlq": "Unprocessed events",

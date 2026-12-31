@@ -391,8 +391,8 @@
     "link": "Learn how to upgrade"
   },
   "syslog": {
-    "title": "Syslog sources (native receiver)",
-    "help": "Devices that speak syslog straight to CentralOps (UDP/TCP 514, TLS 6514), no edge-collector. The network is the credential: only the registered CIDR is accepted; everything else is dropped and counted.",
+    "title": "Syslog sources",
+    "help": "Devices that send syslog straight to CentralOps (UDP/TCP 514, TLS 6514) or through an agent installed at the client. Only the registered network is accepted; everything else is dropped and counted.",
     "empty": "No sources yet. Without a source, everything reaching port 514 is dropped as unknown origin.",
     "loadError": "Failed to load syslog sources.",
     "col": {
@@ -408,7 +408,11 @@
       "disabled": "disabled",
       "state": "State",
       "actions": "Actions",
-      "timezone": "time zone {{tz}}"
+      "timezone": "time zone {{tz}}",
+      "via": "Arrives through",
+      "viaDirect": "direct",
+      "viaAgent": "agent {{name}}",
+      "portUnused": "not used"
     },
     "form": {
       "name": "Name",
@@ -450,7 +454,19 @@
       "clientCertKeep": "The certificate for {{subject}} is already set. Leave empty to keep it or paste another to replace it.",
       "ruleWhenAria": "Rule {{n}} condition",
       "ruleStreamAria": "Rule {{n}} stream",
-      "removeRuleAria": "Remove rule {{n}}"
+      "removeRuleAria": "Remove rule {{n}}",
+      "via": "Arrives through",
+      "viaDirect": "Straight to CentralOps",
+      "viaAgent": "Agent {{name}}",
+      "viaAgentRevoked": "Agent {{name}} (revoked)",
+      "viaHelp": "Choose an agent when the device cannot reach CentralOps.",
+      "viaNoAgents": "This client has no agent. To use one, register it under Agents.",
+      "viaLoading": "Loading agents…",
+      "viaLoadError": "Could not load the agents.",
+      "cidrAgentHelper": "Device address on the client network. Any network is accepted.",
+      "createdAgent": "Source {{name}} registered. It applies to the next events from the agent.",
+      "updatedAgent": "Source {{name}} updated. It applies to the next events from the agent.",
+      "deleteConfirmAgent": "Remove source {{name}}? Events from that origin will go to the agent's default integration. If it has none, they are dropped."
     },
     "test": {
       "title": "Test a line",

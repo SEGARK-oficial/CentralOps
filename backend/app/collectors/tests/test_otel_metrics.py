@@ -309,7 +309,9 @@ def test_every_facade_maps_to_spec_and_vice_versa():
     # collector_cycles_total, collector_cycle_seconds_total,
     # collector_stream_cadence_seconds, collector_watermark_timestamp_seconds e
     # collector_integration_info. 70 → 76.
-    assert len(facade_names) == 82
+    # +4: agente de borda — collector_edge_agent_events_total e os instantes
+    # last_seen, last_drop e checked. 82 → 86.
+    assert len(facade_names) == 86
     # O catálogo tem as síncronas + ao menos o observável collector_up.
     assert "collector_up" in otel_metrics._SPEC
     assert "collector_up" not in facade_names

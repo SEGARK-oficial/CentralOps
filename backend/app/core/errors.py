@@ -44,6 +44,7 @@ class ApiError(Exception):
 
     ``params`` are ICU-style interpolation values echoed back under ``details`` and
     substituted into the message with ``str.format`` (``{name}`` placeholders).
+    ``headers`` go out on the response (``Retry-After``, ``WWW-Authenticate``).
     """
 
     def __init__(
@@ -53,12 +54,14 @@ class ApiError(Exception):
         *,
         messages: Messages | None = None,
         params: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(code)
         self.code = code
         self.status_code = status_code
         self.messages: dict[str, str] = dict(messages or {})
         self.params: dict[str, Any] = dict(params or {})
+        self.headers: dict[str, str] = dict(headers or {})
 
     def render(self, locale: str | None = None) -> str:
         loc = locale or get_locale()
@@ -87,6 +90,7 @@ def api_error_response(exc: ApiError, locale: str | None = None) -> JSONResponse
             # keep working — the SPA's parser already prefers `error` over `detail`.
             "detail": message,
         },
+        headers=exc.headers or None,
     )
 
 

@@ -764,3 +764,8 @@ token_rate_limiter = TokenRateLimiter(redis_url=settings.REDIS_URL)
 ingest_rate_limiter = TokenRateLimiter(
     max_requests_per_minute=600, redis_url=settings.REDIS_URL, key_prefix="ingest_ratelimit"
 )
+# Agente de borda: orçamento próprio por AGENTE. Um agente entrega em várias
+# integrações, então o limite por integração não serve de medida para ele.
+edge_agent_rate_limiter = TokenRateLimiter(
+    max_requests_per_minute=600, redis_url=settings.REDIS_URL, key_prefix="edge_agent_ratelimit"
+)

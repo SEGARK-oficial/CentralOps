@@ -52,3 +52,59 @@ tests:
               summary: "Coleta parada: nenhum ciclo deu certo em 1 h (3/detections)"
               description: "Todos os ciclos do fluxo falharam na última hora e nada novo entra. Veja o último erro da integração ANTES de zerar o coletor: zerar recomeça de um ponto recente e pula o que ficou sem ler."
               runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+  # No promtool o relógio começa em 0: ``time()`` é o eval_time em segundos.
+  - name: agente de borda mudo alerta mesmo com outro processo repetindo um instante velho
+    interval: 1m
+    input_series:
+      # 1: vivo. 2: parou em 10 min, medido por dois processos (um só na largada).
+      - series: 'collector_edge_agent_last_seen_timestamp_seconds{agent_id="1",instance="a"}'
+        values: '0+60x60'
+      - series: 'collector_edge_agent_checked_timestamp_seconds{agent_id="1",instance="a"}'
+        values: '0+60x60'
+      - series: 'collector_edge_agent_last_seen_timestamp_seconds{agent_id="2",instance="a"}'
+        values: '0+60x10 600x50'
+      - series: 'collector_edge_agent_last_seen_timestamp_seconds{agent_id="2",instance="b"}'
+        values: '0x60'
+      - series: 'collector_edge_agent_checked_timestamp_seconds{agent_id="2",instance="a"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - {eval_time: 18m, alertname: CentralOpsEdgeAgentSilent, exp_alerts: []}
+      - eval_time: 40m
+        alertname: CentralOpsEdgeAgentSilent
+        exp_alerts:
+          - exp_labels: {severity: critical, agent_id: "2"}
+            exp_annotations:
+              summary: "Agente de borda 2 sem dar sinal há mais de 10 min"
+              description: "O agente avisa que está vivo a cada minuto. Ou o equipamento dele está desligado, ou ele perdeu a saída para o CentralOps. Enquanto isso, nada daquela rede chega; o que ele receber fica na fila em disco dele até encher. Desligado de propósito? Revogue o agente na tela."
+              runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+  - name: agente revogado para de ser medido e sai do alerta
+    interval: 1m
+    input_series:
+      - series: 'collector_edge_agent_last_seen_timestamp_seconds{agent_id="3"}'
+        values: '0+60x10 600x50'
+      - series: 'collector_edge_agent_checked_timestamp_seconds{agent_id="3"}'
+        values: '0+60x12 720x48'
+    alert_rule_test:
+      - {eval_time: 25m, alertname: CentralOpsEdgeAgentSilent, exp_alerts: []}
+      - {eval_time: 50m, alertname: CentralOpsEdgeAgentSilent, exp_alerts: []}
+
+  - name: perda na borda alerta e some 15 min depois da última
+    interval: 1m
+    input_series:
+      - series: 'collector_edge_agent_last_drop_timestamp_seconds{agent_id="4"}'
+        values: '_x20 1200x40'
+      - series: 'collector_edge_agent_checked_timestamp_seconds{agent_id="4"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: CentralOpsEdgeAgentDroppingEvents, exp_alerts: []}
+      - eval_time: 25m
+        alertname: CentralOpsEdgeAgentDroppingEvents
+        exp_alerts:
+          - exp_labels: {severity: critical, agent_id: "4"}
+            exp_annotations:
+              summary: "Agente de borda 4 perdendo eventos"
+              description: "O agente informou perda nos últimos 15 min: rajada UDP maior que o buffer do sistema (suba net.core.rmem_max no equipamento dele) ou fila em disco cheia (veja o uso da fila na tela do agente). Evento perdido na borda não volta."
+              runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+      - {eval_time: 40m, alertname: CentralOpsEdgeAgentDroppingEvents, exp_alerts: []}

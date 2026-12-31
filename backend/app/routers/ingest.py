@@ -60,6 +60,9 @@ DATA_PATH_RE = re.compile(
     r"|hec/[^/]+/services/collector(?:(?:/event|/raw|/health)(?:/1\.0)?)?"
     r"|otlp/[^/]+/v1/logs"
     r"|firehose/[^/]+"
+    # Qualquer segmento, e não só os três que existem: um caminho digitado errado ainda
+    # leva código ou token no corpo.
+    r"|agent/[^/]+"
     r")/?"
 )
 # Espera sugerida ao edge quando o data-plane não gravou (broker fora).
@@ -291,6 +294,18 @@ def _stamp(event: dict, stream: str, event_id: Optional[str] = None) -> dict:
     return event
 
 
+def _invalid_batch_id() -> ApiError:
+    return ApiError(
+        "ingest.invalid_batch_id",
+        status.HTTP_400_BAD_REQUEST,
+        messages={
+            "pt": "X-CentralOps-Batch-Id inválido: use de 1 a 64 caracteres de A-Z, a-z, 0-9, '.', '_' ou '-'",
+            "en": "invalid X-CentralOps-Batch-Id: use 1 to 64 characters from A-Z, a-z, 0-9, '.', '_' or '-'",
+            "es": "X-CentralOps-Batch-Id no válido: use de 1 a 64 caracteres de A-Z, a-z, 0-9, '.', '_' o '-'",
+        },
+    )
+
+
 def _batch_event_id(integration_id: int, stream: str, batch_id: str, position: int) -> str:
     """Id por POSIÇÃO no lote: reenviar o mesmo lote repete os ids, e linhas
     idênticas em posições diferentes continuam sendo eventos distintos."""
@@ -447,15 +462,7 @@ async def ingest(
     _admit(integ, stream)
     batch_id = x_centralops_batch_id
     if batch_id is not None and not _BATCH_ID_RE.fullmatch(batch_id):
-        raise ApiError(
-            "ingest.invalid_batch_id",
-            status.HTTP_400_BAD_REQUEST,
-            messages={
-                "pt": "X-CentralOps-Batch-Id inválido: use de 1 a 64 caracteres de A-Z, a-z, 0-9, '.', '_' ou '-'",
-                "en": "invalid X-CentralOps-Batch-Id: use 1 to 64 characters from A-Z, a-z, 0-9, '.', '_' or '-'",
-                "es": "X-CentralOps-Batch-Id no válido: use de 1 a 64 caracteres de A-Z, a-z, 0-9, '.', '_' o '-'",
-            },
-        )
+        raise _invalid_batch_id()
 
     body = await _read_body(request)
     batch = _parse_events(body, request.headers.get("content-type", ""))

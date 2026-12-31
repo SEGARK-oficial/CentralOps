@@ -12,6 +12,7 @@ from typing import Dict
 
 import pytest
 
+from backend.app.routers import agent_ingest
 from backend.app.routers import ingest as ingest_router
 
 pytestmark = pytest.mark.source_only
@@ -71,7 +72,7 @@ def test_ingest_location_wins_for_data_routes_only(name):
     # Entre location de regex o nginx usa o PRIMEIRO que casa.
     assert next(s for s in _locations(conf) if s.startswith("~")) == selector
 
-    for route in ingest_router.router.routes:
+    for route in [*ingest_router.router.routes, *agent_ingest.router.routes]:
         path = "/api" + re.sub(r"\{[^}]+\}", "x", route.path)
         is_data = not route.path.startswith("/ingest/integrations/")
         assert bool(pattern.search(path)) is is_data, route.path

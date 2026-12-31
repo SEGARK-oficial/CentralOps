@@ -15,6 +15,7 @@ const routeLabelKeys: Record<string, string> = {
   "/dashboard": "dashboard",
   "/organizations": "organizations",
   "/integrations": "integrations",
+  "/agents": "agents",
   "/collectors": "collectors",
   "/destinations": "destinations",
   "/destinations/__raw__": "rawDlq",

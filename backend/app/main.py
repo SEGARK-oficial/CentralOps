@@ -24,9 +24,10 @@ from .db.database import SessionLocal
 # silently used Celery's default app and tasks went to a broker no one
 # was listening on. See diagnóstico Erro A (Sophos partner sync).
 from .collectors.celery_app import celery_app  # noqa: F401
+from .collectors import otel_metrics
 from .mcp.gateway import MCP_ENDPOINT_PATH, McpGateway, mcp_runtime
 from .routers import (
-    api_tokens, auth, aws_collector_identity, backfill, collector_config, collectors, config_bundle,
+    agent_ingest, agents, api_tokens, auth, aws_collector_identity, backfill, collector_config, collectors, config_bundle,
     dashboard, destinations, detections, drift, emails, enrichment, enrichment_config, health, history, identity_config,
     ingest, integration_daily_counts, integrations, internal, iris, mappings, mcp_config, ocsf, organizations, pipeline_health, providers,
     quarantine, queries, rest_connectors, results, routes, scheduled_queries,
@@ -242,6 +243,9 @@ async def lifespan(app: FastAPI):
         api_tracing.start()
     except Exception:  # noqa: BLE001 — telemetria nunca bloqueia o boot
         logging.getLogger(__name__).warning("traces da API indisponíveis", exc_info=True)
+    # Contadores da ingestão HTTP: sem isto eles só existiam nos processos de coleta.
+    # No-op com o OTel desligado; nunca levanta.
+    otel_metrics.init_metrics()
     # Servidor MCP embutido: os gerenciadores de sessão do SDK vivem no
     # lifespan (task group). Ficar "pronto" não significa "exposto" — o gate
     # em /api/mcp lê o toggle do banco a cada requisição.
@@ -254,6 +258,7 @@ async def lifespan(app: FastAPI):
                 app.state.mcp_runtime = None
     finally:
         api_tracing.stop()
+        otel_metrics.shutdown()
 
 
 app = FastAPI(
@@ -456,6 +461,9 @@ app.include_router(internal.router, prefix="/api")
 # ingestão (não por sessão), por isso fica FORA de ``protected_api``. As rotas de
 # gestão de token aplicam ``require_admin_user`` por-rota.
 app.include_router(ingest.router, prefix="/api")
+# Registro, eventos e sinal dos agentes de borda: autenticam pela credencial do agente.
+app.include_router(agent_ingest.router, prefix="/api")
+app.include_router(agents.router, prefix="/api", dependencies=protected_api)
 # Receptor syslog nativo: cadastro de fontes (CIDR → integração) e teste de linha.
 app.include_router(syslog_sources.router, prefix="/api", dependencies=protected_api)
 app.include_router(results.router, prefix="/api", dependencies=protected_api)

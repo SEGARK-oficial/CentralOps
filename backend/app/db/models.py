@@ -1366,6 +1366,59 @@ class ActionRun(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+# ── Agente de borda ─────────────────────────────────────────────────
+
+class EdgeAgent(Base):
+    """Um agente instalado na rede de UM cliente. Recebe syslog dos equipamentos e
+    repassa a linha crua; quem decide integração e stream é o servidor.
+
+    A organização sai desta linha, nunca de algo que o agente declare. Código de
+    registro e token ficam só como SHA-256. A revogação guarda o ``token_hash``: o
+    agente recebe 403 ("revogado") em vez de 401, e o token só some quando um código
+    novo é usado."""
+    __tablename__ = "edge_agents"
+
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    #: Para onde vai o evento de origem sem fonte cadastrada. NULL = descartado e contado.
+    default_integration_id = Column(Integer, ForeignKey("integrations.id", ondelete="SET NULL"), nullable=True)
+    default_stream = Column(String(63), nullable=True)
+
+    enroll_code_hash = Column(String(64), nullable=True)
+    enroll_expires_at = Column(DateTime, nullable=True)
+    token_hash = Column(String(64), nullable=True)
+    enrolled_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+    #: Último contato do serviço (eventos ou sinal). O registro não conta.
+    last_seen_at = Column(DateTime, nullable=True)
+    #: Último lote com evento aceito.
+    last_event_at = Column(DateTime, nullable=True)
+    remote_ip = Column(String(64), nullable=True)
+
+    # ── o que o agente informa no sinal ──
+    version = Column(String(255), nullable=True)
+    hostname = Column(String(255), nullable=True)
+    os = Column(String(255), nullable=True)
+    os_name = Column(String(255), nullable=True)
+    arch = Column(String(255), nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    #: Contadores desde ``started_at``, lidos em ``counters_at``.
+    counters_at = Column(DateTime, nullable=True)
+    received_events = Column(BigInteger, nullable=True)
+    kernel_drops = Column(BigInteger, nullable=True)
+    lost_events = Column(BigInteger, nullable=True)
+    queue_bytes = Column(BigInteger, nullable=True)
+    queue_capacity_bytes = Column(BigInteger, nullable=True)
+    oldest_batch_age_s = Column(BigInteger, nullable=True)
+    #: Derivados de dois sinais seguidos.
+    events_per_min = Column(BigInteger, nullable=True)
+    last_drop_at = Column(DateTime, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 # ── Receptor syslog (W3.2) ──────────────────────────────────────────
 
 class SyslogSource(Base):
@@ -1374,17 +1427,23 @@ class SyslogSource(Base):
 
     A credencial é a REDE, não um token: porta 514 não tem cabeçalho. Por isso
     o CIDR é obrigatório e ``0.0.0.0/0`` é recusado pela API — aceitar de
-    qualquer IP é aceitar da internet inteira. ``classifier_json`` decide o
+    qualquer IP é aceitar da internet inteira. Com ``agent_id`` quem autentica é o
+    agente, e a rede só escolhe o destino dentro dele. ``classifier_json`` decide o
     ``stream`` por conteúdo (``collectors/classify``); ``default_stream`` é o
     que vale quando nenhuma regra casa."""
     __tablename__ = "syslog_sources"
     __table_args__ = (
         Index("ix_syslog_sources_integration", "integration_id"),
+        Index("ix_syslog_sources_agent", "agent_id"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     integration_id = Column(Integer, ForeignKey("integrations.id", ondelete="CASCADE"), nullable=False)
+    #: Agente de borda por onde a fonte chega. NULL = fala direto com o receptor.
+    #: CASCADE e nunca SET NULL: sem o agente, a linha viraria uma fonte do receptor,
+    #: com uma rede que só fazia sentido dentro do cliente (até ``0.0.0.0/0``).
+    agent_id = Column(Integer, ForeignKey("edge_agents.id", ondelete="CASCADE"), nullable=True)
     name = Column(String, nullable=False)
     source_cidr = Column(String, nullable=False)  # "203.0.113.7/32", "10.0.0.0/24", "2001:db8::/48"
     listen_port = Column(Integer, nullable=True)  # NULL = qualquer porta do receptor
