@@ -417,6 +417,7 @@ import re as _re
 from datetime import datetime as _dt, timedelta as _td, timezone as _tz
 
 import backend.app.collectors.vendors.sophos_detections as _mod
+from backend.app.collectors import progress as _progress
 
 
 def _iso(dt: _dt) -> str:
@@ -664,16 +665,33 @@ async def test_run_morto_no_meio_do_ciclo_nao_avanca_o_watermark(monkeypatch) ->
 
 
 @pytest.mark.asyncio
-async def test_run_expirado_no_poll_preserva_o_que_foi_aprendido(monkeypatch) -> None:
-    """404 no status: o run novo não pode nascer do tamanho do que expirou."""
+@pytest.mark.parametrize("status", [404, 400, 410])
+async def test_run_expirado_no_poll_preserva_o_que_foi_aprendido(monkeypatch, status) -> None:
+    """4xx no status = o run morreu. A API responde 400 ("RunId either expired or
+    doesn't exist"), não o 404 documentado: levantar regravava o run morto e o
+    stream só voltava com reset manual. E o run novo não pode nascer do tamanho do
+    que expirou."""
     start = "2026-10-15T10:00:00Z"
+    heals = _progress.open_heal_ledger()
     _, ctx, _, _ = await _cycle(
         {"run_id": "run-x", "from_ts": start, "page": 7, "span_s": 900, "max_page_size": 2000},
-        [("run", "run-x", 404)],
+        [("run", "run-x", status)],
     )
     assert ctx.cursor == {
         "run_id": None, "from_ts": start, "page": 1, "span_s": 900, "max_page_size": 2000,
     }
+    # Anotada: se o 4xx não for expiração, a cura repetida vira erro visível.
+    assert [h["status"] for h in heals] == [status]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 429, 500])
+async def test_erro_que_nao_e_do_run_mantem_o_run_no_poll(monkeypatch, status) -> None:
+    """Credencial, cota e erro do servidor não dizem nada sobre o run: levanta,
+    e o pipeline repete com o mesmo ``run_id``."""
+    start = {"run_id": "run-x", "from_ts": "2026-10-15T10:00:00Z", "page": 7}
+    with pytest.raises(aiohttp.ClientResponseError):
+        await _cycle(start, [("run", "run-x", status)])
 
 
 @pytest.mark.asyncio

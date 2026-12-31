@@ -2310,10 +2310,12 @@ class RawProducer:
         *,
         historical: bool = False,
         vendor: Optional[str] = None,
+        organization_id: Optional[int] = None,
     ) -> None:
         self.integration_id = integration_id
         self.stream = stream
         self.config = config
+        self.organization_id = organization_id
         self.historical = historical
         # Só o ciclo de coleta informa o vendor: é o que liga a contagem de
         # eventos coletados. O backfill não entra nessa série (é carga histórica,
@@ -2339,12 +2341,19 @@ class RawProducer:
 
     async def flush(self) -> None:
         if self._pending:
-            from .dataplane.raw import produce_raw_async
+            from .dataplane.raw import OversizedRawEventError, produce_raw_async
 
-            await produce_raw_async(
-                self.integration_id, self.stream, self._pending, ids=self._ids,
-                historical=self.historical,
-            )
+            # ``produce_raw`` recusa ANTES de gravar qualquer coisa: tirar o evento
+            # culpado e repetir não duplica o resto do lote.
+            while self._pending:
+                try:
+                    await produce_raw_async(
+                        self.integration_id, self.stream, self._pending, ids=self._ids,
+                        historical=self.historical,
+                    )
+                    break
+                except OversizedRawEventError as exc:
+                    await self._divert_oversized(exc)
             if self.vendor:
                 # Depois do produce confirmado: conta o que de fato foi ao raw.
                 EVENTS_COLLECTED.labels(
@@ -2354,6 +2363,37 @@ class RawProducer:
                 ).inc(len(self._pending))
             self._pending, self._ids = [], []
         self._last_flush = time.monotonic()
+
+    async def _divert_oversized(self, exc: Any) -> None:
+        """Tira do lote o evento que não cabe no tópico e o guarda na DLQ.
+
+        Sem isto o ciclo inteiro falhava e o cursor voltava ao início: o ciclo
+        seguinte relia o mesmo evento e falhava igual, para sempre (produção,
+        dez/2026: um evento de 1,1 MB parou um stream até alguém intervir). Se a
+        DLQ não gravar, levanta: seguir em frente perderia o evento em silêncio.
+        """
+        from .delivery import persist_batch_dlq
+        from .dataplane.processor import RAW_DLQ_DESTINATION
+
+        index = next((i for i, ev in enumerate(self._pending) if ev is exc.event), None)
+        if index is None:
+            raise exc
+        logger.warning(
+            "collection: evento %s não cabe no tópico raw nem comprimido — desviado "
+            "p/ DLQ (error_kind=size); o ciclo segue (integration=%s stream=%s)",
+            self._ids[index], self.integration_id, self.stream,
+        )
+        saved = await asyncio.to_thread(
+            persist_batch_dlq,
+            [self._pending[index]],
+            destination_id=RAW_DLQ_DESTINATION,
+            error_kind="size",
+            organization_id=self.organization_id,
+            error_detail=f"integration={self.integration_id} stream={self.stream}: {exc}",
+        )
+        if saved is not True:
+            raise exc
+        del self._pending[index], self._ids[index]
 
 
 async def _run_collection_once(integration_id: int, stream: str) -> None:
@@ -2408,7 +2448,10 @@ async def _run_collection_once(integration_id: int, stream: str) -> None:
         domain_limiter = DomainLimiter(redis, config.domain_concurrency_limits)
         cursor_before = await cursor_store.load(integration_id, stream)
 
-        producer = RawProducer(integration_id, stream, config, vendor=platform)
+        producer = RawProducer(
+            integration_id, stream, config,
+            vendor=platform, organization_id=view.organization_id,
+        )
         async with _aiohttp_session() as session:
             ctx = CollectorContext(
                 integration_id=integration_id,

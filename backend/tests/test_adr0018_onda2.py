@@ -59,7 +59,9 @@ def test_raw_oversized_event_rejected_before_any_write(monkeypatch):
     monkeypatch.setattr(settings, "KAFKA_MAX_REQUEST_BYTES", 4096)
 
     with pytest.raises(raw_mod.OversizedRawEventError):
-        raw_mod.produce_raw(1, "s", [{"ok": 1}, {"big": "y" * 10_000}])
+        # Incompressível: o que comprime vai no registro comprimido
+        # (test_evento_maior_que_o_teto_raw.py).
+        raw_mod.produce_raw(1, "s", [{"ok": 1}, {"big": os.urandom(10_000).hex()}])
     assert written == []  # nada do lote foi gravado
 
     assert raw_mod.produce_raw(1, "s", [{"ok": 1}, {"ok": 2}]) == 2
