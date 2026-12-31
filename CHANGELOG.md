@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.31.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.30.0...v2.31.0) (2026-12-31)
+
+
+### Features
+
+* **edge-agent:** prova de conceito do agente de borda para syslog ([#190](https://github.com/SEGARK-oficial/CentralOps/issues/190)) ([63460c0](https://github.com/SEGARK-oficial/CentralOps/commit/63460c08955589034478d000452c7752c8ac8267))
+* **syslog:** evento útil e com a hora certa para o syslog direto do equipamento ([#188](https://github.com/SEGARK-oficial/CentralOps/issues/188)) ([5d174ef](https://github.com/SEGARK-oficial/CentralOps/commit/5d174efac5dd8df974182c40efb1fa3037eb1f32))
+
+
+### Bug Fixes
+
+* **collectors:** evento maior que o teto do Kafka e busca expirada não param mais a coleta ([#183](https://github.com/SEGARK-oficial/CentralOps/issues/183)) ([69bc406](https://github.com/SEGARK-oficial/CentralOps/commit/69bc406644e6237e28dbf52525c48f17e074a8e1))
+* **dataplane:** erro de uma organização não atrasa as outras e a DLQ __raw__ vira recuperável ([#186](https://github.com/SEGARK-oficial/CentralOps/issues/186)) ([e164f31](https://github.com/SEGARK-oficial/CentralOps/commit/e164f31fa3e7310b60203c8c063b326eb3d0aa1d))
+* **frontend:** eventos não processados e fontes syslog não afirmam o que não sabem ([#193](https://github.com/SEGARK-oficial/CentralOps/issues/193)) ([0752b30](https://github.com/SEGARK-oficial/CentralOps/commit/0752b30ec74c95f833857543112a88d348eb6f15))
+* **frontend:** seta no calendário não perde o foco ao virar o mês ([#189](https://github.com/SEGARK-oficial/CentralOps/issues/189)) ([f45bc21](https://github.com/SEGARK-oficial/CentralOps/commit/f45bc21dd36e942c381fe8711992bd6a014fa57b))
+* **ingest:** teto de 16 MiB na borda, ingestão fora da auditoria e id de lote no push ([#185](https://github.com/SEGARK-oficial/CentralOps/issues/185)) ([ce2421f](https://github.com/SEGARK-oficial/CentralOps/commit/ce2421f54f8dca376dcea0993bfa0b3748df46f2))
+* **observability:** alerta de coleta sem falso positivo e Alertmanager na stack ([#184](https://github.com/SEGARK-oficial/CentralOps/issues/184)) ([2e0b7ce](https://github.com/SEGARK-oficial/CentralOps/commit/2e0b7cee184c2147d4ca5ca8aaa816bb76230b4a))
+* **syslog:** receptor não perde em silêncio nem morre por memória com broker fora ou rajada ([#187](https://github.com/SEGARK-oficial/CentralOps/issues/187)) ([2eeb975](https://github.com/SEGARK-oficial/CentralOps/commit/2eeb9758f6b6646309c239f7435eef59c249c302))
+
+
+### Performance Improvements
+
+* **dataplane:** drenar o estacionamento em grupos e com várias entregas em voo ([#191](https://github.com/SEGARK-oficial/CentralOps/issues/191)) ([b39a130](https://github.com/SEGARK-oficial/CentralOps/commit/b39a1309cb38ddae9943bc6aac0a6b7e7dbee339))
+
 ## [2.30.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.29.0...v2.30.0) (2026-12-29)
 
 
