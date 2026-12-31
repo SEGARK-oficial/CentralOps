@@ -1,0 +1,26 @@
+# Distribuição do Collector que vira o agente. Gera e compila com o ocb da MESMA
+# versão (ver Dockerfile): go install go.opentelemetry.io/collector/cmd/builder@v0.167.0
+dist:
+  name: centralops-agent
+  description: Agente de borda do CentralOps (PoC)
+  version: 0.1.0
+  output_path: /tmp/centralops-agent
+
+receivers:
+  - gomod: github.com/SEGARK-oficial/CentralOps/edge-agent v0.0.0
+    import: github.com/SEGARK-oficial/CentralOps/edge-agent/syslogreceiver
+    path: .
+
+exporters:
+  - gomod: github.com/SEGARK-oficial/CentralOps/edge-agent v0.0.0
+    import: github.com/SEGARK-oficial/CentralOps/edge-agent/centralopsexporter
+
+extensions:
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage v0.167.0
+
+# Só variável de ambiente e arquivo. Sem o provider yaml, `--set` não funciona e
+# nenhum valor (o token, por exemplo) entra pela linha de comando; sem os http(s),
+# não existe configuração remota que não passe pela verificação de assinatura.
+providers:
+  - gomod: go.opentelemetry.io/collector/confmap/provider/envprovider v1.73.0
+  - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.73.0
