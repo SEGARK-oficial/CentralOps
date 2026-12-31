@@ -263,6 +263,18 @@ _SPEC: Dict[str, Dict[str, Any]] = {
     "collector_syslog_spool_used_ratio": {"kind": "gauge", "unit": "1", "labels": ()},
     # Relógio do último batimento do laço: série parada = receptor parado.
     "collector_syslog_heartbeat_timestamp_seconds": {"kind": "gauge", "unit": "s", "labels": ()},
+    # Agente de borda, contado na API (cardinalidade = linhas de edge_agents).
+    # outcome: accepted | unknown_source | unclassified | rejected.
+    "collector_edge_agent_events_total": {"kind": "counter", "unit": "1", "labels": ("agent_id", "outcome")},
+    # Do BANCO, a cada minuto (``edge_agent_tasks``), e não do sinal que chega: um
+    # gauge gravado no sinal some com o reinício da API, justo com o agente mudo.
+    # São instantes, e não idades: ``time() - max(este)`` segue certo com vários
+    # processos, em que cada um repete para sempre o último valor que gravou.
+    "collector_edge_agent_last_seen_timestamp_seconds": {"kind": "gauge", "unit": "s", "labels": ("agent_id",)},
+    "collector_edge_agent_last_drop_timestamp_seconds": {"kind": "gauge", "unit": "s", "labels": ("agent_id",)},
+    # Quando a medida acima foi feita. Para de avançar no agente revogado ou excluído,
+    # e é o que tira do alerta a série dele, que o OTel não apaga.
+    "collector_edge_agent_checked_timestamp_seconds": {"kind": "gauge", "unit": "s", "labels": ("agent_id",)},
     # data-plane Kafka (produce/consume/lag). ``outcome`` do
     # produce: ok|error; do consume: ok|transient|failed|invalid. ``lag`` (gauge por
     # partição) = highwater − position do consumer group (alerta no Grafana/KEDA).

@@ -37,6 +37,9 @@ spec:
             - name: http
               containerPort: 8000
               protocol: TCP
+          env:
+            - name: SERVICE_ROLE
+              value: "api"
           envFrom:
             - configMapRef:
                 name: {{ include "centralops.fullname" . }}-config

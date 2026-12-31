@@ -6,6 +6,9 @@ classificador). Toda validação que o receptor não pode fazer a tempo acontece
 aqui, na escrita: CIDR válido e não-aberto, stream que a plataforma registra,
 JMESPath que compila. O receptor recarrega a tabela a cada
 ``SYSLOG_SOURCE_REFRESH_S`` — não há hot-path entre esta API e ele.
+
+Fonte com ``agent_id`` chega por um agente de borda, que autentica no lugar da rede:
+aceita qualquer CIDR e só disputa origem com as outras fontes do mesmo agente.
 """
 
 from __future__ import annotations
@@ -57,6 +60,8 @@ class SyslogSourceCreate(BaseModel):
     client_cert_pem: Optional[str] = Field(None, max_length=16_384)
     #: Fuso IANA do equipamento; vale só para timestamp sem fuso. Vazio = UTC.
     timezone: Optional[str] = Field(None, max_length=64)
+    #: Agente de borda por onde a fonte chega. null = direto no receptor.
+    agent_id: Optional[int] = None
     enabled: bool = True
 
 
@@ -69,6 +74,7 @@ class SyslogSourceUpdate(BaseModel):
     classifier: Optional[ClassifierConfig] = None
     client_cert_pem: Optional[str] = Field(None, max_length=16_384)  # "" ou null = deixa de exigir
     timezone: Optional[str] = Field(None, max_length=64)  # "" ou null = UTC
+    agent_id: Optional[int] = None  # null = passa a chegar direto no receptor
     enabled: Optional[bool] = None
 
 
@@ -91,6 +97,8 @@ class SyslogSourceRead(BaseModel):
     classifier: ClassifierConfig
     client_cert: Optional[ClientCertRead] = None
     timezone: Optional[str] = None
+    agent_id: Optional[int] = None
+    agent_name: Optional[str] = None
     enabled: bool
     created_at: datetime
     updated_at: datetime
@@ -137,13 +145,35 @@ def _load_push_integration(db: Session, integration_id: int, user: models.AppUse
     return integ
 
 
-def _validate_cidr(raw: str) -> str:
+def _load_agent(db: Session, agent_id: int, organization_id: int, user: models.AppUser) -> models.EdgeAgent:
+    agent = db.get(models.EdgeAgent, agent_id)
+    if agent is None:
+        raise _err("agents.not_found", 404, "agente não encontrado", "agent not found", "agente no encontrado")
+    tenant.require_subtree_access(user, agent.organization_id, db)
+    if agent.organization_id != organization_id:
+        raise _err("syslog.agent_other_organization", status.HTTP_422_UNPROCESSABLE_ENTITY,
+                   "o agente e a integração são de organizações diferentes",
+                   "the agent and the integration belong to different organizations",
+                   "el agente y la integración son de organizaciones diferentes")
+    return agent
+
+
+def _refuse_receiver_only(listen_port: Optional[int], client_cert_pem: Optional[str]) -> None:
+    """Porta e certificado são da conversa com o receptor, que a fonte de agente não tem."""
+    if listen_port or (client_cert_pem or "").strip():
+        raise _err("syslog.not_for_agent_source", status.HTTP_422_UNPROCESSABLE_ENTITY,
+                   "fonte de agente não usa porta de escuta nem certificado de cliente; quem autentica é o agente",
+                   "an agent source does not use a listen port or a client certificate; the agent authenticates",
+                   "la fuente de un agente no usa puerto de escucha ni certificado de cliente; quien autentica es el agente")
+
+
+def _validate_cidr(raw: str, *, allow_open: bool = False) -> str:
     try:
         net = ipaddress.ip_network(str(raw).strip(), strict=False)
     except ValueError:
         raise _err("syslog.invalid_cidr", status.HTTP_422_UNPROCESSABLE_ENTITY,
                    "CIDR inválido: {cidr}", "invalid CIDR: {cidr}", "CIDR inválido: {cidr}", cidr=raw)
-    if net.prefixlen == 0:
+    if net.prefixlen == 0 and not allow_open:
         # Porta 514 não tem cabeçalho de autenticação: a rede É a credencial.
         raise _err("syslog.open_cidr", status.HTTP_422_UNPROCESSABLE_ENTITY,
                    "CIDR aberto ({cidr}) aceitaria syslog da internet inteira — restrinja à rede da fonte",
@@ -223,7 +253,10 @@ def _check_origin(db: Session, row: models.SyslogSource, user: models.AppUser) -
     * mesma rede, porta e transporte: empate;
     * fonte aberta dentro da rede de uma com certificado: a aberta é mais específica e
       ficaria com quem apresentasse o certificado certo;
-    * pedaço da rede de uma organização que o usuário não administra: tomaria o tráfego."""
+    * pedaço da rede de uma organização que o usuário não administra: tomaria o tráfego.
+
+    Só entre fontes do MESMO agente (ou só entre as diretas): duas redes iguais atrás de
+    agentes diferentes são redes diferentes."""
     if row.client_cert_pem and row.transport != "tls":
         raise _err("syslog.client_cert_requires_tls", status.HTTP_422_UNPROCESSABLE_ENTITY,
                    "certificado de cliente só vale com transporte TLS", "a client certificate requires the TLS transport",
@@ -237,6 +270,8 @@ def _check_origin(db: Session, row: models.SyslogSource, user: models.AppUser) -
         .filter(
             models.SyslogSource.enabled.is_(True), models.Integration.is_active.is_(True),
             models.SyslogSource.integration_id != row.integration_id,
+            models.SyslogSource.agent_id.is_(None) if row.agent_id is None
+            else models.SyslogSource.agent_id == row.agent_id,
         )
         .all()
     )
@@ -255,6 +290,10 @@ def _check_origin(db: Session, row: models.SyslogSource, user: models.AppUser) -
             opened, certified = (other_net, net) if row.client_cert_pem else (net, other_net)
             clash = opened.subnet_of(certified)
         if clash or (net.subnet_of(other_net) and not tenant.can_access_subtree(user, other.organization_id, db)):
+            if row.agent_id is not None:
+                raise _err("syslog.origin_in_use", status.HTTP_409_CONFLICT,
+                           "a origem {cidr} já é de outra fonte deste agente", "origin {cidr} already belongs to another source of this agent",
+                           "el origen {cidr} ya es de otra fuente de este agente", cidr=row.source_cidr)
             # Sem dizer de quem é a outra: pode ser de outro cliente.
             raise _err("syslog.origin_in_use", status.HTTP_409_CONFLICT,
                        "a origem {cidr} já é de outra fonte; para separar clientes com o mesmo IP, use TLS com um certificado de cliente em cada fonte (se as duas já existem, desative uma enquanto cadastra os certificados)",
@@ -270,7 +309,7 @@ def _read_cert(row: models.SyslogSource) -> Optional[ClientCertRead]:
     return ClientCertRead(sha256=cert.sha256, subject=cert.subject, expires_at=cert.expires_at)
 
 
-def _read(row: models.SyslogSource, platform: str) -> SyslogSourceRead:
+def _read(row: models.SyslogSource, platform: str, agent_name: Optional[str]) -> SyslogSourceRead:
     cfg = json.loads(row.classifier_json) if row.classifier_json else {}
     return SyslogSourceRead(
         id=int(row.id), organization_id=int(row.organization_id), integration_id=int(row.integration_id), platform=platform,
@@ -278,6 +317,7 @@ def _read(row: models.SyslogSource, platform: str) -> SyslogSourceRead:
         default_stream=row.default_stream, classifier=ClassifierConfig(**cfg) if cfg else ClassifierConfig(),
         client_cert=_read_cert(row),
         timezone=row.timezone,
+        agent_id=row.agent_id, agent_name=agent_name,
         enabled=bool(row.enabled), created_at=row.created_at, updated_at=row.updated_at,
     )
 
@@ -317,19 +357,26 @@ def classify_test(payload: ClassifyTestRequest, _: models.AppUser = Depends(app_
 def list_sources(
     integration_id: Optional[int] = Query(None),
     organization_id: Optional[int] = Query(None),
+    agent_id: Optional[int] = Query(None),
     user: models.AppUser = Depends(app_auth.require_admin_user),
     db: Session = Depends(database.get_session),
 ) -> List[SyslogSourceRead]:
-    q = db.query(models.SyslogSource, models.Integration).join(models.Integration, models.Integration.id == models.SyslogSource.integration_id)
+    q = (
+        db.query(models.SyslogSource, models.Integration, models.EdgeAgent.name)
+        .join(models.Integration, models.Integration.id == models.SyslogSource.integration_id)
+        .outerjoin(models.EdgeAgent, models.EdgeAgent.id == models.SyslogSource.agent_id)
+    )
     if integration_id is not None:
         q = q.filter(models.SyslogSource.integration_id == integration_id)
     if organization_id is not None:
         q = q.filter(models.SyslogSource.organization_id == organization_id)
+    if agent_id is not None:
+        q = q.filter(models.SyslogSource.agent_id == agent_id)
     out = []
-    for row, integ in q.order_by(models.SyslogSource.id.asc()).all():
+    for row, integ, agent_name in q.order_by(models.SyslogSource.id.asc()).all():
         if not tenant.can_access_subtree(user, row.organization_id):
             continue
-        out.append(_read(row, integ.platform))
+        out.append(_read(row, integ.platform, agent_name))
     return out
 
 
@@ -340,7 +387,11 @@ def create_source(
     db: Session = Depends(database.get_session),
 ) -> SyslogSourceRead:
     integ = _load_push_integration(db, payload.integration_id, user)
-    cidr = _validate_cidr(payload.source_cidr)
+    agent = None
+    if payload.agent_id is not None:
+        agent = _load_agent(db, payload.agent_id, integ.organization_id, user)
+        _refuse_receiver_only(payload.listen_port, payload.client_cert_pem)
+    cidr = _validate_cidr(payload.source_cidr, allow_open=agent is not None)
     transport = _validate_transport(payload.transport)
     _validate_streams(integ.platform, payload.default_stream, payload.classifier)
     classifier_json = _validate_classifier(payload.classifier, payload.default_stream)
@@ -350,12 +401,13 @@ def create_source(
         default_stream=payload.default_stream, classifier_json=classifier_json, enabled=payload.enabled,
         client_cert_pem=_validate_client_cert(payload.client_cert_pem),
         timezone=_validate_timezone(payload.timezone),
+        agent_id=agent.id if agent is not None else None,
     )
     _check_origin(db, row, user)
     db.add(row)
     db.commit()
     db.refresh(row)
-    return _read(row, integ.platform)
+    return _read(row, integ.platform, agent.name if agent is not None else None)
 
 
 @router.patch("/sources/{source_id}", response_model=SyslogSourceRead)
@@ -368,8 +420,16 @@ def update_source(
     row = _get_visible(db, source_id, user)
     integ = db.get(models.Integration, row.integration_id)
     fields = payload.model_dump(exclude_unset=True)
-    if "source_cidr" in fields and fields["source_cidr"] is not None:
-        row.source_cidr = _validate_cidr(fields["source_cidr"])
+    agent_id = fields["agent_id"] if "agent_id" in fields else row.agent_id
+    agent = _load_agent(db, agent_id, integ.organization_id, user) if agent_id is not None else None
+    if agent is not None:
+        _refuse_receiver_only(fields.get("listen_port"), fields.get("client_cert_pem"))
+        row.listen_port = None
+        row.client_cert_pem = None
+    row.agent_id = agent_id
+    # De volta ao receptor, a rede passa a ser a credencial: a aberta deixa de valer.
+    if fields.get("source_cidr") is not None or "agent_id" in fields:
+        row.source_cidr = _validate_cidr(fields.get("source_cidr") or row.source_cidr, allow_open=agent is not None)
     if "transport" in fields and fields["transport"] is not None:
         row.transport = _validate_transport(fields["transport"])
     if "listen_port" in fields:
@@ -390,12 +450,12 @@ def update_source(
         row.client_cert_pem = _validate_client_cert(fields["client_cert_pem"])
     if "timezone" in fields:
         row.timezone = _validate_timezone(fields["timezone"])
-    if fields.keys() & {"source_cidr", "transport", "listen_port", "client_cert_pem", "enabled"}:
+    if fields.keys() & {"source_cidr", "transport", "listen_port", "client_cert_pem", "enabled", "agent_id"}:
         with db.no_autoflush:
             _check_origin(db, row, user)
     db.commit()
     db.refresh(row)
-    return _read(row, integ.platform)
+    return _read(row, integ.platform, agent.name if agent is not None else None)
 
 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)

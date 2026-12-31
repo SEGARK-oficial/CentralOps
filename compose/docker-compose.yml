@@ -103,6 +103,8 @@ services:
       # ADR-LOCAL-0002 — enriquecimento. Nasce LIGADO (a doc dizia o contrário).
       - ENRICHMENT_ENABLED=${ENRICHMENT_ENABLED:-true}
       - DEBUG_REQUESTS=${DEBUG_REQUESTS:-0}
+      # Rótulo da API nas métricas de processo (collector_up).
+      - SERVICE_ROLE=api
       - APP_MASTER_KEY=${APP_MASTER_KEY:-}
       # 5 — observabilidade OTLP-PUSH p/ o Collector externo
       # (métricas/traces/logs). Vazio/false = OTel desligado (no-op). Aponte
