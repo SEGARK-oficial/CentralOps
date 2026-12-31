@@ -187,7 +187,7 @@ def produce_raw(
         return 0
     if ids is not None and len(ids) != len(events):
         raise ValueError("ids e events com tamanhos diferentes")
-    from .kafka_transport import _exceeds_request_limit, _producer_thread
+    from .kafka_transport import _exceeds_request_limit
 
     _ensure_raw_topic()
     limit = max(1, int(settings.KAFKA_MAX_REQUEST_BYTES * 0.9))
