@@ -22,7 +22,6 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from backend.app import main as app_main
 from backend.app.collectors import edge_agent_tasks, otel_metrics
@@ -121,8 +120,10 @@ def _line(message: str = _FORTI, peer: str = "10.0.0.1", transport: str = "udp",
 
 
 @pytest.fixture()
-def env(monkeypatch):
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def env(monkeypatch, tmp_path):
+    # Em arquivo, uma conexão por sessão: aqui a auditoria usa o mesmo banco e grava
+    # enquanto outra thread fecha a sessão da requisição. Numa conexão só, o sqlite3 quebra.
+    engine = create_engine(f"sqlite:///{tmp_path}/env.db")
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
 
@@ -165,7 +166,7 @@ def env(monkeypatch):
     env.client.close()
     agent_routing.clear_cache()
     app.dependency_overrides.clear()
-    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
 
 
 def _code(r) -> str:
