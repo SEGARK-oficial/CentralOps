@@ -29,6 +29,7 @@ async def test_cross_tenant_destination_fail_closed(monkeypatch):
         dlq.append(
             {"error_kind": error_kind, "destination_id": destination_id, "org": organization_id}
         )
+        return True  # o contrato é bool: sem True o despacho não conclui o lote
 
     monkeypatch.setattr(_delivery, "persist_batch_dlq", _fake_dlq)
     # Destino pertence ao tenant 2.

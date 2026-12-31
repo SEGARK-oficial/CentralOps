@@ -4,7 +4,7 @@
  *   A11Y-20: alvo mínimo de 24px no botão "limpar".
  */
 import { useState } from "react"
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { DateRangePicker } from "@/components/ui/DateRangePicker/DateRangePicker"
 import { Modal } from "@/components/ui/Modal/Modal"
 import i18n from "@/i18n"
@@ -66,23 +66,30 @@ describe("DateRangePicker — A11Y-28 (roving tabindex)", () => {
     expect(todayCell).toHaveAttribute("aria-selected", "true")
   })
 
-  it("ArrowRight move o roving tabindex pro dia seguinte", () => {
+  // Relógio fixo: o calendário abre em "hoje", então estes testes só exerciam a
+  // virada de mês no fim do mês, e quebravam a CI justamente nesses dias.
+  const setToday = (d: Date) => vi.useFakeTimers({ now: d, toFake: ["Date"] })
+  afterEach(() => vi.useRealTimers())
+
+  it.each([
+    ["no meio do mês", new Date(2026, 5, 10), "ArrowRight", "11"],
+    ["virando o mês para a frente", new Date(2026, 11, 31), "ArrowRight", "1"],
+    ["virando o mês para trás", new Date(2026, 2, 1), "ArrowLeft", "28"],
+  ])("a seta move o roving tabindex e o foco real %s", (_caso, hoje, key, esperado) => {
+    setToday(hoje)
     openPicker()
-    const grid = screen.getByRole("grid")
-    const cellsBefore = screen.getAllByRole("gridcell")
-    const before = cellsBefore.find((c) => c.tabIndex === 0)!
-    const beforeDay = Number(before.textContent)
+    // Como no uso real: o foco já está no dia quando a tecla é apertada.
+    act(() => screen.getAllByRole("gridcell").find((c) => c.tabIndex === 0)!.focus())
 
-    fireEvent.keyDown(grid, { key: "ArrowRight" })
+    fireEvent.keyDown(document.activeElement!, { key })
 
-    const cellsAfter = screen.getAllByRole("gridcell")
-    const after = cellsAfter.find((c) => c.tabIndex === 0)!
-    expect(Number(after.textContent)).toBe(beforeDay + 1)
-    // O foco DOM real também se move (não só o atributo).
+    const after = screen.getAllByRole("gridcell").find((c) => c.tabIndex === 0)!
+    expect(after).toHaveTextContent(new RegExp(`^${esperado}$`))
     expect(document.activeElement).toBe(after)
   })
 
   it("Home move para o início da semana visível (mesma linha)", () => {
+    setToday(new Date(2026, 5, 10))
     openPicker()
     const grid = screen.getByRole("grid")
     // Anda uns dias pra dentro do mês antes de testar Home.

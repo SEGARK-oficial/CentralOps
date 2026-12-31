@@ -22,33 +22,45 @@ como o dispatcher Kafka: não é worker Celery nem parte da API. O que ele sabe:
   carimbo ``_ingest`` do endpoint HTTP (+ ``transport="syslog"`` e ``peer``).
   Dali em diante o pipeline não distingue (ADR-0018 Onda 2).
 
-Lotes: eventos acumulam por (integração, stream) e vão ao raw a cada
-``SYSLOG_FLUSH_MS`` ou ``SYSLOG_BATCH_MAX`` — um produce por lote, não por
-linha. Broker fora: o lote fica em memória (com teto) e é re-tentado no próximo
-tick. SIGTERM drena o que está em memória antes de sair.
+Lotes: eventos entram numa fila em memória com teto em bytes e em itens e vão ao
+raw a cada ``SYSLOG_FLUSH_MS`` ou ``SYSLOG_BATCH_MAX``, um produce por
+(integração, stream). Broker fora (ou fila cheia): vão para o spool em disco
+(:mod:`.spool`) e saem na ordem quando ele volta. Sem onde guardar, o UDP
+descarta CONTANDO e o TCP/TLS para de ler (contrapressão). Cada recepção ganha um
+id próprio, que viaja em ``ids``: retentativa não duplica e linhas idênticas não
+colapsam. SIGTERM envia o que der e deixa o resto no disco.
+
+``SYSLOG_WORKERS`` > 1: um processo por núcleo atrás de ``SO_REUSEPORT``, cada um
+com seu spool e sua fatia dos tetos. O kernel reparte por (origem, porta de
+origem): uma fonte única com um só socket continua num processo.
 """
 
 from __future__ import annotations
 
 import asyncio
 import errno
-import hashlib
 import ipaddress
+import itertools
 import json
 import logging
+import multiprocessing
 import os
 import signal
 import socket
 import ssl
+import sys
 import time
+from collections import deque
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Set, Tuple
+from pathlib import Path
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
 from ..collectors.classify import Classifier, compile_classifier
 from ..core.config import settings
 from .certs import fingerprint_of_der, load_client_cert
 from .framing import Framer
 from .parser import parse_syslog_line
+from .spool import Record, Spool, adopt_orphans
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +204,28 @@ def _count(transport: str, outcome: str, n: int = 1) -> None:
         pass
 
 
+def _count_source(source_id: int) -> None:
+    # Só fonte CADASTRADA chega aqui: a cardinalidade é a da tabela, não a da rede.
+    try:
+        from ..collectors import metrics
+
+        metrics.SYSLOG_SOURCE_EVENTS.labels(source_id=source_id).inc()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_DROP_REASONS = ("queue_full", "spool_full", "kernel", "oversized", "shutdown", "spool_corrupt")
+
+
+def _count_dropped(reason: str, n: int = 1) -> None:
+    try:
+        from ..collectors import metrics
+
+        metrics.SYSLOG_DROPPED.labels(reason=reason).inc(n)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _count_ingest(platform: str, stream: str, accepted: int) -> None:
     try:
         from ..collectors import metrics
@@ -204,29 +238,48 @@ def _count_ingest(platform: str, stream: str, accepted: int) -> None:
 
 # ── receptor ───────────────────────────────────────────────────────────────
 
-def stamp_event(event: Dict[str, Any], stream: str, *, transport: str, peer: str) -> Dict[str, Any]:
-    """Mesmo carimbo do ``POST /api/ingest`` (id estável por CONTEÚDO, antes dos
-    metadados voláteis) + de onde veio."""
-    digest = hashlib.sha256(
-        json.dumps(event, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    ).hexdigest()
+def stamp_event(event: Dict[str, Any], stream: str, *, transport: str, peer: str, rid: str) -> Dict[str, Any]:
+    """Carimbo ``_ingest`` do ``POST /api/ingest`` + de onde veio. O id é por
+    RECEPÇÃO, não por conteúdo: cinco linhas idênticas são cinco eventos."""
     from ..collectors.base import utcnow_iso
 
-    event["_ingest"] = {"id": digest, "received_at": utcnow_iso(), "stream": stream, "transport": transport, "peer": peer}
+    event["_ingest"] = {"id": rid, "received_at": utcnow_iso(), "stream": stream, "transport": transport, "peer": peer}
     return event
 
 
-class Receiver:
-    """Estado compartilhado pelos protocolos: tabela de fontes, filas por
-    (integração, stream) e o flusher."""
+#: Quanto o encerramento insiste em enviar antes de deixar o resto no disco.
+_DRAIN_S = 15.0
 
-    def __init__(self, *, sources: SourceTable, registry_has, batch_max: int, flush_ms: int, max_line: int) -> None:
+_Key = Tuple[int, str, str]
+
+
+class Receiver:
+    """Estado compartilhado pelos protocolos: tabela de fontes, fila em memória,
+    spool e o flusher (único consumidor dos dois)."""
+
+    def __init__(
+        self, *, sources: SourceTable, registry_has, batch_max: int, flush_ms: int, max_line: int,
+        queue_max_bytes: int = 32 * 1024 * 1024, queue_max_events: int = 50_000, spool: Optional[Spool] = None,
+    ) -> None:
         self.sources = sources
         self._registry_has = registry_has
         self.batch_max = batch_max
         self.flush_s = flush_ms / 1000.0
         self.max_line = max_line
-        self._queues: Dict[Tuple[int, str, str], List[Dict[str, Any]]] = {}
+        self.queue_max_bytes = queue_max_bytes
+        self.queue_max_events = queue_max_events
+        self.spool = spool
+        self.broker_down = False
+        self.udp_inode: Optional[int] = None
+        # Só sai daqui com ack (ou indo para o disco): o que está em voo conta no teto.
+        self._mem: Deque[Record] = deque()
+        self._mem_bytes = 0
+        self._boot = os.urandom(8).hex()
+        self._seq = itertools.count(time.time_ns())  # cresce também entre reinícios
+        self._wake = asyncio.Event()
+        self._kernel_drops = 0
+        self._spool_corrupt = 0
+        self._drop_log_at = 0.0
         self._unknown_log_at: Dict[str, float] = {}
         self.stats: Dict[str, int] = {}
 
@@ -249,12 +302,45 @@ class Receiver:
         if not stream or not self._registry_has(match.platform, stream):
             self._bump("unclassified"); _count(transport, "unclassified")
             return "unclassified"
-        stamp_event(event, stream, transport=transport, peer=peer_ip)
-        key = (match.integration_id, stream, match.platform)
-        q = self._queues.setdefault(key, [])
-        q.append(event)
-        self._bump("accepted"); _count(transport, "accepted")
+        seq = next(self._seq)
+        rid = f"{self._boot}-{seq}"
+        stamp_event(event, stream, transport=transport, peer=peer_ip, rid=rid)
+        payload = json.dumps(event, separators=(",", ":"), default=str, ensure_ascii=False).encode("utf-8", "replace")
+        rec = Record(seq, rid, match.integration_id, stream, match.platform, payload)
+        # UDP sem lugar é descartado; TCP/TLS entra e quem segura é ``wait_room``.
+        if not self._admit(rec, force=transport != "udp"):
+            self._drop("spool_full" if self.spool is not None else "queue_full")
+            return "dropped"
+        self._bump("accepted"); _count(transport, "accepted"); _count_source(match.source_id)
+        if len(self._mem) >= self.batch_max:
+            self._wake.set()
         return "accepted"
+
+    def _over_cap(self, extra: int = 0) -> bool:
+        return len(self._mem) >= self.queue_max_events or self._mem_bytes + extra > self.queue_max_bytes
+
+    def _admit(self, rec: Record, *, force: bool) -> bool:
+        over = self._over_cap(len(rec.payload))
+        spool = self.spool
+        # Disco quando a memória não basta, o broker não aceita ou o atraso no disco
+        # ainda é grande (o que ficasse na memória esperando morreria com o processo).
+        if spool is not None and (over or self.broker_down or spool.bytes > spool.segment_bytes):
+            if spool.append(rec):
+                return True
+        if over and not force:
+            return False
+        self._mem.append(rec)
+        self._mem_bytes += len(rec.payload)
+        return True
+
+    def full(self) -> bool:
+        at_cap = len(self._mem) >= self.queue_max_events or self._mem_bytes >= self.queue_max_bytes
+        return at_cap and (self.spool is None or self.spool.full)
+
+    async def wait_room(self) -> None:
+        """Contrapressão do TCP/TLS: sem onde guardar, parar de ler o socket."""
+        while self.full():
+            await asyncio.sleep(0.05)
 
     def reject_unknown(self, peer_ip: str, port: int, transport: str) -> None:
         self.reject("unknown_source", transport)
@@ -273,62 +359,163 @@ class Receiver:
 
     # ── saída ──
     def pending(self) -> int:
-        return sum(len(q) for q in self._queues.values())
+        """Eventos na MEMÓRIA (o que está no disco está em ``spool.records``)."""
+        return len(self._mem)
 
-    async def flush(self) -> int:
-        """Grava tudo que está nas filas no tópico raw, um produce por
-        (integração, stream), esperando o ack (ADR-0018 Onda 2)."""
-        if not self._queues:
-            return 0
-        from ..collectors.dataplane.raw import produce_raw_async
+    def has_work(self) -> bool:
+        return bool(self._mem) or (self.spool is not None and self.spool.records > 0)
 
-        queues, self._queues = self._queues, {}
+    async def flush(self, stop: Optional[asyncio.Event] = None) -> int:
+        """Grava disco e memória no tópico raw, do mais antigo ao mais novo,
+        esperando o ack (ADR-0018 Onda 2). Para na primeira falha."""
         total = 0
-        while queues:
-            key = (integration_id, stream, platform) = next(iter(queues))
-            events = queues.pop(key)
-            try:
-                accepted = await produce_raw_async(integration_id, stream, events)
-            except Exception:  # noqa: BLE001 — broker fora: devolve para a fila, tenta no próximo tick
-                logger.warning("syslog: falha ao gravar no raw integration_id=%s stream=%s — %d evento(s) retidos",
-                               integration_id, stream, len(events), exc_info=True)
-                self._retain(key, events)
-                continue
-            except BaseException:  # cancelado no meio: nada do que saiu da fila pode sumir
-                for k, pending in ((key, events), *queues.items()):
-                    self._retain(k, pending)
-                raise
-            total += accepted
-            _count_ingest(platform, stream, accepted)
-        return total
+        while True:
+            sent = await self._flush_batch()
+            if sent is None:
+                return total
+            total += sent
+            if stop is not None and stop.is_set():
+                return total
 
-    def _retain(self, key: Tuple[int, str, str], events: List[Dict[str, Any]]) -> None:
-        """Devolve eventos não gravados à fila em memória. Teto de retenção: não
-        vira OOM se o broker ficar fora por horas — o excedente mais antigo é
-        descartado e CONTADO (syslog não tem ack para devolver)."""
-        q = self._queues.setdefault(key, [])
-        q[:0] = events
-        if len(q) > self.batch_max * 20:
-            dropped_mem = len(q) - self.batch_max * 20
-            del q[: dropped_mem]
-            self._bump("dropped_memory"); _count("any", "dropped_memory", dropped_mem)
+    async def _flush_batch(self) -> Optional[int]:
+        """Um lote da fonte mais antiga. ``None`` = nada a enviar, ou o broker falhou."""
+        spool = self.spool
+        head = spool.head_seq if spool is not None else None
+        from_spool = head is not None and (not self._mem or head < self._mem[0].seq)
+        # Com ``ids`` o raw vira um registro (e um ack) por shard: lote maior dilui isso.
+        limit = self.batch_max * 4
+        batch = spool.peek(limit) if spool and from_spool else list(itertools.islice(self._mem, limit))
+        if not batch:
+            return None
+        groups: Dict[_Key, List[Record]] = {}
+        for rec in batch:
+            groups.setdefault((rec.integration_id, rec.stream, rec.platform), []).append(rec)
+        done: Set[_Key] = set()
+        sent, failed = 0, False
+        try:
+            for key, records in groups.items():
+                accepted = await self._produce(key, records)
+                done.add(key)
+                sent += accepted
+                _count_ingest(key[2], key[1], accepted)
+        except Exception:  # noqa: BLE001 — broker fora: nada sai da fila, tenta no próximo tick
+            failed = True
+            logger.warning("syslog: falha ao gravar no raw; %d evento(s) retidos",
+                           len(batch) - sent, exc_info=True)
+        finally:  # também no cancelamento: só sai o que teve ack
+            self._settle(batch, done, from_spool)
+        self.broker_down = failed
+        if failed:
+            self.spill()
+            return None
+        return sent
+
+    async def _produce(self, key: _Key, records: List[Record]) -> int:
+        from ..collectors.dataplane.raw import OversizedRawEventError, produce_raw_async
+
+        integration_id, stream, _ = key
+        events = json.loads(b"[" + b",".join(r.payload for r in records) + b"]")
+        try:
+            return await produce_raw_async(integration_id, stream, events, [r.rid for r in records])
+        except OversizedRawEventError:
+            # Um evento que nunca vai caber não pode segurar a cabeça da fila para sempre.
+            accepted = 0
+            for event, rec in zip(events, records):
+                try:
+                    accepted += await produce_raw_async(integration_id, stream, [event], [rec.rid])
+                except OversizedRawEventError:
+                    logger.error("syslog: evento de %d bytes excede o teto do broker; descartado", len(rec.payload))
+                    self._drop("oversized")
+            return accepted
+
+    def _settle(self, batch: List[Record], done: Set[_Key], from_spool: bool) -> None:
+        acked = [(r.integration_id, r.stream, r.platform) in done for r in batch]
+        if from_spool:
+            # O disco só confirma em prefixo; o que passar disso é reenviado com o mesmo id.
+            assert self.spool is not None
+            self.spool.ack(next((i for i, ok in enumerate(acked) if not ok), len(acked)))
+            return
+        for _ in batch:
+            self._mem.popleft()
+        keep = [r for r, ok in zip(batch, acked) if not ok]
+        self._mem.extendleft(reversed(keep))
+        self._mem_bytes -= sum(len(r.payload) for r, ok in zip(batch, acked) if ok)
+
+    def spill(self) -> None:
+        """Passa a memória para o disco (sobrevive a ``kill -9``)."""
+        if self.spool is None or not self._mem:
+            return
+        for _ in range(self.spool.write_older(list(self._mem))):
+            self._mem_bytes -= len(self._mem.popleft().payload)
 
     async def run_flusher(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
+            self._wake.clear()
             try:
-                await asyncio.wait_for(stop.wait(), timeout=self.flush_s)
+                # Broker fora: só o relógio acorda, senão cada datagrama seria uma tentativa.
+                waiter = stop if self.broker_down else self._wake
+                await asyncio.wait_for(waiter.wait(), timeout=self.flush_s)
             except asyncio.TimeoutError:
                 pass
-            if self.pending():
-                await self.flush()
-        await self.flush()
+            if self.has_work() and not stop.is_set():
+                await self.flush(stop)
+        await self.drain()
+
+    async def drain(self) -> None:
+        """Encerramento: envia o que der e deixa o resto no disco."""
+        if not self.broker_down:
+            deadline = time.monotonic() + _DRAIN_S
+            while self.has_work() and time.monotonic() < deadline:
+                if await self._flush_batch() is None:
+                    break
+        elif self.spool is None:
+            await self.flush()  # sem disco, é a última chance
+        self.spill()
+        if self._mem:
+            logger.error("syslog: encerrando com %d evento(s) sem onde guardar; perdidos", len(self._mem))
+            self._drop("shutdown", len(self._mem))
+            self._mem.clear()
+            self._mem_bytes = 0
 
     def maybe_flush_soon(self) -> bool:
         return self.pending() >= self.batch_max
 
+    # ── observação ──
+    def publish_gauges(self) -> None:
+        spool = self.spool
+        if self.udp_inode is not None:
+            total = kernel_udp_drops(self.udp_inode)
+            if total > self._kernel_drops:
+                self._drop("kernel", total - self._kernel_drops)
+                self._kernel_drops = total
+        if spool is not None and spool.corrupt > self._spool_corrupt:
+            self._drop("spool_corrupt", spool.corrupt - self._spool_corrupt)
+            self._spool_corrupt = spool.corrupt
+        try:
+            from ..collectors import metrics
+
+            tiers = (("memory", len(self._mem), self._mem_bytes),
+                     ("spool", spool.records if spool else 0, spool.bytes if spool else 0))
+            for tier, events, size in tiers:
+                metrics.SYSLOG_QUEUE_EVENTS.labels(tier=tier).set(events)
+                metrics.SYSLOG_QUEUE_BYTES.labels(tier=tier).set(size)
+            metrics.SYSLOG_SPOOL_USED_RATIO.set(spool.bytes / spool.max_bytes if spool else 0)
+            metrics.SYSLOG_HEARTBEAT.set(time.time())
+        except Exception:  # noqa: BLE001
+            logger.debug("syslog: falha ao publicar métricas", exc_info=True)
+
     # ── util ──
-    def _bump(self, k: str) -> None:
-        self.stats[k] = self.stats.get(k, 0) + 1
+    def _bump(self, k: str, n: int = 1) -> None:
+        self.stats[k] = self.stats.get(k, 0) + n
+
+    def _drop(self, reason: str, n: int = 1) -> None:
+        self._bump(f"dropped_{reason}", n)
+        _count_dropped(reason, n)
+        now = time.monotonic()
+        if now - self._drop_log_at >= 60:
+            self._drop_log_at = now
+            logger.warning("syslog: PERDENDO eventos (%s); total %d", reason, self.stats[f"dropped_{reason}"],
+                           extra={"event": "syslog.dropped", "reason": reason})
 
     def log_tls_failure(self, ip: str, port: int, exc: BaseException) -> None:
         if self._log_due(ip):
@@ -376,9 +563,11 @@ async def _serve_stream(
     cert = fingerprint_of_der(tls.getpeercert(binary_form=True)) if tls else None
     framer = Framer(receiver.max_line)
 
-    def _deliver(messages: List[bytes]) -> bool:
+    async def _deliver(messages: List[bytes], *, wait: bool = True) -> bool:
         """``False`` = a fonte foi removida ou trocou de certificado: encerra."""
         for body in messages:
+            if wait:
+                await receiver.wait_room()
             outcome = receiver.handle_line(
                 body, peer_ip=peer_ip, port=port, transport=transport, cert_sha256=cert
             )
@@ -391,20 +580,19 @@ async def _serve_stream(
             try:
                 data = await asyncio.wait_for(reader.read(_READ_BYTES), framer.wait_s)
             except asyncio.TimeoutError:
-                if not _deliver(framer.flush()):
+                if not await _deliver(framer.flush()):
                     break
                 continue
             if not data:
                 break  # EOF
-            alive = _deliver(framer.feed(data))
-            if receiver.maybe_flush_soon():
-                await receiver.flush()
+            alive = await _deliver(framer.feed(data))
+            await asyncio.sleep(0)  # leitura com buffer cheio não cede a vez sozinha
             if not alive:
                 break
     except (OSError, ssl.SSLError):
         pass  # a conexão caiu; o que chegou é entregue abaixo
     finally:
-        _deliver(framer.flush())
+        await _deliver(framer.flush(), wait=False)  # já lido: não há como devolver
         for _ in range(framer.truncated):
             receiver._bump("truncated")
         try:
@@ -485,11 +673,11 @@ class StreamListener:
         self._accept: Optional[asyncio.Task] = None
         self._limit_log_at = 0.0
 
-    def start(self, bind: str) -> None:
+    def start(self, bind: str, *, reuse_port: bool = False) -> None:
         if self.transport == "tls":
             self._tls.get(())  # certificado ilegível derruba o boot, não a primeira conexão
         family = socket.AF_INET6 if ":" in bind else socket.AF_INET
-        sock = socket.create_server((bind, self.port), family=family, backlog=256)
+        sock = socket.create_server((bind, self.port), family=family, backlog=256, reuse_port=reuse_port)
         sock.setblocking(False)
         self._sock = sock
         self._accept = asyncio.create_task(self._accept_loop(sock))
@@ -626,11 +814,77 @@ async def _refresh_sources(receiver: Receiver, stop: asyncio.Event, interval_s: 
             logger.warning("syslog: falha ao recarregar fontes — mantendo as %d atuais", len(receiver.sources), exc_info=True)
 
 
-def _listener(receiver: Receiver, port: int, transport: str) -> StreamListener:
+def _listener(receiver: Receiver, port: int, transport: str, workers: int = 1) -> StreamListener:
     return StreamListener(
         receiver, port, transport,
-        max_total=settings.SYSLOG_MAX_CONNECTIONS, max_per_ip=settings.SYSLOG_MAX_CONNECTIONS_PER_IP,
+        max_total=max(1, settings.SYSLOG_MAX_CONNECTIONS // workers),
+        max_per_ip=settings.SYSLOG_MAX_CONNECTIONS_PER_IP,
     )
+
+
+# ── socket UDP e descarte do kernel ────────────────────────────────────────
+
+def udp_socket(bind: str, port: int, rcvbuf: int, *, reuse_port: bool = False) -> socket.socket:
+    """Socket UDP com o buffer de recepção pedido. O kernel limita por
+    ``net.core.rmem_max`` sem avisar, então o valor EFETIVO é lido de volta."""
+    sock = socket.socket(socket.AF_INET6 if ":" in bind else socket.AF_INET, socket.SOCK_DGRAM)
+    if reuse_port:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    if rcvbuf > 0:
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+        except OSError:  # BSD recusa em vez de limitar
+            pass
+    effective = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+    if sys.platform.startswith("linux"):
+        effective //= 2  # o Linux devolve o dobro (contabilidade interna)
+    logger.info("syslog: buffer de recepção UDP efetivo: %d bytes", effective)
+    if effective < rcvbuf:
+        logger.warning(
+            "syslog: buffer UDP ficou em %d bytes, pedido %d; suba net.core.rmem_max no HOST "
+            "ou rajadas serão descartadas pelo kernel", effective, rcvbuf,
+            extra={"event": "syslog.rcvbuf_capped"},
+        )
+    sock.bind((bind, port))
+    sock.setblocking(False)
+    return sock
+
+
+def kernel_udp_drops(inode: int, paths: Tuple[str, ...] = ("/proc/net/udp", "/proc/net/udp6")) -> int:
+    """Datagramas que o kernel descartou NESTE socket (coluna ``drops``). 0 onde
+    não há ``/proc``."""
+    for path in paths:
+        try:
+            with open(path, encoding="ascii") as fh:
+                next(fh, None)
+                for line in fh:
+                    fields = line.split()
+                    if len(fields) > 12 and fields[9] == str(inode):
+                        return int(fields[-1])
+        except OSError:
+            continue
+    return 0
+
+
+def open_spool(index: int, workers: int) -> Optional[Spool]:
+    """``None`` = só memória (desligado, ou diretório sem permissão)."""
+    if not settings.SYSLOG_SPOOL_DIR or settings.SYSLOG_SPOOL_MAX_BYTES <= 0:
+        logger.warning("syslog: spool em disco desligado; broker fora perde o que passar da fila em memória")
+        return None
+    base = Path(settings.SYSLOG_SPOOL_DIR)
+    try:
+        if index == 0:
+            adopt_orphans(base, workers)
+        spool = Spool(base / f"w{index}", settings.SYSLOG_SPOOL_MAX_BYTES // workers)
+    except OSError as exc:
+        logger.warning(
+            "syslog: spool indisponível em %s (%s); seguindo SÓ EM MEMÓRIA: broker fora perde o "
+            "que passar da fila", base, exc, extra={"event": "syslog.spool_unavailable"},
+        )
+        return None
+    logger.info("syslog: spool em %s (teto %d bytes); %d evento(s) pendentes",
+                spool.directory, spool.max_bytes, spool.records)
+    return spool
 
 
 def _port(kind: str) -> int:
@@ -643,7 +897,17 @@ def _port(kind: str) -> int:
 _HEARTBEAT_FILE = "/tmp/syslog-heartbeat"
 
 
-async def _heartbeat(tasks: List[asyncio.Task], every_s: float = 10.0) -> None:
+def _touch(path: str) -> None:
+    try:
+        with open(path, "w"):
+            pass
+    except OSError:
+        logger.warning("syslog: não consegui gravar o heartbeat", exc_info=True)
+
+
+async def _heartbeat(
+    tasks: List[asyncio.Task], receiver: Receiver, path: str, every_s: float = 10.0
+) -> None:
     """Prova de vida lida pelo healthcheck. Para de bater se o laço travar ou se uma
     das tarefas do receptor morrer: sem ela o processo segue de pé sem receber ou sem
     gravar."""
@@ -653,15 +917,12 @@ async def _heartbeat(tasks: List[asyncio.Task], every_s: float = 10.0) -> None:
             exc = None if dead.cancelled() else dead.exception()
             logger.critical("syslog: tarefa interna morreu; o healthcheck vai reiniciar o receptor", exc_info=exc)
             return
-        try:
-            with open(_HEARTBEAT_FILE, "w"):
-                pass
-        except OSError:
-            logger.warning("syslog: não consegui gravar o heartbeat", exc_info=True)
+        _touch(path)
+        receiver.publish_gauges()
         await asyncio.sleep(every_s)
 
 
-async def _amain() -> None:
+async def _amain(index: int = 0, workers: int = 1) -> None:
     from ..collectors import registry
 
     try:
@@ -672,7 +933,12 @@ async def _amain() -> None:
     receiver = Receiver(
         sources=sources, registry_has=registry.has,
         batch_max=settings.SYSLOG_BATCH_MAX, flush_ms=settings.SYSLOG_FLUSH_MS, max_line=settings.SYSLOG_MAX_LINE_BYTES,
+        queue_max_bytes=settings.SYSLOG_QUEUE_MAX_BYTES // workers,
+        queue_max_events=settings.SYSLOG_QUEUE_MAX_EVENTS // workers,
+        spool=open_spool(index, workers),
     )
+    for reason in _DROP_REASONS:  # série nasce em zero: ``increase()`` vê a 1ª perda
+        _count_dropped(reason, 0)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -686,20 +952,20 @@ async def _amain() -> None:
     bind = settings.SYSLOG_BIND
     udp_port, tcp_port, tls_port = _port("UDP"), _port("TCP"), _port("TLS")
     if udp_port:
-        udp, _ = await loop.create_datagram_endpoint(
-            lambda: _UdpProtocol(receiver, udp_port), local_addr=(bind, udp_port),
-        )
+        sock = udp_socket(bind, udp_port, settings.SYSLOG_UDP_RCVBUF_BYTES, reuse_port=workers > 1)
+        receiver.udp_inode = os.fstat(sock.fileno()).st_ino
+        udp, _ = await loop.create_datagram_endpoint(lambda: _UdpProtocol(receiver, udp_port), sock=sock)
         logger.info("syslog: UDP em %s:%d", bind, udp_port)
     if tcp_port:
-        listeners.append(_listener(receiver, tcp_port, "tcp"))
+        listeners.append(_listener(receiver, tcp_port, "tcp", workers))
         logger.info("syslog: TCP em %s:%d", bind, tcp_port)
     if tls_port and settings.SYSLOG_TLS_CERT and settings.SYSLOG_TLS_KEY:
-        listeners.append(_listener(receiver, tls_port, "tls"))
+        listeners.append(_listener(receiver, tls_port, "tls", workers))
         logger.info("syslog: TLS em %s:%d (mTLS=%s)", bind, tls_port, bool(settings.SYSLOG_TLS_CA))
     elif tls_port:
         logger.info("syslog: sem SYSLOG_TLS_CERT/KEY — porta TLS NÃO aberta")
     for item in listeners:
-        item.start(bind)
+        item.start(bind, reuse_port=workers > 1)
     sources.log_ambiguous()
     logger.info("syslog: %d fonte(s) cadastrada(s); recarga a cada %ss", len(sources), settings.SYSLOG_SOURCE_REFRESH_S)
 
@@ -707,16 +973,22 @@ async def _amain() -> None:
         asyncio.create_task(receiver.run_flusher(stop)),
         asyncio.create_task(_refresh_sources(receiver, stop, settings.SYSLOG_SOURCE_REFRESH_S)),
     ]
-    heartbeat = asyncio.create_task(_heartbeat([*tasks, *(i.accept_task for i in listeners)]))
+    beat_path = _HEARTBEAT_FILE if workers == 1 else f"{_HEARTBEAT_FILE}-{index}"
+    heartbeat = asyncio.create_task(
+        _heartbeat([*tasks, *(i.accept_task for i in listeners)], receiver, beat_path)
+    )
     await stop.wait()
     heartbeat.cancel()
     logger.info("syslog: encerrando — drenando %d evento(s) em memória", receiver.pending())
+    receiver.publish_gauges()
     if udp is not None:
         udp.close()
     for item in listeners:
         await item.close()
     await asyncio.gather(*tasks, return_exceptions=True)
-    await receiver.flush()  # o que as conexões entregaram ao fechar
+    await receiver.drain()  # o que as conexões entregaram ao fechar
+    if receiver.spool is not None:
+        receiver.spool.close()
 
 
 def _init_observability() -> None:
@@ -729,11 +1001,62 @@ def _init_observability() -> None:
             logger.warning("syslog: init OTel %s falhou (segue sem)", label, exc_info=True)
 
 
-def main() -> None:
+def _run_worker(index: int, workers: int) -> None:
     logging.basicConfig(level=logging.INFO)
     _init_observability()
     logger.info("syslog: iniciando receptor")
-    asyncio.run(_amain())
+    try:
+        asyncio.run(_amain(index, workers))
+    finally:
+        # Filho do ``multiprocessing`` sai por ``os._exit``: sem isto o último
+        # intervalo de métricas (as perdas do encerramento) não é exportado.
+        from ..collectors import otel_common
+
+        otel_common.flush_and_shutdown()
+
+
+def _supervise(workers: int) -> None:
+    """Sobe um processo por fatia e encerra todos juntos. Um filho que morre
+    derruba o conjunto: a política de restart sobe tudo de novo, e o spool fica."""
+    ctx = multiprocessing.get_context("spawn")  # sem herdar laço, threads ou conexões
+    stopping: List[int] = []
+
+    def _stop(num: int, _frame: object) -> None:
+        stopping.append(num)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, _stop)
+    beats = [Path(f"{_HEARTBEAT_FILE}-{i}") for i in range(workers)]
+    for beat in beats:
+        beat.unlink(missing_ok=True)
+    children = [ctx.Process(target=_run_worker, args=(i, workers)) for i in range(workers)]
+    for child in children:
+        child.start()
+    while not stopping and all(c.is_alive() for c in children):
+        time.sleep(1)
+        # O healthcheck lê um arquivo só: bate apenas com TODOS os filhos vivos.
+        if all(b.exists() and time.time() - b.stat().st_mtime < 30 for b in beats):
+            _touch(_HEARTBEAT_FILE)
+    for child in children:
+        if child.is_alive():
+            child.terminate()
+    deadline = time.monotonic() + 25
+    for child in children:
+        child.join(max(0.0, deadline - time.monotonic()))
+        if child.is_alive():
+            child.kill()
+    if not stopping:
+        logger.critical("syslog: um processo do receptor morreu; encerrando todos")
+        sys.exit(1)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    workers = max(1, settings.SYSLOG_WORKERS)
+    if workers > 1:
+        _supervise(workers)
+    else:
+        _run_worker(0, 1)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -5,8 +5,8 @@
 # aberto, DLQ crescendo, coleta atrasada, evicção do dedupe e push recusado.
 # Os nomes de métrica são os do registry OTel (backend/app/collectors/
 # otel_metrics.py); o teste test_adr0018_onda1 falha se uma regra citar métrica
-# que não existe. Sem Alertmanager no stack, os alertas aparecem no Prometheus
-# (Alerts) e no Grafana; roteie para o seu pager pelo Alertmanager ou Grafana.
+# que não existe. O envio (e-mail, Telegram, Teams) é do Alertmanager deste stack:
+# ver "Receber os alertas" no README do diretório compose/observability.
 groups:
   - name: centralops-dataplane
     rules:
@@ -79,16 +79,21 @@ groups:
           runbook: https://docs.segark.com/centralops/runbooks/dlq-and-destination-delivery
 
       - alert: CentralOpsParkedBacklog
-        expr: sum(collector_parked_lag) > 0
+        # max por partição antes de somar: durante um rebalance o dono antigo e o
+        # novo exportam a mesma partição, e o sum direto contava em dobro.
+        expr: sum(max by (partition) (collector_parked_lag)) > 0
         for: 30m
         labels:
           severity: warning
         annotations:
-          summary: "Lotes estacionados há 30 min esperando um destino voltar"
+          summary: "Há lotes estacionados há 30 min sem o dreno zerar"
           description: >-
-            Um destino está fora do ar ou recusando há pelo menos 30 minutos e os
-            lotes dele esperam no tópico de estacionamento (nada se perdeu). Eles
-            saem sozinhos quando o destino volta; a tela do destino mostra quantos.
+            Um destino está fora, recusando ou mais lento que a chegada, e os lotes
+            dele esperam no tópico de estacionamento. Eles saem quando o destino
+            aceita, mas só enquanto durar a retenção do tópico (7 dias por padrão,
+            KAFKA_PARKED_RETENTION_MS): o que passar disso o Kafka apaga e se perde,
+            mesmo com o destino de pé. A tela do destino mostra quantos esperam;
+            confira se o número cai.
           runbook: https://docs.segark.com/centralops/runbooks/destination-down
 
       - alert: CentralOpsParkedNearRetention
@@ -97,11 +102,13 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Lote estacionado há mais de 5 dias — perto da retenção do tópico"
+          summary: "Vai perder eventos: lote estacionado há mais de 5 dias"
           description: >-
             O tópico de estacionamento guarda lotes por 7 dias (KAFKA_PARKED_RETENTION_MS).
-            Passado isso, o Kafka apaga o lote e os eventos se perdem. Recupere o
-            destino ou aumente a retenção do tópico antes disso.
+            Em cerca de 2 dias o Kafka começa a apagar os mais antigos e os eventos se
+            perdem. Recupere o destino, aumente a vazão do dreno
+            (KAFKA_PARKED_INFLIGHT_PER_PARTITION, KAFKA_PARKED_COALESCE_MAX_EVENTS) ou
+            aumente a retenção do tópico antes disso.
           runbook: https://docs.segark.com/centralops/runbooks/destination-down
 
   - name: centralops-push
@@ -147,13 +154,41 @@ groups:
 
   - name: centralops-collection
     rules:
+      # Atraso sozinho não é defeito: o watermark de um fluxo QUIETO (sem evento
+      # novo na fonte) também envelhece, e sem a segunda condição o alerta vivia
+      # aceso em dezenas de fluxos saudáveis. Só conta quando os ciclos dizem que
+      # há trabalho ficando para trás.
       - alert: CentralOpsCollectionLagHigh
-        expr: max by (integration_id, stream) (collector_watermark_lag_seconds) > 3600
+        expr: |
+          (max by (integration_id, stream) (collector_watermark_lag_seconds) > 3600)
+          and on (integration_id, stream)
+          (sum by (integration_id, stream) (increase(collector_cycles_total{outcome=~"capped|stalled|error"}[1h])) > 0)
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "Coleta atrasada mais de 1 h ({{ $labels.integration_id }}/{{ $labels.stream }})"
+          description: >-
+            O fluxo está atrás e os ciclos da última hora bateram no teto,
+            não avançaram ou falharam.
+          runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+      # O pior caso não aparece no alerta de atraso: um fluxo em que TODO ciclo
+      # falha não grava watermark, então não tem série de atraso.
+      - alert: CentralOpsCollectionStopped
+        expr: |
+          (sum by (integration_id, stream) (increase(collector_cycles_total{outcome=~"error|stalled"}[1h])) > 2)
+          unless on (integration_id, stream)
+          (sum by (integration_id, stream) (increase(collector_cycles_total{outcome=~"ok|capped"}[1h])) > 0)
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Coleta parada: nenhum ciclo deu certo em 1 h ({{ $labels.integration_id }}/{{ $labels.stream }})"
+          description: >-
+            Todos os ciclos do fluxo falharam na última hora e nada novo entra.
+            Veja o último erro da integração ANTES de zerar o coletor: zerar
+            recomeça de um ponto recente e pula o que ficou sem ler.
           runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
 
       - alert: CentralOpsDedupeEvicting
@@ -168,3 +203,44 @@ groups:
             podem sumir. O Redis guarda só estado de controle (o dedupe por evento
             saiu no ADR-0018 Onda 5): aumente a memória dele.
           runbook: https://docs.segark.com/centralops/runbooks/redis-capacity
+
+  - name: centralops-syslog
+    rules:
+      - alert: CentralOpsSyslogDroppingEvents
+        expr: sum by (reason) (increase(collector_syslog_dropped_total[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "O receptor syslog está perdendo eventos ({{ $labels.reason }})"
+          description: >-
+            queue_full/spool_full: broker fora ou lento e sem espaço (aumente o spool
+            ou recupere o broker). kernel: rajada UDP maior que o buffer ou a CPU
+            (suba net.core.rmem_max, CPU ou réplicas). Evento UDP descartado não volta.
+          runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+      - alert: CentralOpsSyslogSpoolFilling
+        expr: max(collector_syslog_spool_used_ratio) > 0.7
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Spool do receptor syslog acima de 70%"
+          description: >-
+            Os eventos estão se acumulando em disco: o broker está fora ou a entrada
+            é maior que a gravação. Cheio, o UDP descarta e o TCP para de ler.
+          runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+      # Compara com o último dia: instalação sem receptor não dispara.
+      - alert: CentralOpsSyslogReceiverSilent
+        expr: >-
+          sum(count_over_time(collector_syslog_heartbeat_timestamp_seconds[1d]))
+          unless sum(count_over_time(collector_syslog_heartbeat_timestamp_seconds[5m]))
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "O receptor syslog parou de dar sinal de vida"
+          description: >-
+            Nenhum processo do receptor publicou o batimento nos últimos minutos:
+            caiu, travou ou não consegue exportar métricas. Confira o container.
+          runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog

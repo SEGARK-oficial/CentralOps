@@ -270,9 +270,11 @@ class Settings(BaseSettings):
     # = o default do broker (Kafka/Redpanda). O produtor faz split por tamanho p/
     # nunca emitir um registro com 2+ eventos acima disto. Um ÚNICO evento maior que
     # o teto vai p/ a DLQ do destino (error_kind=size) e o ciclo de coleta segue —
-    # ver kafka_transport._divert_oversized_to_dlq. A compressão NÃO o salva: o
-    # aiokafka mede o tamanho ANTES de comprimir. Para eventos maiores, suba ESTE
-    # valor E o limite do broker JUNTOS.
+    # ver kafka_transport._divert_oversized_to_dlq. A compressão do PRODUTOR não o
+    # salva: o aiokafka mede o tamanho ANTES de comprimir. Na coleta (tópico raw) o
+    # evento grande vai comprimido dentro do registro, e só o que nem assim couber
+    # cai na DLQ (dataplane/raw.py). Para eventos maiores, suba ESTE valor E o
+    # limite do broker JUNTOS.
     KAFKA_MAX_REQUEST_BYTES: int = 1024 * 1024  # 1 MiB (== broker max.message.bytes)
     # Compressão do produtor — encolhe o tamanho no fio (evento JSON comprime ~5-10×),
     # a maior alavanca contra MessageSizeTooLarge. "gzip" é zero-dependência (zlib da
@@ -389,10 +391,20 @@ class Settings(BaseSettings):
     KAFKA_PARKED_RETENTION_MS: int = 7 * 24 * 3600 * 1000
     KAFKA_PARKED_GROUP: str = "centralops-parked"
     KAFKA_PARKED_HOLD_SECONDS: float = 30.0
-    # Partições do estacionamento drenadas ao mesmo tempo (um lote em voo por
-    # partição). Um destino lento ou com muito atraso não segura a volta dos
-    # outros enquanto houver vaga.
+    # Partições do estacionamento drenadas ao mesmo tempo. Um destino lento ou
+    # com muito atraso não segura a volta dos outros enquanto houver vaga.
     KAFKA_PARKED_MAX_INFLIGHT: int = 8
+    # Dreno de destino que cobra por REQUISIÇÃO: registros do mesmo destino e
+    # org saem juntos (até MAX_EVENTS/MAX_BYTES) e até
+    # INFLIGHT_PER_PARTITION entregas ficam em voo por partição — ou seja, por
+    # destino. Antes, um registro em voo por destino: a 1,6 s por requisição o
+    # dreno não passava de ~54 mil registros/dia. Os padrões dos tetos são os do
+    # ``delivery.batch`` do destino (500 eventos, 1 MiB). MAX_EVENTS=1 e
+    # INFLIGHT_PER_PARTITION=1 voltam ao comportamento anterior. Destino com
+    # entrega em ordem ignora os três.
+    KAFKA_PARKED_INFLIGHT_PER_PARTITION: int = 4
+    KAFKA_PARKED_COALESCE_MAX_EVENTS: int = 500
+    KAFKA_PARKED_COALESCE_MAX_BYTES: int = 1024 * 1024
     # Teto de tentativas do DRENADOR para um lote estacionado cuja entrega
     # LEVANTA (desfecho ``retry``). Sem teto, um lote que sempre levanta era
     # re-tentado para sempre e prendia a partição dele — e todo destino que
@@ -998,9 +1010,19 @@ class Settings(BaseSettings):
     SYSLOG_FLUSH_MS: int = 250
     SYSLOG_MAX_LINE_BYTES: int = 64 * 1024
     # Conexões simultâneas, por porta e por IP de origem. Cada conexão TLS custa ~0,4 MB
-    # no pico: 300 cabem nos 256 MB do contêiner; para subir, aumente a memória junto.
+    # no pico: 300 cabem nos 512 MB do contêiner; para subir, aumente a memória junto.
     SYSLOG_MAX_CONNECTIONS: int = 300
     SYSLOG_MAX_CONNECTIONS_PER_IP: int = 100
+    # Fila em memória: teto do JSON dos eventos (o processo gasta um pouco mais) e de itens.
+    SYSLOG_QUEUE_MAX_BYTES: int = 32 * 1024 * 1024
+    SYSLOG_QUEUE_MAX_EVENTS: int = 50_000
+    # Spool em disco para broker fora ou rajada. Dir vazio ou teto 0 = só memória.
+    SYSLOG_SPOOL_DIR: str = "/var/lib/centralops/syslog-spool"
+    SYSLOG_SPOOL_MAX_BYTES: int = 1024 * 1024 * 1024
+    # SO_RCVBUF do UDP; o kernel limita por net.core.rmem_max. 0 = não mexe.
+    SYSLOG_UDP_RCVBUF_BYTES: int = 8 * 1024 * 1024
+    # Processos com SO_REUSEPORT; os tetos acima são do conjunto.
+    SYSLOG_WORKERS: int = 1
 
     @field_validator("OCSF_DEFAULT_ENFORCEMENT")
     @classmethod

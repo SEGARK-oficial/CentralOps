@@ -1,0 +1,44 @@
+# Agente de borda: recebe syslog, guarda em disco e envia ao CentralOps por HTTPS.
+# A conexão é sempre de dentro para fora; nada aqui escuta para o CentralOps.
+
+receivers:
+  centralops_syslog:
+    udp:
+      endpoint: 0.0.0.0:514
+      sockets: 2                      # SO_REUSEPORT; ajuda quando há várias fontes
+      receive_buffer_bytes: 8388608   # o log da subida mostra o que o kernel deu
+    tcp:                              # opções do tcp_log do OpenTelemetry
+      listen_address: 0.0.0.0:514
+      # tls:
+      #   cert_file: /etc/centralops-agent/syslog.crt
+      #   key_file: /etc/centralops-agent/syslog.key
+    batch:
+      max_events: 5000
+      flush_interval: 1s              # também é o que se perde num kill -9
+
+exporters:
+  centralops:
+    endpoint: ${env:CENTRALOPS_INGEST_URL}   # https://<host>/api/ingest/<stream>
+    token_env: CENTRALOPS_INGEST_TOKEN       # o NOME da variável, nunca o valor
+    # token_file: /run/secrets/centralops-token   # relido a cada envio
+    # proxy_url: http://proxy.example.com:3128
+    # tls: { ca_file: /etc/centralops-agent/ca.pem }
+    queue:
+      storage: file_storage
+      max_bytes: 1073741824           # lotes comprimidos; cheia, bloqueia a recepção
+
+extensions:
+  file_storage:
+    directory: /var/lib/centralops-agent
+    fsync: true                       # sem isto, lote já gravado some na queda de energia
+
+service:
+  extensions: [file_storage]
+  pipelines:
+    logs:
+      receivers: [centralops_syslog]
+      exporters: [centralops]
+  telemetry:
+    metrics:
+      readers:
+        - pull: { exporter: { prometheus: { host: 127.0.0.1, port: 8888 } } }

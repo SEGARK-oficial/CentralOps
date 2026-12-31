@@ -160,7 +160,32 @@ services:
       retries: 5
       start_period: 15s
 
+  # Entrega os alertas. O alertmanager.yml de fábrica NÃO notifica ninguém: escolha
+  # o canal seguindo "Receber os alertas" no README.
+  alertmanager:
+    image: 'prom/alertmanager:v0.35.1'
+    container_name: alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      # Instância única: sem a porta de gossip do cluster.
+      - '--cluster.listen-address='
+    ports:
+      # Só local: a API silencia alerta sem autenticação.
+      - '127.0.0.1:9093:9093'
+    volumes:
+      - './alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro'
+      - './secrets:/etc/alertmanager/secrets:ro'
+      - 'alertmanagerdata:/alertmanager'
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q --spider http://localhost:9093/-/healthy || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
 volumes:
+  alertmanagerdata: null
   grafanadata: null
   lokidata: null
   prometheusdata: null

@@ -19,6 +19,7 @@ push não têm ordem a preservar.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import random
@@ -32,10 +33,22 @@ from ...core.config import settings
 logger = logging.getLogger(__name__)
 
 _RAW_VERSION = 1
+#: Registro com os eventos comprimidos (``events_z``), usado só quando um evento
+#: sozinho não cabe no teto. Versão própria para o registro comum continuar legível
+#: por um processor da versão anterior durante a troca.
+_RAW_VERSION_COMPRESSED = 2
+#: Teto do evento descomprimido. Vale dos dois lados: quem grava recusa acima
+#: dele, e quem lê para de inflar nele.
+_MAX_INFLATED_BYTES = 32 * 1024 * 1024
 
 
 class OversizedRawEventError(ValueError):
-    """Um ÚNICO evento não cabe num registro do tópico raw (teto do broker)."""
+    """Um ÚNICO evento não cabe num registro do tópico raw (teto do broker), nem
+    comprimido. ``event`` é o culpado, para o chamador tirá-lo do lote."""
+
+    def __init__(self, message: str, event: Optional[Mapping[str, Any]] = None) -> None:
+        super().__init__(message)
+        self.event = event
 
 
 def raw_topic() -> str:
@@ -85,6 +98,10 @@ def encode_raw(
         # Lote de backfill (ADR-0018 Onda 3d): o processor não grava o batimento
         # da ausência com ele — o evento é passado, não a fonte viva agora.
         doc["historical"] = True
+    return _dumps(doc)
+
+
+def _dumps(doc: Any) -> bytes:
     return json.dumps(
         doc,
         separators=(",", ":"),
@@ -93,11 +110,45 @@ def encode_raw(
     ).encode("utf-8")
 
 
+def _compress_record(value: bytes) -> Optional[bytes]:
+    """O mesmo registro com ``events`` comprimido em ``events_z``.
+
+    Existe porque a compressão do produtor não ajuda aqui: o aiokafka mede o
+    registro ANTES de comprimir. ``None`` quando o evento passa do teto
+    descomprimido.
+    """
+    doc = json.loads(value)
+    raw = _dumps(doc.pop("events"))
+    if len(raw) > _MAX_INFLATED_BYTES:
+        return None
+    doc["v"] = _RAW_VERSION_COMPRESSED
+    doc["events_z"] = base64.b64encode(zlib.compress(raw)).decode("ascii")
+    return _dumps(doc)
+
+
+def _inflate_events(packed: Any) -> Any:
+    if not isinstance(packed, str):
+        raise ValueError("registro raw comprimido sem events_z")
+    inflater = zlib.decompressobj()
+    try:
+        # +1: no teto exato o zlib devolveria tudo sem marcar o fim do fluxo.
+        raw = inflater.decompress(
+            base64.b64decode(packed, validate=True), _MAX_INFLATED_BYTES + 1
+        )
+    except zlib.error as exc:
+        raise ValueError("registro raw comprimido ilegível") from exc
+    if not inflater.eof:
+        raise ValueError("registro raw comprimido truncado ou acima do teto")
+    return json.loads(raw)
+
+
 def decode_raw(value: bytes) -> Dict[str, Any]:
     """Valida o essencial; levanta ``ValueError`` em registro malformado."""
     doc = json.loads(value)
     if not isinstance(doc, dict):
         raise ValueError("registro raw não é um objeto")
+    if doc.get("v") == _RAW_VERSION_COMPRESSED:
+        doc["events"] = _inflate_events(doc.pop("events_z", None))
     iid = doc.get("integration_id")
     stream = doc.get("stream")
     events = doc.get("events")
@@ -178,8 +229,8 @@ def produce_raw(
 
     Devolve quantos eventos foram gravados. Levanta em falha do broker — o
     chamador responde 503 e a borda re-tenta; nada foi confirmado. Um evento
-    sozinho maior que o teto levanta :class:`OversizedRawEventError` ANTES de
-    gravar qualquer coisa do lote (o endpoint já recusa evento > 1 MiB no parse).
+    sozinho maior que o teto vai comprimido; se nem assim couber, levanta
+    :class:`OversizedRawEventError` ANTES de gravar qualquer coisa do lote.
     ``ids`` (opcional) são os ids de dedupe, um por evento. ``historical`` marca
     o lote de um backfill.
     """
@@ -213,10 +264,15 @@ def produce_raw(
             integration_id, stream, evs, limit, received_at, sids, historical
         ):
             if len(sub) == 1 and _exceeds_request_limit(value, key):
-                raise OversizedRawEventError(
-                    f"evento de {len(value)} bytes excede KAFKA_MAX_REQUEST_BYTES "
-                    f"(integration={integration_id} stream={stream})"
-                )
+                size = len(value)
+                packed = _compress_record(value)
+                if packed is None or _exceeds_request_limit(packed, key):
+                    raise OversizedRawEventError(
+                        f"evento de {size} bytes excede KAFKA_MAX_REQUEST_BYTES mesmo "
+                        f"comprimido (integration={integration_id} stream={stream})",
+                        event=sub[0],
+                    )
+                value = packed
             planned.append((key, value, shard))
     _produce_shards(planned, base)
     return len(events)

@@ -994,6 +994,10 @@ class OffsetTracker:
         self._high.pop(tp, None)
         self._committed.pop(tp, None)
 
+    def pending(self, tp: Any) -> set:
+        """Offsets iniciados e ainda não concluídos."""
+        return set(self._open.get(tp, ()))
+
     def commit_point(self, tp: Any) -> Optional[int]:
         """Próximo offset a commitar, ou None se não avançou."""
         if tp not in self._high:

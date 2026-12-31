@@ -101,7 +101,8 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
   // Tab entra/sai do grid em UMA parada, e as setas movem o foco por dentro.
   const [focusedDate, setFocusedDate] = useState<Date>(() => value?.from ?? new Date())
   const dayButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
-  const dayGridRef = useRef<HTMLDivElement>(null)
+  // A tecla acabou de trocar o mês: o efeito de foco precisa agir.
+  const refocusDayRef = useRef(false)
 
   const normalizedValue = value ?? { from: null, to: null }
   const triggerId = id || `drp-${generatedId.replace(/:/g, "")}`
@@ -156,11 +157,13 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
 
   // Depois de uma navegação de mês disparada pelas SETAS (não pelos botões
   // ‹ ›), o grid é outro (novo mês) e o botão do dia focado é um nó NOVO —
-  // precisa focar de novo. Só faz isso se o foco já estava dentro do grid
-  // (senão roubaria foco de um clique nos botões ‹ ›/quick range).
+  // precisa focar de novo. Quem diz que foi pelas setas é o handler: perguntar
+  // aqui se o foco está no grid não serve, porque o botão focado pode ter saído
+  // do DOM com o mês antigo, e o foco já caiu no body. Clique nos botões ‹ › e
+  // nos atalhos não marca a flag, então não perde o foco.
   useEffect(() => {
-    if (!isOpen) return
-    if (!dayGridRef.current?.contains(document.activeElement)) return
+    if (!refocusDayRef.current) return
+    refocusDayRef.current = false
     dayButtonRefs.current.get(dayStamp(focusedDate))?.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentMonth])
@@ -329,6 +332,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
       // mês, que desmonta/remonta os botões).
       dayButtonRefs.current.get(dayStamp(next))?.focus()
     } else {
+      refocusDayRef.current = true
       setCurrentMonth(new Date(next.getFullYear(), next.getMonth(), 1))
     }
   }
@@ -508,7 +512,6 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                   tabIndex=0) e as setas navegam por dentro via handleGridKeyDown. */}
               {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus */}
               <div
-                ref={dayGridRef}
                 role="grid"
                 aria-label={`${monthNames[currentMonth.getMonth()]} ${currentMonth.getFullYear()}`}
                 onKeyDown={handleGridKeyDown}

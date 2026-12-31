@@ -229,6 +229,12 @@ INGEST_ACCEPTED = _instrument("collector_ingest_accepted_total")
 # Eventos rejeitados no parse (NDJSON malformado / não-objeto / acima do teto por-evento).
 INGEST_MALFORMED = _instrument("collector_ingest_malformed_total")
 SYSLOG_RECEIVED = _instrument("collector_syslog_received_total")
+SYSLOG_DROPPED = _instrument("collector_syslog_dropped_total")
+SYSLOG_SOURCE_EVENTS = _instrument("collector_syslog_source_events_total")
+SYSLOG_QUEUE_EVENTS = _instrument("collector_syslog_queue_events")
+SYSLOG_QUEUE_BYTES = _instrument("collector_syslog_queue_bytes")
+SYSLOG_SPOOL_USED_RATIO = _instrument("collector_syslog_spool_used_ratio")
+SYSLOG_HEARTBEAT = _instrument("collector_syslog_heartbeat_timestamp_seconds")
 # Data-plane Kafka.
 DATAPLANE_PRODUCED = _instrument("collector_dataplane_produced_total")
 DATAPLANE_PRODUCE_LATENCY = _instrument("collector_dataplane_produce_latency_seconds")
