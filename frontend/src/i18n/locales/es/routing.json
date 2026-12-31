@@ -156,7 +156,8 @@
       "explanation": "Cada fila conserva el evento tal como llegó, con la integración, el stream y el tipo de error. Corrija la causa antes de reprocesar.",
       "empty": "No hay eventos detenidos en el procesamiento.",
       "reprocessAllDescription": "¿Reprocesar los {{count}} eventos? Vuelven al tópico raw y se procesan de nuevo.",
-      "reprocessEntryDescription": "¿Reprocesar solo el evento {{eventId}}? Vuelve al tópico raw."
+      "reprocessEntryDescription": "¿Reprocesar solo el evento {{eventId}}? Vuelve al tópico raw.",
+      "listTitle": "Cola de reprocesamiento"
     },
     "backToDestinations": "Destinos",
     "idLabel": "ID {{id}}",
@@ -231,7 +232,14 @@
       "reprocessEntryTitle": "Reprocesar evento",
       "reprocessEntryDescription": "¿Reprocesar solo el evento {{eventId}}? Se volverá a encolar para su entrega.",
       "noPayload": "(sin payload)",
-      "onlyRejections": "Aquí quedan solo los eventos que el destino rechazó de forma definitiva (formato, tamaño, permiso). Un destino caído no envía nada aquí: los lotes esperan en el estacionamiento y salen solos cuando vuelve."
+      "onlyRejections": "Aquí quedan solo los eventos que el destino rechazó de forma definitiva (formato, tamaño, permiso). Un destino caído no envía nada aquí: los lotes esperan en el estacionamiento y salen solos cuando vuelve.",
+      "loadError": "No se pudo cargar la lista.",
+      "loading": "Cargando eventos",
+      "staleTitle": "Lista desactualizada",
+      "staleMessage": "La actualización falló. Datos de {{when}}. {{detail}}",
+      "showing": "Mostrando {{shown}} de {{count}}, del más reciente al más antiguo.",
+      "loadMore": "Cargar más",
+      "reprocessedLabel": "reprocesado"
     },
     "tap": {
       "title": "Data-tap en vivo (eventos recientes, redactado)",

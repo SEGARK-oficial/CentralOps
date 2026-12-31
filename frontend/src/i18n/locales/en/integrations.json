@@ -405,7 +405,10 @@
       "defaultStream": "Default stream",
       "rules": "Rules",
       "enabled": "enabled",
-      "disabled": "disabled"
+      "disabled": "disabled",
+      "state": "State",
+      "actions": "Actions",
+      "timezone": "time zone {{tz}}"
     },
     "form": {
       "name": "Name",
@@ -428,12 +431,26 @@
       "removeRule": "Remove",
       "create": "Register source",
       "created": "Source {{name}} registered. The receiver picks it up within 15 s.",
-      "createError": "Failed to register the source.",
       "deleteConfirm": "Remove source {{name}}? Messages from that origin will be dropped.",
       "deleteError": "Failed to remove the source.",
       "nameRequiredError": "Enter a name for the source.",
       "cidrInvalidError": "Enter a valid source CIDR (e.g.: 10.0.5.0/24).",
-      "defaultStreamRequiredError": "Select the default stream."
+      "defaultStreamRequiredError": "Select the default stream.",
+      "newTitle": "New source",
+      "editTitle": "Edit source {{name}}",
+      "editAria": "Edit source {{name}}",
+      "deleteAria": "Remove source {{name}}",
+      "deleteTitle": "Remove source",
+      "deleteAction": "Remove source",
+      "deleted": "Source {{name}} removed.",
+      "save": "Save changes",
+      "updated": "Source {{name}} updated. The receiver applies it within 15 s.",
+      "saveError": "Could not save the source.",
+      "timezoneInvalidError": "Invalid time zone. Use an IANA name, such as America/Sao_Paulo.",
+      "clientCertKeep": "The certificate for {{subject}} is already set. Leave empty to keep it or paste another to replace it.",
+      "ruleWhenAria": "Rule {{n}} condition",
+      "ruleStreamAria": "Rule {{n}} stream",
+      "removeRuleAria": "Remove rule {{n}}"
     },
     "test": {
       "title": "Test a line",
@@ -446,7 +463,8 @@
       "host": "Host",
       "app": "App"
     },
-    "docs": "How to set up the receiver (ports, TLS, mTLS)"
+    "docs": "How to set up the receiver (ports, TLS, mTLS)",
+    "loading": "Loading sources"
   },
   "partnerTenants": {
     "title": "Sophos tenants",

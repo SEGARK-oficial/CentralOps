@@ -412,6 +412,58 @@ describe("DestinationDetailPage — DLQ reprocess", () => {
   })
 })
 
+describe("DestinationDetailPage — o que a lista da DLQ afirma", () => {
+  const entry = (id: string, error_kind = "processing_failed") => ({
+    id, event_id: `evt-${id}`, error_kind, error_detail: null, payload: null, organization_id: 1, created_at: "2026-01-01T00:00:00Z",
+  })
+  const EMPTY = "Nenhum evento parado no processamento."
+
+  it("carregando e falha não viram 'nenhum evento'", async () => {
+    let fail!: (e: Error) => void
+    mockedApi.getDestinationDlq.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    renderPage("__raw__")
+    expect(await screen.findByRole("status", { name: "Carregando eventos" })).toBeInTheDocument()
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument()
+
+    fail(new Error("Banco indisponível"))
+    expect(await screen.findByText("Banco indisponível")).toBeInTheDocument()
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument()
+
+    mockedApi.getDestinationDlq.mockResolvedValue({ destination_id: "__raw__", total: 0, by_error_kind: {}, entries: [] })
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+    expect(await screen.findByText(EMPTY)).toBeInTheDocument()
+  })
+
+  it("atualização que falha mantém a última lista e avisa", async () => {
+    mockedApi.getDestinationDlq.mockResolvedValueOnce({ destination_id: "__raw__", total: 1, by_error_kind: { processing_failed: 1 }, entries: [entry("a")] })
+    renderPage("__raw__")
+    await screen.findByText("evt-a")
+    mockedApi.getDestinationDlq.mockRejectedValueOnce(new Error("Banco indisponível"))
+    fireEvent.click(screen.getByRole("button", { name: "Atualizar" }))
+    expect(await screen.findByText("Lista desatualizada")).toBeInTheDocument()
+    expect(screen.getByText("evt-a")).toBeInTheDocument()
+  })
+
+  it("diz quantos mostra e carrega o resto sem repetir linha", async () => {
+    mockedApi.getDestinationDlq.mockResolvedValueOnce({ destination_id: "__raw__", total: 3, by_error_kind: { processing_failed: 3 }, entries: [entry("a"), entry("b")] })
+    renderPage("__raw__")
+    expect(await screen.findByText(/Mostrando 2 de 3/)).toBeInTheDocument()
+    mockedApi.getDestinationDlq.mockResolvedValueOnce({ destination_id: "__raw__", total: 3, by_error_kind: { processing_failed: 3 }, entries: [entry("b"), entry("c")] })
+    fireEvent.click(screen.getByTestId("btn-dlq-more"))
+    await screen.findByText("evt-c")
+    expect(mockedApi.getDestinationDlq).toHaveBeenLastCalledWith("__raw__", { limit: 50, offset: 2 })
+    expect(screen.getAllByText("evt-b")).toHaveLength(1)
+    expect(screen.queryByTestId("btn-dlq-more")).not.toBeInTheDocument()
+  })
+
+  it("não aninha botão dentro de botão", async () => {
+    mockedApi.getDestinationDlq.mockResolvedValue({ destination_id: "__raw__", total: 1, by_error_kind: { processing_failed: 1 }, entries: [entry("a")] })
+    renderPage("__raw__")
+    await screen.findByText("evt-a")
+    expect(document.querySelector("button button")).toBeNull()
+  })
+})
+
 describe("DestinationDetailPage — aba Credencial", () => {
   it("aba Credencial é visível quando has_secret=true", async () => {
     renderPage()

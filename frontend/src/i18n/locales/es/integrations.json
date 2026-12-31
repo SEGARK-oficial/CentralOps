@@ -405,7 +405,10 @@
       "defaultStream": "Stream por defecto",
       "rules": "Reglas",
       "enabled": "activa",
-      "disabled": "inactiva"
+      "disabled": "inactiva",
+      "state": "Estado",
+      "actions": "Acciones",
+      "timezone": "zona horaria {{tz}}"
     },
     "form": {
       "name": "Nombre",
@@ -428,12 +431,26 @@
       "removeRule": "Quitar",
       "create": "Registrar fuente",
       "created": "Fuente {{name}} registrada. El receptor la ve en hasta 15 s.",
-      "createError": "Error al registrar la fuente.",
       "deleteConfirm": "¿Quitar la fuente {{name}}? Los mensajes de ese origen pasarán a descartarse.",
       "deleteError": "Error al quitar la fuente.",
       "nameRequiredError": "Indica un nombre para la fuente.",
       "cidrInvalidError": "Indica un CIDR de origen válido (ej.: 10.0.5.0/24).",
-      "defaultStreamRequiredError": "Selecciona el stream por defecto."
+      "defaultStreamRequiredError": "Selecciona el stream por defecto.",
+      "newTitle": "Nueva fuente",
+      "editTitle": "Editar la fuente {{name}}",
+      "editAria": "Editar la fuente {{name}}",
+      "deleteAria": "Quitar la fuente {{name}}",
+      "deleteTitle": "Quitar fuente",
+      "deleteAction": "Quitar fuente",
+      "deleted": "Fuente {{name}} eliminada.",
+      "save": "Guardar cambios",
+      "updated": "Fuente {{name}} actualizada. El receptor la aplica en hasta 15 s.",
+      "saveError": "No se pudo guardar la fuente.",
+      "timezoneInvalidError": "Zona horaria inválida. Use un nombre IANA, como America/Sao_Paulo.",
+      "clientCertKeep": "Ya existe el certificado de {{subject}}. Déjelo vacío para mantenerlo o pegue otro para cambiarlo.",
+      "ruleWhenAria": "Condición de la regla {{n}}",
+      "ruleStreamAria": "Stream de la regla {{n}}",
+      "removeRuleAria": "Quitar la regla {{n}}"
     },
     "test": {
       "title": "Probar una línea",
@@ -446,7 +463,8 @@
       "host": "Host",
       "app": "App"
     },
-    "docs": "Cómo configurar el receptor (puertos, TLS, mTLS)"
+    "docs": "Cómo configurar el receptor (puertos, TLS, mTLS)",
+    "loading": "Cargando las fuentes"
   },
   "partnerTenants": {
     "title": "Tenants de Sophos",

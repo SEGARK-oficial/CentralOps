@@ -112,6 +112,7 @@
       "integrations": "Integrations",
       "collectors": "Collectors",
       "destinations": "Destinations",
+      "rawDlq": "Unprocessed events",
       "routes": "Routes",
       "flow": "Data flow",
       "detections": "Detections",

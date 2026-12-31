@@ -123,7 +123,7 @@ export const PreprocessRow: React.FC<PreprocessRowProps> = ({
           >
             {PREPROCESS_OPS.map((o) => (
               <option key={o} value={o}>
-                {o}
+                {`${o}: ${t(`preprocessRow.ops.${o}`)}`}
               </option>
             ))}
           </select>

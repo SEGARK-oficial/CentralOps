@@ -9,18 +9,22 @@
  */
 import type React from "react"
 import { useCallback, useEffect, useState } from "react"
-import { PlusIcon, RadioIcon, Trash2Icon, FlaskConicalIcon } from "lucide-react"
+import { PencilIcon, PlusIcon, RadioIcon, Trash2Icon, FlaskConicalIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import * as api from "@/services/api"
 import type { SyslogClassifierRule, SyslogSource } from "@/services/api"
 import { Card } from "@/components/ui/Card/Card"
 import { Button } from "@/components/ui/Button/Button"
 import { Badge } from "@/components/ui/Badge/Badge"
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog/ConfirmDialog"
+import { ErrorState } from "@/components/ui/ErrorState"
 import { Input } from "@/components/ui/Input/Input"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { Select } from "@/components/ui/Select/Select"
 import { Textarea } from "@/components/ui/Textarea/Textarea"
+import { SkeletonCard } from "@/components/ui/Skeleton"
 import { useFirstInvalidFocus } from "@/hooks/useFirstInvalidFocus"
+import { formatDate } from "@/lib/intl"
 
 interface Props {
   integrationId: number
@@ -29,11 +33,27 @@ interface Props {
 
 const CIDR_RE = /^[0-9a-fA-F:.]+\/\d{1,3}$|^[0-9.]+$|^[0-9a-fA-F:]+$/
 
+// A `lib` do projeto ainda não declara `supportedValuesOf` (ES2022).
+const TIME_ZONES: string[] =
+  (Intl as { supportedValuesOf?: (key: "timeZone") => string[] }).supportedValuesOf?.("timeZone") ?? []
+
+/** Só barra o que o navegador garante não existir; quem decide é o servidor. */
+function isKnownTimeZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: name })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage = true }) => {
   const { t } = useTranslation("integrations")
   const [hidden, setHidden] = useState(false)
   const [streams, setStreams] = useState<string[]>([])
-  const [sources, setSources] = useState<SyslogSource[]>([])
+  // null = ainda sem resposta. "Nenhuma fonte" só se afirma com a lista em mãos.
+  const [sources, setSources] = useState<SyslogSource[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const errorId = "syslog-sources-error"
   // R2-8.3: o botão "Adicionar" já fica desabilitado enquanto o form é
   // inválido (guarda a prova via helper text sempre visível em cada campo —
@@ -43,7 +63,7 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
   // o caso defensivo de Enter disparar o submit nativo do form mesmo com o
   // botão desabilitado (alguns navegadores permitem).
   const { error, errorField, registerField, failField, failGeneral, clearError } = useFirstInvalidFocus<
-    "name" | "cidr" | "defaultStream"
+    "name" | "cidr" | "defaultStream" | "timezone"
   >()
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -55,22 +75,23 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
   const [clientCert, setClientCert] = useState("")
   const [timeZone, setTimeZone] = useState("")
   const [rules, setRules] = useState<SyslogClassifierRule[]>([])
-  const [creating, setCreating] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [editing, setEditing] = useState<SyslogSource | null>(null)
+  const [deleting, setDeleting] = useState<SyslogSource | null>(null)
+  const [removing, setRemoving] = useState(false)
 
   const [testLine, setTestLine] = useState("")
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<api.SyslogClassifyTest | null>(null)
 
   const reload = useCallback(async () => {
+    setLoadError(null)
     try {
       const list = await api.listSyslogSources(integrationId)
       setSources(Array.isArray(list) ? list : [])
     } catch (e) {
-      failGeneral(e instanceof Error ? e.message : t("syslog.loadError"))
+      setLoadError(e instanceof Error ? e.message : t("syslog.loadError"))
     }
-    // `failGeneral` vem de useFirstInvalidFocus com deps [] — identidade
-    // estável, sem risco de fechar sobre versão velha.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [integrationId, t])
 
   useEffect(() => {
@@ -98,7 +119,41 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
   const cidrValid = CIDR_RE.test(cidr.trim())
   const canCreate = name.trim().length > 0 && cidrValid && defaultStream.length > 0 && rules.every((r) => r.when.trim() && r.stream)
 
-  const handleCreate = useCallback(async () => {
+  const resetForm = useCallback(() => {
+    setEditing(null)
+    setName("")
+    setCidr("")
+    setPort("")
+    setTransport("any")
+    setDefaultStream(streams[0] ?? "")
+    setRules([])
+    setClientCert("")
+    setTimeZone("")
+  }, [streams])
+
+  const startEdit = (src: SyslogSource) => {
+    clearError()
+    setNotice(null)
+    setEditing(src)
+    setName(src.name)
+    setCidr(src.source_cidr)
+    setPort(src.listen_port ? String(src.listen_port) : "")
+    setTransport(src.transport)
+    setDefaultStream(src.default_stream)
+    setRules(src.classifier.rules)
+    setClientCert("")
+    setTimeZone(src.timezone ?? "")
+    document.getElementById("syslog-source-name")?.focus()
+  }
+
+  /** Sai da edição devolvendo o foco a quem a abriu. */
+  const endEdit = (src: SyslogSource) => {
+    resetForm()
+    clearError()
+    document.getElementById(`syslog-edit-${src.id}`)?.focus()
+  }
+
+  const handleSubmit = async () => {
     // Defensivo: o botão fica desabilitado enquanto `!canCreate`, mas o
     // submit NATIVO do form (Enter num campo de texto) pode disparar mesmo
     // assim em alguns navegadores — sem isto o clique silenciosamente não
@@ -117,50 +172,76 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
       document.getElementById("syslog-default-stream-select")?.focus()
       return
     }
+    const tz = timeZone.trim()
+    if (tz && !isKnownTimeZone(tz)) {
+      failField("timezone", t("syslog.form.timezoneInvalidError"))
+      return
+    }
     if (!canCreate) return
-    setCreating(true)
+    setSaving(true)
     clearError()
     setNotice(null)
-    try {
-      const created = await api.createSyslogSource({
-        integration_id: integrationId,
-        name: name.trim(),
-        source_cidr: cidr.trim(),
-        listen_port: port.trim() ? Number(port) : null,
-        transport,
-        default_stream: defaultStream,
-        classifier: rules.length ? { rules: rules.map((r) => ({ when: r.when.trim(), stream: r.stream })) } : undefined,
-        ...(transport === "tls" && clientCert.trim() ? { client_cert_pem: clientCert.trim() } : {}),
-        ...(timeZone.trim() ? { timezone: timeZone.trim() } : {}),
-      })
-      setSources((prev) => [...prev, created])
-      setName("")
-      setCidr("")
-      setPort("")
-      setRules([])
-      setClientCert("")
-      setTimeZone("")
-      setNotice(t("syslog.form.created", { name: created.name }))
-    } catch (e) {
-      failGeneral(e instanceof Error ? e.message : t("syslog.form.createError"))
-    } finally {
-      setCreating(false)
+    const cleanRules = rules.map((r) => ({ when: r.when.trim(), stream: r.stream }))
+    const base = {
+      name: name.trim(),
+      source_cidr: cidr.trim(),
+      listen_port: port.trim() ? Number(port) : null,
+      transport,
+      default_stream: defaultStream,
     }
-  }, [canCreate, integrationId, name, cidr, cidrValid, port, transport, defaultStream, rules, clientCert, timeZone, t, failField, failGeneral, clearError])
-
-  const handleDelete = useCallback(
-    async (src: SyslogSource) => {
-      if (typeof window !== "undefined" && !window.confirm(t("syslog.form.deleteConfirm", { name: src.name }))) return
-      clearError()
-      try {
-        await api.deleteSyslogSource(src.id)
-        setSources((prev) => prev.filter((s) => s.id !== src.id))
-      } catch (e) {
-        failGeneral(e instanceof Error ? e.message : t("syslog.form.deleteError"))
+    const cert = transport === "tls" ? clientCert.trim() : ""
+    try {
+      if (editing) {
+        // PATCH: vazio APAGA. O certificado não volta da API, então só vai quando
+        // foi trocado, ou para sair junto com o TLS, que é o que o exige.
+        const dropCert = !!editing.client_cert && transport !== "tls"
+        const updated = await api.updateSyslogSource(editing.id, {
+          ...base,
+          classifier: { rules: cleanRules },
+          timezone: tz,
+          ...(cert || dropCert ? { client_cert_pem: cert } : {}),
+        })
+        setSources((prev) => (prev ?? []).map((s) => (s.id === updated.id ? updated : s)))
+        endEdit(editing)
+        setNotice(t("syslog.form.updated", { name: updated.name }))
+      } else {
+        const created = await api.createSyslogSource({
+          integration_id: integrationId,
+          ...base,
+          classifier: rules.length ? { rules: cleanRules } : undefined,
+          ...(cert ? { client_cert_pem: cert } : {}),
+          ...(tz ? { timezone: tz } : {}),
+        })
+        setSources((prev) => [...(prev ?? []), created])
+        resetForm()
+        setNotice(t("syslog.form.created", { name: created.name }))
       }
-    },
-    [t, clearError, failGeneral],
-  )
+    } catch (e) {
+      const message = e instanceof Error ? e.message : t("syslog.form.saveError")
+      if ((e as { code?: string } | null)?.code === "syslog.invalid_timezone") failField("timezone", message)
+      else failGeneral(message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!deleting) return
+    clearError()
+    setNotice(null)
+    setRemoving(true)
+    try {
+      await api.deleteSyslogSource(deleting.id)
+      setSources((prev) => (prev ?? []).filter((s) => s.id !== deleting.id))
+      if (editing?.id === deleting.id) resetForm()
+      setNotice(t("syslog.form.deleted", { name: deleting.name }))
+    } catch (e) {
+      failGeneral(e instanceof Error ? e.message : t("syslog.form.deleteError"))
+    } finally {
+      setRemoving(false)
+      setDeleting(null)
+    }
+  }
 
   const handleTest = useCallback(async () => {
     if (!testLine.trim()) return
@@ -200,10 +281,17 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
         </div>
       </div>
 
-      {sources.length === 0 ? (
+      {loadError ? (
+        <ErrorState title={t("syslog.loadError")} message={loadError} onRetry={() => void reload()} headingLevel={4} />
+      ) : !sources ? (
+        <div role="status" aria-label={t("syslog.loading")}>
+          <SkeletonCard lines={2} />
+        </div>
+      ) : sources.length === 0 ? (
         <Notice variant="warning">{t("syslog.empty")}</Notice>
       ) : (
-        <div className="overflow-x-auto">
+        // `relative`: sem ele o `sr-only` do cabeçalho escapa da rolagem e alarga a página.
+        <div className="relative overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="text-left text-text-tertiary">
               <tr>
@@ -213,7 +301,8 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
                 <th className="py-1 pr-3">{t("syslog.col.transport")}</th>
                 <th className="py-1 pr-3">{t("syslog.col.defaultStream")}</th>
                 <th className="py-1 pr-3">{t("syslog.col.rules")}</th>
-                <th className="py-1 pr-3" />
+                <th className="py-1 pr-3">{t("syslog.col.state")}</th>
+                {canManage && <th className="py-1"><span className="sr-only">{t("syslog.col.actions")}</span></th>}
               </tr>
             </thead>
             <tbody>
@@ -221,7 +310,7 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
                 <tr key={s.id} className="border-t border-border" data-testid={`syslog-source-${s.id}`}>
                   <td className="py-1.5 pr-3 font-medium text-text">
                     {s.name}
-                    {s.timezone && <span className="block font-normal text-text-tertiary">{s.timezone}</span>}
+                    <span className="block font-normal text-text-tertiary">{t("syslog.col.timezone", { tz: s.timezone ?? "UTC" })}</span>
                   </td>
                   <td className="py-1.5 pr-3"><code>{s.source_cidr}</code></td>
                   <td className="py-1.5 pr-3">{s.listen_port ?? t("syslog.col.anyPort")}</td>
@@ -229,22 +318,27 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
                     <span className="uppercase">{s.transport === "any" ? t("syslog.col.anyPort") : s.transport}</span>
                     {s.client_cert && (
                       <span className="block text-text-tertiary">
-                        {t("syslog.col.clientCert", { subject: s.client_cert.subject, date: new Date(s.client_cert.expires_at).toLocaleDateString() })}
+                        {t("syslog.col.clientCert", { subject: s.client_cert.subject, date: formatDate(s.client_cert.expires_at) })}
                       </span>
                     )}
                   </td>
                   <td className="py-1.5 pr-3"><Badge variant="default" size="sm">{s.default_stream}</Badge></td>
                   <td className="py-1.5 pr-3">{s.classifier.rules.length}</td>
-                  <td className="py-1.5 text-right">
+                  <td className="py-1.5 pr-3">
                     <Badge variant={s.enabled ? "success" : "default"} size="sm">
                       {s.enabled ? t("syslog.col.enabled") : t("syslog.col.disabled")}
                     </Badge>
-                    {canManage && (
-                      <Button type="button" size="sm" variant="ghost" aria-label={t("syslog.form.removeRule")} onClick={() => void handleDelete(s)}>
+                  </td>
+                  {canManage && (
+                    <td className="whitespace-nowrap py-1.5 text-right">
+                      <Button id={`syslog-edit-${s.id}`} type="button" size="sm" variant="ghost" aria-label={t("syslog.form.editAria", { name: s.name })} onClick={() => startEdit(s)}>
+                        <PencilIcon size={14} />
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" aria-label={t("syslog.form.deleteAria", { name: s.name })} onClick={() => setDeleting(s)}>
                         <Trash2Icon size={14} />
                       </Button>
-                    )}
-                  </td>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -258,18 +352,21 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
           noValidate
           onSubmit={(e) => {
             e.preventDefault()
-            void handleCreate()
+            void handleSubmit()
           }}
         >
+          <h4 className="text-xs font-medium text-text-secondary">
+            {editing ? t("syslog.form.editTitle", { name: editing.name }) : t("syslog.form.newTitle")}
+          </h4>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
             <Input
+              id="syslog-source-name"
               ref={registerField("name")}
               label={t("syslog.form.name")}
               value={name}
               onChange={(e) => setName(e.target.value)}
               data-testid="syslog-name"
-              aria-invalid={errorField === "name" ? "true" : undefined}
-              aria-describedby={errorField === "name" ? errorId : undefined}
+              error={errorField === "name" ? error ?? undefined : undefined}
             />
             <Input
               ref={registerField("cidr")}
@@ -279,8 +376,7 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
               value={cidr}
               onChange={(e) => setCidr(e.target.value)}
               data-testid="syslog-cidr"
-              aria-invalid={errorField === "cidr" ? "true" : undefined}
-              aria-describedby={errorField === "cidr" ? errorId : undefined}
+              error={errorField === "cidr" ? error ?? undefined : undefined}
             />
             <Input label={t("syslog.form.port")} helperText={t("syslog.form.portHelper")} value={port} onChange={(e) => setPort(e.target.value)} inputMode="numeric" />
             <Select label={t("syslog.form.transport")} options={transportOptions} value={transport} onChange={(v) => setTransport(String(v) as SyslogSource["transport"])} />
@@ -299,17 +395,27 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
             label={t("syslog.form.timezone")}
             helperText={t("syslog.form.timezoneHelp")}
             placeholder="America/Sao_Paulo"
+            ref={registerField("timezone")}
+            list="syslog-timezones"
             value={timeZone}
             onChange={(e) => setTimeZone(e.target.value)}
             data-testid="syslog-timezone"
+            error={errorField === "timezone" ? error ?? undefined : undefined}
           />
+          <datalist id="syslog-timezones">
+            {TIME_ZONES.map((tz) => <option key={tz} value={tz} />)}
+          </datalist>
 
           {transport === "tls" && (
             <Textarea
               rows={4}
               className="font-mono"
               label={t("syslog.form.clientCert")}
-              helperText={t("syslog.form.clientCertHelp")}
+              helperText={
+                editing?.client_cert
+                  ? t("syslog.form.clientCertKeep", { subject: editing.client_cert.subject })
+                  : t("syslog.form.clientCertHelp")
+              }
               placeholder="-----BEGIN CERTIFICATE-----"
               value={clientCert}
               onChange={(e) => setClientCert(e.target.value)}
@@ -319,8 +425,8 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-text-secondary">{t("syslog.form.rulesTitle")}</span>
-              <Button type="button" size="sm" variant="outline" onClick={() => setRules((r) => [...r, { when: "", stream: defaultStream }])} data-testid="syslog-add-rule">
-                <PlusIcon size={14} /> {t("syslog.form.addRule")}
+              <Button type="button" size="sm" variant="outline" leftIcon={<PlusIcon size={14} />} onClick={() => setRules((r) => [...r, { when: "", stream: defaultStream }])} data-testid="syslog-add-rule">
+                {t("syslog.form.addRule")}
               </Button>
             </div>
             <p className="text-xs text-text-tertiary">{t("syslog.form.rulesHelp")}</p>
@@ -330,21 +436,26 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
                   placeholder={t("syslog.form.whenPlaceholder")}
                   value={r.when}
                   onChange={(e) => setRules((rs) => rs.map((x, j) => (j === i ? { ...x, when: e.target.value } : x)))}
-                  aria-label={`when-${i}`}
+                  aria-label={t("syslog.form.ruleWhenAria", { n: i + 1 })}
                 />
-                <Select options={streamOptions} value={r.stream} onChange={(v) => setRules((rs) => rs.map((x, j) => (j === i ? { ...x, stream: String(v) } : x)))} aria-label={`stream-${i}`} />
-                <Button type="button" size="sm" variant="ghost" onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))}>
+                <Select options={streamOptions} value={r.stream} onChange={(v) => setRules((rs) => rs.map((x, j) => (j === i ? { ...x, stream: String(v) } : x)))} aria-label={t("syslog.form.ruleStreamAria", { n: i + 1 })} />
+                <Button type="button" size="sm" variant="ghost" aria-label={t("syslog.form.removeRuleAria", { n: i + 1 })} onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))}>
                   {t("syslog.form.removeRule")}
                 </Button>
               </div>
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button type="submit" size="sm" loading={creating} disabled={!canCreate} data-testid="syslog-create">
-              <PlusIcon size={14} /> {t("syslog.form.create")}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" size="sm" leftIcon={editing ? undefined : <PlusIcon size={14} />} loading={saving} disabled={!canCreate} data-testid="syslog-create">
+              {editing ? t("syslog.form.save") : t("syslog.form.create")}
             </Button>
-            {notice && <span className="text-xs text-text-secondary">{notice}</span>}
+            {editing && (
+              <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => endEdit(editing)} data-testid="syslog-edit-cancel">
+                {t("common:actions.cancel")}
+              </Button>
+            )}
+            <span role="status" className="text-xs text-text-secondary">{notice}</span>
           </div>
         </form>
       )}
@@ -373,11 +484,23 @@ export const SyslogSourcesPanel: React.FC<Props> = ({ integrationId, canManage =
 
       {/* R2-8.3: antes era um <p> sem role/aria-live nenhum — erro de
           criar/excluir/testar sumia sem anúncio nenhum pro leitor de tela. */}
-      {error && (
+      {error && !errorField && (
         <p id={errorId} className="text-xs text-danger-600" role="alert" aria-live="assertive">
           {error}
         </p>
       )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        title={t("syslog.form.deleteTitle")}
+        description={t("syslog.form.deleteConfirm", { name: deleting?.name ?? "" })}
+        confirmLabel={t("syslog.form.deleteAction")}
+        confirmVariant="danger"
+        loading={removing}
+        onConfirm={handleDelete}
+        onClose={() => setDeleting(null)}
+        data-testid="syslog-delete-dialog"
+      />
     </Card>
   )
 }

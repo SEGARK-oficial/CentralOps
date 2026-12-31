@@ -405,7 +405,10 @@
       "defaultStream": "Stream padrão",
       "rules": "Regras",
       "enabled": "ativa",
-      "disabled": "inativa"
+      "disabled": "inativa",
+      "state": "Estado",
+      "actions": "Ações",
+      "timezone": "fuso {{tz}}"
     },
     "form": {
       "name": "Nome",
@@ -428,12 +431,26 @@
       "removeRule": "Remover",
       "create": "Cadastrar fonte",
       "created": "Fonte {{name}} cadastrada. O receptor a enxerga em até 15 s.",
-      "createError": "Falha ao cadastrar a fonte.",
       "deleteConfirm": "Remover a fonte {{name}}? Mensagens dessa origem passam a ser descartadas.",
       "deleteError": "Falha ao remover a fonte.",
       "nameRequiredError": "Informe um nome para a fonte.",
       "cidrInvalidError": "Informe um CIDR de origem válido (ex.: 10.0.5.0/24).",
-      "defaultStreamRequiredError": "Selecione o stream padrão."
+      "defaultStreamRequiredError": "Selecione o stream padrão.",
+      "newTitle": "Nova fonte",
+      "editTitle": "Editar a fonte {{name}}",
+      "editAria": "Editar a fonte {{name}}",
+      "deleteAria": "Remover a fonte {{name}}",
+      "deleteTitle": "Remover fonte",
+      "deleteAction": "Remover fonte",
+      "deleted": "Fonte {{name}} removida.",
+      "save": "Salvar alterações",
+      "updated": "Fonte {{name}} atualizada. O receptor aplica em até 15 s.",
+      "saveError": "Falha ao salvar a fonte.",
+      "timezoneInvalidError": "Fuso inválido. Use um nome IANA, como America/Sao_Paulo.",
+      "clientCertKeep": "Já existe o certificado de {{subject}}. Deixe vazio para mantê-lo ou cole outro para trocar.",
+      "ruleWhenAria": "Condição da regra {{n}}",
+      "ruleStreamAria": "Stream da regra {{n}}",
+      "removeRuleAria": "Remover a regra {{n}}"
     },
     "test": {
       "title": "Testar uma linha",
@@ -446,7 +463,8 @@
       "host": "Host",
       "app": "App"
     },
-    "docs": "Como configurar o receptor (portas, TLS, mTLS)"
+    "docs": "Como configurar o receptor (portas, TLS, mTLS)",
+    "loading": "Carregando as fontes"
   },
   "partnerTenants": {
     "title": "Tenants Sophos",
