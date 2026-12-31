@@ -1010,9 +1010,19 @@ class Settings(BaseSettings):
     SYSLOG_FLUSH_MS: int = 250
     SYSLOG_MAX_LINE_BYTES: int = 64 * 1024
     # Conexões simultâneas, por porta e por IP de origem. Cada conexão TLS custa ~0,4 MB
-    # no pico: 300 cabem nos 256 MB do contêiner; para subir, aumente a memória junto.
+    # no pico: 300 cabem nos 512 MB do contêiner; para subir, aumente a memória junto.
     SYSLOG_MAX_CONNECTIONS: int = 300
     SYSLOG_MAX_CONNECTIONS_PER_IP: int = 100
+    # Fila em memória: teto do JSON dos eventos (o processo gasta um pouco mais) e de itens.
+    SYSLOG_QUEUE_MAX_BYTES: int = 32 * 1024 * 1024
+    SYSLOG_QUEUE_MAX_EVENTS: int = 50_000
+    # Spool em disco para broker fora ou rajada. Dir vazio ou teto 0 = só memória.
+    SYSLOG_SPOOL_DIR: str = "/var/lib/centralops/syslog-spool"
+    SYSLOG_SPOOL_MAX_BYTES: int = 1024 * 1024 * 1024
+    # SO_RCVBUF do UDP; o kernel limita por net.core.rmem_max. 0 = não mexe.
+    SYSLOG_UDP_RCVBUF_BYTES: int = 8 * 1024 * 1024
+    # Processos com SO_REUSEPORT; os tetos acima são do conjunto.
+    SYSLOG_WORKERS: int = 1
 
     @field_validator("OCSF_DEFAULT_ENFORCEMENT")
     @classmethod

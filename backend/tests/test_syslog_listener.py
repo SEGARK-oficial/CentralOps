@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import os
 import socket
 import ssl
@@ -33,7 +34,10 @@ def _receiver(*entries):
 
 
 def _got(receiver):
-    return {key[0]: [e["msg"] for e in events] for key, events in receiver._queues.items()}
+    out: dict = {}
+    for rec in receiver._mem:
+        out.setdefault(rec.integration_id, []).append(json.loads(rec.payload)["msg"])
+    return out
 
 
 async def _until(check, timeout=5.0):
@@ -252,29 +256,33 @@ def test_forged_udp_origins_do_not_pile_up_in_memory():
 
 
 def test_shutdown_during_a_write_loses_nothing(monkeypatch):
-    """O lote saiu da fila e o broker ainda não confirmou quando chega o SIGTERM."""
+    """O lote está em voo e o broker ainda não confirmou quando chega o SIGTERM."""
     from backend.app.collectors.dataplane import raw
 
-    written, gate = [], asyncio.Event()
+    written, calls = [], []
 
-    async def _slow(_integration, _stream, events):
-        await gate.wait()
-        written.extend(e["msg"] for e in events)
-        return len(events)
+    async def _go():
+        gate, stop = asyncio.Event(), asyncio.Event()
 
-    monkeypatch.setattr(raw, "produce_raw_async", _slow)
-    r = _receiver(_entry(1), _entry(2, cidr="192.0.2.7/32"))
-    r.batch_max = 2
-    r.handle_line(MSG + b"de outro", peer_ip="192.0.2.7", port=514, transport="udp")
+        async def _slow(_integration, _stream, events, _ids=None):
+            calls.append(1)
+            await gate.wait()
+            written.extend(e["msg"] for e in events)
+            return len(events)
 
-    async def scenario(listener):
-        _, writer = await asyncio.open_connection("127.0.0.1", listener.bound_port)
-        writer.write(MSG + b"a\0")
-        await _until(lambda: r.pending() == 0 and r.stats["accepted"] == 2)
-        asyncio.get_running_loop().call_later(0.2, gate.set)
+        monkeypatch.setattr(raw, "produce_raw_async", _slow)
+        r = _receiver(_entry(1))
+        r.handle_line(MSG + b"em voo", peer_ip="127.0.0.1", port=514, transport="udp")
+        flusher = asyncio.create_task(r.run_flusher(stop))
+        await _until(lambda: calls)
+        r.handle_line(MSG + b"depois", peer_ip="127.0.0.1", port=514, transport="udp")
+        stop.set()
+        gate.set()
+        await flusher
+        assert r.pending() == 0
 
-    _run(r, scenario)
-    assert sorted(written) == ["a", "de outro"]
+    asyncio.run(_go())
+    assert written == ["em voo", "depois"]
 
 
 def test_cancelled_flush_puts_everything_back(monkeypatch):
@@ -324,12 +332,11 @@ def test_host_port_zero_turns_the_listener_off(monkeypatch, host_port, expected)
 
 def test_heartbeat_stops_when_an_internal_task_dies(monkeypatch, tmp_path):
     beat = tmp_path / "beat"
-    monkeypatch.setattr(srv, "_HEARTBEAT_FILE", str(beat))
 
     async def _go():
         alive = asyncio.create_task(asyncio.Event().wait())
         dying = asyncio.create_task(asyncio.sleep(0.1))
-        task = asyncio.create_task(srv._heartbeat([alive, dying], 0.02))
+        task = asyncio.create_task(srv._heartbeat([alive, dying], _receiver(), str(beat), 0.02))
         await _until(beat.exists)
         await asyncio.wait_for(task, 2)
         alive.cancel()

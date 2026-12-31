@@ -1694,7 +1694,7 @@ services:
   # Uma réplica por host: a porta publicada não é compartilhável. Várias réplicas
   # atrás de um balanceador L4 é o que o chart Helm faz.
   syslog-receiver:
-    memswap_limit: ${SYSLOG_RECEIVER_MEMORY_LIMIT:-256m}
+    memswap_limit: ${SYSLOG_RECEIVER_MEMORY_LIMIT:-512m}
     init: true
     logging: *default-logging
     stop_grace_period: 30s
@@ -1749,6 +1749,16 @@ services:
       # SYSLOG_RECEIVER_MEMORY_LIMIT.
       - SYSLOG_MAX_CONNECTIONS=${SYSLOG_MAX_CONNECTIONS:-300}
       - SYSLOG_MAX_CONNECTIONS_PER_IP=${SYSLOG_MAX_CONNECTIONS_PER_IP:-100}
+      # Fila em memória (conjunto dos processos) e spool em disco para broker fora
+      # ou rajada. Ao subir a fila, suba SYSLOG_RECEIVER_MEMORY_LIMIT junto.
+      - SYSLOG_QUEUE_MAX_BYTES=${SYSLOG_QUEUE_MAX_BYTES:-33554432}
+      - SYSLOG_QUEUE_MAX_EVENTS=${SYSLOG_QUEUE_MAX_EVENTS:-50000}
+      - SYSLOG_SPOOL_DIR=/var/lib/centralops/syslog-spool
+      - SYSLOG_SPOOL_MAX_BYTES=${SYSLOG_SPOOL_MAX_BYTES:-1073741824}
+      # O kernel limita por net.core.rmem_max do HOST; o boot loga o valor efetivo.
+      - SYSLOG_UDP_RCVBUF_BYTES=${SYSLOG_UDP_RCVBUF_BYTES:-8388608}
+      # > 1 só ajuda com várias origens; suba CPU e memória junto.
+      - SYSLOG_WORKERS=${SYSLOG_WORKERS:-1}
       - APP_MASTER_KEY=${APP_MASTER_KEY:-}
       - APP_ENV=${APP_ENV:-production}
       # ADR-0018 — data-plane Kafka declarado em TODOS os serviços da app, com os
@@ -1780,6 +1790,7 @@ services:
       - ../certs:/certs:ro
       # Só leitura: APP_MASTER_KEY gerada pela API quando o .env não define (dev).
       - app-data:/app/data:ro
+      - syslog-spool:/var/lib/centralops/syslog-spool
     depends_on:
       postgres:
         condition: service_healthy
@@ -1805,8 +1816,10 @@ services:
       replicas: ${SYSLOG_RECEIVER_REPLICAS:-1}
       resources:
         limits:
-          cpus: ${SYSLOG_RECEIVER_CPUS:-0.5}
-          memory: ${SYSLOG_RECEIVER_MEMORY_LIMIT:-256m}
+          # Medido com linha de 539 B: meio núcleo satura perto de 4 mil eventos/s;
+          # um núcleo aguenta ~8 mil/s. O pico de memória ficou em ~200 MB.
+          cpus: ${SYSLOG_RECEIVER_CPUS:-1.0}
+          memory: ${SYSLOG_RECEIVER_MEMORY_LIMIT:-512m}
         reservations:
           cpus: '0.1'
           memory: 64m
@@ -2039,6 +2052,9 @@ volumes:
   redpanda-data:  # Onda 3 — log durável do broker do data-plane
     driver: local
     name: ${REDPANDA_DATA_VOLUME:-centralops-redpanda}
+  syslog-spool:  # eventos syslog à espera do broker
+    driver: local
+    name: ${SYSLOG_SPOOL_VOLUME:-centralops-syslog-spool}
   collector-logs:
     driver: local
     name: ${COLLECTOR_LOGS_VOLUME:-centralops-collector-logs}

@@ -246,9 +246,9 @@ RUN python -m pip uninstall -y pip 2>/dev/null || true; \
 # (dev SQLite/keygen seguem funcionando como non-root); volumes já existentes
 # root-owned não são tocados, mas a API non-root não os escreve em prod (env key).
 RUN useradd -r -u 10001 -g root -s /usr/sbin/nologin -d /app appuser \
-    && mkdir -p /app/data /var/log/centralops/collectors \
-    && chown -R 10001:0 /app /var/log/centralops/collectors \
-    && chmod -R g=u /app /var/log/centralops/collectors
+    && mkdir -p /app/data /var/log/centralops/collectors /var/lib/centralops/syslog-spool \
+    && chown -R 10001:0 /app /var/log/centralops/collectors /var/lib/centralops/syslog-spool \
+    && chmod -R g=u /app /var/log/centralops/collectors /var/lib/centralops/syslog-spool
 USER 10001
 
 EXPOSE 8000

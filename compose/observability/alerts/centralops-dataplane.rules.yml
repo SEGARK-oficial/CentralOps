@@ -203,3 +203,44 @@ groups:
             podem sumir. O Redis guarda só estado de controle (o dedupe por evento
             saiu no ADR-0018 Onda 5): aumente a memória dele.
           runbook: https://docs.segark.com/centralops/runbooks/redis-capacity
+
+  - name: centralops-syslog
+    rules:
+      - alert: CentralOpsSyslogDroppingEvents
+        expr: sum by (reason) (increase(collector_syslog_dropped_total[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "O receptor syslog está perdendo eventos ({{ $labels.reason }})"
+          description: >-
+            queue_full/spool_full: broker fora ou lento e sem espaço (aumente o spool
+            ou recupere o broker). kernel: rajada UDP maior que o buffer ou a CPU
+            (suba net.core.rmem_max, CPU ou réplicas). Evento UDP descartado não volta.
+          runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+      - alert: CentralOpsSyslogSpoolFilling
+        expr: max(collector_syslog_spool_used_ratio) > 0.7
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Spool do receptor syslog acima de 70%"
+          description: >-
+            Os eventos estão se acumulando em disco: o broker está fora ou a entrada
+            é maior que a gravação. Cheio, o UDP descarta e o TCP para de ler.
+          runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+      # Compara com o último dia: instalação sem receptor não dispara.
+      - alert: CentralOpsSyslogReceiverSilent
+        expr: >-
+          sum(count_over_time(collector_syslog_heartbeat_timestamp_seconds[1d]))
+          unless sum(count_over_time(collector_syslog_heartbeat_timestamp_seconds[5m]))
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "O receptor syslog parou de dar sinal de vida"
+          description: >-
+            Nenhum processo do receptor publicou o batimento nos últimos minutos:
+            caiu, travou ou não consegue exportar métricas. Confira o container.
+          runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog

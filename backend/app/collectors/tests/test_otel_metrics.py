@@ -228,6 +228,8 @@ def test_every_facade_maps_to_spec_and_vice_versa():
     # collector_suppressed_total (suppression). Antes: 33 (+5 data-
     # plane Kafka, +3 ingest, base 28). +3: conformidade
     # OCSF collector_ocsf_{valid,invalid}_total + collector_ocsf_validate_latency_seconds.
+    # +6 (receptor syslog): perda por motivo, eventos por fonte, fila (itens/bytes),
+    # ocupação do spool e batimento.
     # 39 → 42. +2 (ADR-0015, Fase 0): saúde do Redis do dedupe —
     # collector_dedupe_redis_{evicted_keys,memory_used_ratio}. Amostradas
     # periodicamente por ``state.dedupe.sample_redis_health``, NUNCA no hot path
@@ -307,7 +309,7 @@ def test_every_facade_maps_to_spec_and_vice_versa():
     # collector_cycles_total, collector_cycle_seconds_total,
     # collector_stream_cadence_seconds, collector_watermark_timestamp_seconds e
     # collector_integration_info. 70 → 76.
-    assert len(facade_names) == 76
+    assert len(facade_names) == 82
     # O catálogo tem as síncronas + ao menos o observável collector_up.
     assert "collector_up" in otel_metrics._SPEC
     assert "collector_up" not in facade_names

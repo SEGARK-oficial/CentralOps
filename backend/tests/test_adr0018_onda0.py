@@ -230,12 +230,22 @@ def test_push_drain_survives_abort(monkeypatch):
     monkeypatch.setattr(raw_mod, "produce_raw_async", _produce)
     rec = srv.Receiver(sources=srv.SourceTable([]), registry_has=lambda p, s: True,
                        batch_max=100, flush_ms=10, max_line=1024)
-    rec._queues[(3, "traffic", "fortinet_fortigate")] = [{"i": i} for i in range(4)]
+    _enfileira(rec, 3, [{"i": i} for i in range(4)])
 
     assert _run(rec.flush()) == 0          # falhou: retido
     assert rec.pending() == 4 and written == []
     assert _run(rec.flush()) == 4          # próxima tentativa grava tudo
     assert written == [0, 1, 2, 3] and rec.pending() == 0
+
+
+def _enfileira(rec, integration_id, events):
+    import json
+
+    from backend.app.syslog.spool import Record
+
+    for i, event in enumerate(events):
+        payload = json.dumps(event).encode()
+        rec._admit(Record(i, str(i), integration_id, "traffic", "fortinet_fortigate", payload), force=True)
 
 
 # ── Syslog TCP: framing RFC 6587 ─────────────────────────────────────────────
@@ -251,8 +261,8 @@ class _Receiver:
     def handle_line(self, body, **_k):
         self.lines.append(body)
 
-    def maybe_flush_soon(self):
-        return False
+    async def wait_room(self):
+        return None
 
     def _bump(self, k):
         self.stats[k] = self.stats.get(k, 0) + 1
