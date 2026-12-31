@@ -19,12 +19,12 @@ push não têm ordem a preservar.
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import json
 import logging
 import random
 import zlib
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from ...core.config import settings
@@ -248,7 +248,7 @@ def _produce_shards(planned: List[Tuple[bytes, bytes, int]], base: int) -> None:
     if len(by_shard) == 1:
         _write(next(iter(by_shard)))
         return
-    with concurrent.futures.ThreadPoolExecutor(
+    with ThreadPoolExecutor(
         max_workers=min(_SHARD_WRITERS, len(by_shard)), thread_name_prefix="raw-produce"
     ) as pool:
         for done in [pool.submit(_write, shard) for shard in by_shard]:
