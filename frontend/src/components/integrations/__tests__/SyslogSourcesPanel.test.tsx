@@ -273,4 +273,116 @@ describe("SyslogSourcesPanel", () => {
     await waitFor(() => expect(screen.queryByTestId("syslog-source-3")).not.toBeInTheDocument())
     expect(mocked.deleteSyslogSource).toHaveBeenCalledWith(3)
   })
+
+  describe("fonte que chega por um agente", () => {
+    const agents = [
+      { id: 7, name: "Matriz", state: "online" },
+      { id: 8, name: "Antigo", state: "revoked" },
+    ] as api.Agent[]
+    const viaAgent: api.SyslogSource = { ...source, agent_id: 7, agent_name: "Matriz" }
+
+    beforeEach(() => {
+      mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
+      mocked.listSyslogSources.mockResolvedValue([])
+      mocked.listAgents.mockResolvedValue(agents)
+    })
+
+    const pickVia = async (option: string) => {
+      fireEvent.click(screen.getByTestId("syslog-via"))
+      fireEvent.click(await screen.findByRole("option", { name: option }))
+    }
+
+    it("mostra na lista por onde cada fonte chega", async () => {
+      mocked.listSyslogSources.mockResolvedValue([viaAgent, { ...source, id: 4, listen_port: 514 }])
+      render(<SyslogSourcesPanel integrationId={7} organizationId={1} canManage />)
+      expect((await screen.findByTestId("syslog-source-3")).textContent).toContain("agente Matriznão se aplica")
+      expect(screen.getByTestId("syslog-source-4").textContent).toContain("direto514")
+    })
+
+    it("com agente, esconde porta e certificado e manda o agente", async () => {
+      mocked.createSyslogSource.mockResolvedValue(viaAgent)
+      render(<SyslogSourcesPanel integrationId={7} organizationId={1} canManage />)
+      await waitFor(() => expect(mocked.listAgents).toHaveBeenCalledWith(1, expect.anything()))
+      fireEvent.change(await screen.findByLabelText(/Porta de escuta/), { target: { value: "514" } })
+      fireEvent.click(screen.getByLabelText(/^Transporte/))
+      fireEvent.click(await screen.findByRole("option", { name: "TLS" }))
+      fireEvent.change(screen.getByLabelText(/Certificado de cliente/), { target: { value: "PEM" } })
+      await pickVia("Agente Matriz")
+      expect(screen.queryByLabelText(/Porta de escuta/)).toBeNull()
+      expect(screen.queryByLabelText(/Certificado de cliente/)).toBeNull()
+      expect(screen.getByText(/Qualquer rede é aceita/)).toBeInTheDocument()
+      fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
+      fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "10.0.0.0/24" } })
+      fireEvent.click(screen.getByTestId("syslog-create"))
+      await waitFor(() => expect(mocked.createSyslogSource).toHaveBeenCalledTimes(1))
+      const payload = mocked.createSyslogSource.mock.calls[0][0]
+      expect(payload).toMatchObject({ agent_id: 7, listen_port: null, transport: "tls", source_cidr: "10.0.0.0/24" })
+      expect(payload).not.toHaveProperty("client_cert_pem")
+      expect(await screen.findByText(/Vale para os próximos eventos do agente/)).toBeInTheDocument()
+    })
+
+    it("não oferece agente revogado", async () => {
+      render(<SyslogSourcesPanel integrationId={7} organizationId={1} canManage />)
+      await screen.findByText(/Escolha um agente quando/)
+      fireEvent.click(screen.getByTestId("syslog-via"))
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Direto no CentralOps", "Agente Matriz"])
+    })
+
+    it("voltar uma fonte de agente para direto manda agent_id nulo", async () => {
+      mocked.listSyslogSources.mockResolvedValue([viaAgent])
+      mocked.updateSyslogSource.mockResolvedValue(source)
+      render(<SyslogSourcesPanel integrationId={7} organizationId={1} canManage />)
+      fireEvent.click(await screen.findByRole("button", { name: "Editar a fonte fw-edge" }))
+      expect(screen.getByTestId("syslog-via")).toHaveTextContent("Agente Matriz")
+      await pickVia("Direto no CentralOps")
+      fireEvent.click(screen.getByRole("button", { name: "Salvar alterações" }))
+      await waitFor(() => expect(mocked.updateSyslogSource).toHaveBeenCalledWith(3, expect.objectContaining({ agent_id: null })))
+    })
+
+    it("passar uma fonte com certificado para um agente apaga o certificado", async () => {
+      mocked.listSyslogSources.mockResolvedValue([
+        { ...source, transport: "tls", client_cert: { sha256: "ab", subject: "CN=fw", expires_at: "2027-01-01T00:00:00Z" } },
+      ])
+      mocked.updateSyslogSource.mockResolvedValue(viaAgent)
+      render(<SyslogSourcesPanel integrationId={7} organizationId={1} canManage />)
+      fireEvent.click(await screen.findByRole("button", { name: "Editar a fonte fw-edge" }))
+      await pickVia("Agente Matriz")
+      fireEvent.click(screen.getByRole("button", { name: "Salvar alterações" }))
+      await waitFor(() =>
+        expect(mocked.updateSyslogSource).toHaveBeenCalledWith(3, expect.objectContaining({ agent_id: 7, client_cert_pem: "", transport: "tls" })),
+      )
+    })
+
+    it("falha ao carregar os agentes não impede a fonte direta nem diz que não há agente", async () => {
+      mocked.listAgents.mockRejectedValueOnce(new Error("rede"))
+      render(<SyslogSourcesPanel integrationId={7} organizationId={1} canManage />)
+      expect(await screen.findByText("Não deu para carregar os agentes.")).toBeInTheDocument()
+      expect(screen.queryByText(/não tem agente/)).not.toBeInTheDocument()
+      fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
+      fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "10.0.5.7/32" } })
+      expect(screen.getByTestId("syslog-create")).toBeEnabled()
+      fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+      expect(await screen.findByText(/Escolha um agente quando/)).toBeInTheDocument()
+      expect(screen.getByTestId("syslog-name")).toHaveValue("fw-edge")
+    })
+
+    it("sem os agentes em mãos, a fonte em edição continua dizendo de qual agente é", async () => {
+      mocked.listAgents.mockRejectedValue(new Error("rede"))
+      mocked.listSyslogSources.mockResolvedValue([viaAgent])
+      render(<SyslogSourcesPanel integrationId={7} organizationId={1} canManage />)
+      fireEvent.click(await screen.findByRole("button", { name: "Editar a fonte fw-edge" }))
+      expect(screen.getByTestId("syslog-via")).toHaveTextContent("Agente Matriz")
+    })
+
+    it("origem repetida aparece no campo da rede", async () => {
+      mocked.createSyslogSource.mockRejectedValue(Object.assign(new Error("origem já usada por outra fonte"), { code: "syslog.origin_in_use" }))
+      render(<SyslogSourcesPanel integrationId={7} organizationId={1} canManage />)
+      await screen.findByText(/Nenhuma fonte cadastrada/)
+      fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
+      fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "10.0.5.7/32" } })
+      fireEvent.click(screen.getByTestId("syslog-create"))
+      await waitFor(() => expect(screen.getByTestId("syslog-cidr")).toHaveAccessibleDescription("origem já usada por outra fonte"))
+      expect(screen.getByTestId("syslog-cidr")).toHaveFocus()
+    })
+  })
 })
