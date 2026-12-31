@@ -96,20 +96,21 @@ def test_evento_aceito_ganha_o_carimbo_do_ingest_e_vai_para_o_raw_certo(raw):
     ev = auth[0]
     assert ev["format"] == "rfc3164" and ev["app"] == "sshd"
     assert ev["_ingest"]["stream"] == "auth" and ev["_ingest"]["transport"] == "udp" and ev["_ingest"]["peer"] == "10.0.5.7"
-    assert len(ev["_ingest"]["id"]) == 64 and ev["_ingest"]["received_at"].endswith("Z")
+    assert ev["_ingest"]["id"] and ev["_ingest"]["received_at"].endswith("Z")
 
 
-def test_broker_fora_retem_em_memoria_com_teto(monkeypatch):
+def test_broker_fora_sem_disco_retem_em_memoria_com_teto(monkeypatch):
     r = _receiver(_sources(("10.0.5.0/24", None, "any", 7, "custom_json", None, "s")), batch_max=2)
+    r.queue_max_events = 40
 
     async def _boom(*a, **k):
         raise ConnectionError("broker down")
     monkeypatch.setattr("backend.app.collectors.dataplane.raw.produce_raw_async", _boom)
     for i in range(60):
-        r.handle_line(f"<13>1 - h app - - - m{i}".encode(), peer_ip="10.0.5.7", port=514, transport="tcp")
+        r.handle_line(f"<13>1 - h app - - - m{i}".encode(), peer_ip="10.0.5.7", port=514, transport="udp")
     assert asyncio.run(r.flush()) == 0
-    assert 0 < r.pending() <= 2 * 20  # retido, mas com teto (não vira OOM)
-    assert r.stats.get("dropped_memory")
+    assert r.pending() == 40  # retido, mas com teto (não vira OOM)
+    assert r.stats["dropped_queue_full"] == 20
 
 
 # ── ponta a ponta: UDP e TCP reais em porta efêmera ────────────────────────

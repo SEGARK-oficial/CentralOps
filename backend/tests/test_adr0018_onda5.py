@@ -356,9 +356,12 @@ def test_syslog_receiver_writes_to_raw(monkeypatch):
 
     monkeypatch.setattr(raw_mod, "produce_raw_async", _produce)
     assert "redis" not in inspect.signature(srv.Receiver).parameters
+    from backend.app.syslog.spool import Record
+
     r = srv.Receiver(sources=srv.SourceTable([]), registry_has=lambda p, s: True,
                      batch_max=10, flush_ms=10, max_line=1024)
-    r._queues[(9, "traffic", "fortinet_fortigate")] = [{"a": 1}, {"a": 2}]
+    for i in range(2):
+        r._admit(Record(i, str(i), 9, "traffic", "fortinet_fortigate", b'{"a":1}'), force=True)
     assert asyncio.run(r.flush()) == 2
     assert written == [(9, "traffic", 2)]
 

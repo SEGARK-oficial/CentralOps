@@ -1,0 +1,54 @@
+# docker run --rm -v "$PWD/compose/observability:/o:ro" --entrypoint promtool \
+#   prom/prometheus:v3.17.0 test rules /o/tests/centralops-dataplane.test.yml
+rule_files:
+  - ../alerts/centralops-dataplane.rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: fluxo quieto e saudável não alerta, por mais velho que seja o watermark
+    interval: 5m
+    input_series:
+      - series: 'collector_watermark_lag_seconds{integration_id="1",stream="alerts"}'
+        values: '90000+300x48'
+      - series: 'collector_cycles_total{integration_id="1",stream="alerts",outcome="ok"}'
+        values: '0+1x48'
+    alert_rule_test:
+      - {eval_time: 3h, alertname: CentralOpsCollectionLagHigh, exp_alerts: []}
+      - {eval_time: 3h, alertname: CentralOpsCollectionStopped, exp_alerts: []}
+
+  - name: fluxo atrasado batendo no teto alerta atraso, não parada
+    interval: 5m
+    input_series:
+      - series: 'collector_watermark_lag_seconds{integration_id="2",stream="alerts"}'
+        values: '7200+0x48'
+      - series: 'collector_cycles_total{integration_id="2",stream="alerts",outcome="capped"}'
+        values: '0+1x48'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: CentralOpsCollectionLagHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, integration_id: "2", stream: alerts}
+            exp_annotations: &atraso
+              summary: "Coleta atrasada mais de 1 h (2/alerts)"
+              description: "O fluxo está atrás e os ciclos da última hora bateram no teto, não avançaram ou falharam."
+              runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+      - {eval_time: 3h, alertname: CentralOpsCollectionStopped, exp_alerts: []}
+
+  - name: todo ciclo falhando é crítico mesmo sem série de atraso
+    interval: 5m
+    input_series:
+      - series: 'collector_cycles_total{integration_id="3",stream="detections",outcome="error"}'
+        values: '0+1x48'
+      # Deu certo até 30 min; depois disso o contador fica parado.
+      - series: 'collector_cycles_total{integration_id="3",stream="detections",outcome="ok"}'
+        values: '0+1x6 6x42'
+    alert_rule_test:
+      - {eval_time: 50m, alertname: CentralOpsCollectionStopped, exp_alerts: []}
+      - eval_time: 3h
+        alertname: CentralOpsCollectionStopped
+        exp_alerts:
+          - exp_labels: {severity: critical, integration_id: "3", stream: detections}
+            exp_annotations:
+              summary: "Coleta parada: nenhum ciclo deu certo em 1 h (3/detections)"
+              description: "Todos os ciclos do fluxo falharam na última hora e nada novo entra. Veja o último erro da integração ANTES de zerar o coletor: zerar recomeça de um ponto recente e pula o que ficou sem ler."
+              runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog

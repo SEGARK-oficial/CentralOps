@@ -1,0 +1,23 @@
+# O exemplo do produto, com o que a bancada precisa mudar.
+receivers:
+  centralops_syslog:
+    udp:
+      endpoint: 0.0.0.0:514
+      sockets: ${env:SOCKETS}
+      receive_buffer_bytes: ${env:RCVBUF}
+exporters:
+  centralops:
+    endpoint: https://servidor/api/ingest/traffic
+    token_env: CENTRALOPS_INGEST_TOKEN
+    tls: { ca_file: /shared/ca.pem }
+    queue: { storage: file_storage }
+extensions:
+  file_storage: { directory: /var/lib/centralops-agent, fsync: true }
+service:
+  extensions: [file_storage]
+  pipelines:
+    logs: { receivers: [centralops_syslog], exporters: [centralops] }
+  telemetry:
+    metrics:
+      readers:
+        - pull: { exporter: { prometheus: { host: 0.0.0.0, port: 8888 } } }

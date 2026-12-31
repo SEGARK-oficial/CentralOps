@@ -104,6 +104,29 @@ curl -s 'http://localhost:3100/loki/api/v1/labels'
 # 4) traces no Tempo (após OTEL_TRACES_SAMPLER_RATIO=1): Grafana → Explore → Tempo
 ```
 
+## Receber os alertas
+
+As regras (`alerts/`) são avaliadas pelo Prometheus e entregues pelo Alertmanager.
+De fábrica **ninguém é notificado**. Para ligar um canal:
+
+1. Em `alertmanager.yml`, descomente `email`, `telegram` ou `teams` e troque as duas
+   linhas marcadas com `CANAL`.
+2. Grave o segredo em `secrets/<canal>` (ignorado pelo git) e deixe só o container
+   ler, que roda como `nobody`:
+   `sudo chown 65534 secrets/<canal> && sudo chmod 600 secrets/<canal>`.
+3. `docker compose up -d alertmanager` e mande um alerta de teste:
+
+   ```bash
+   docker compose exec alertmanager amtool alert add TesteDeCanal severity=critical \
+     --annotation=summary="teste de canal" --alertmanager.url=http://localhost:9093
+   ```
+
+Críticos repetem a cada 4 h; avisos, a cada 24 h. Usa um Prometheus que não é o deste
+compose? Aponte o `alerting:` dele para este Alertmanager. A porta 9093 só abre em
+`127.0.0.1` porque a API silencia alertas sem autenticação.
+
+As regras têm teste (`tests/`); o comando está no topo do arquivo.
+
 ## Notas honestas (custos a aceitar)
 
 - **SPOF:** 1 Collector + toda a cadeia (Prom/Loki/Tempo/Grafana) neste host. Em
