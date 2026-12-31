@@ -25,6 +25,11 @@ otlp:
 rule_files:
   - /etc/prometheus/rules/*.yml
 
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
 scrape_configs:
   # Self-métricas do próprio Collector (saúde do gateway: filas, drops de
   # tail_sampling, throughput). NÃO é scrape da app — é do Collector.

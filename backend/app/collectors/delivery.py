@@ -39,6 +39,11 @@ logger = logging.getLogger(__name__)
 # ── CHUNK A ───────────────────────────────────────────────────────────────────
 
 
+class BatchRejected(Exception):
+    """O destino recusou o lote INTEIRO de forma permanente e quem chamou pediu
+    para decidir (``split_on_reject``): nada foi gravado na DLQ."""
+
+
 class TransientDeliveryError(Exception):
     """Raised by dispatch_batch_to_destination when the sink returns a
     retryable failure (429 / 5xx).  Carries ``destination_id`` for structured

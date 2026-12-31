@@ -10,11 +10,15 @@ on:
   pull_request:
     paths:
       - "frontend/**"
+      # O catálogo de targets do editor é conferido contra os mappings de fábrica:
+      # sem este caminho, mapping novo só quebrava a PR de frontend seguinte.
+      - "backend/app/collectors/normalize/defaults/**"
       - ".github/workflows/frontend-ci.yml"
   push:
     branches: [main]
     paths:
       - "frontend/**"
+      - "backend/app/collectors/normalize/defaults/**"
   workflow_dispatch:
 
 concurrency:

@@ -177,7 +177,10 @@ async def run_backfill_collection_once(
         headers = _pl._headers_for(platform, integration, access_token)
 
         config = await _pl.get_collector_config(redis)
-        sink = _pl.RawProducer(integration_id, stream, config, historical=True)
+        sink = _pl.RawProducer(
+            integration_id, stream, config,
+            historical=True, organization_id=organization_id,
+        )
 
         rate_limiter = _pl.RedisRateLimiter(redis, config.rate_limits_by_vendor)
         domain_limiter = _pl.DomainLimiter(redis, config.domain_concurrency_limits)

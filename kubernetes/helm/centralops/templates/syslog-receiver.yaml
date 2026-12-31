@@ -5,8 +5,9 @@
 {{- if not (or $v.ports.udp $v.ports.tcp $tls) }}
 {{- fail "syslogReceiver está ligado sem nenhuma porta: defina ports.udp, ports.tcp ou ports.tls com tls.existingSecret, ou use syslogReceiver.enabled=false." }}
 {{- end }}
-# Receptor syslog nativo. Cada réplica grava direto no tópico raw e não guarda
-# estado, então escala por réplicas atrás do Service.
+# Receptor syslog nativo. Cada réplica grava direto no tópico raw e escala por
+# réplicas atrás do Service. O spool (broker fora) é um emptyDir: sobrevive ao
+# restart do container, NÃO à remoção do pod.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -72,6 +73,12 @@ spec:
             - { name: SYSLOG_TLS_PORT, value: "{{ if $tls }}{{ $v.ports.tls }}{{ else }}0{{ end }}" }
             - { name: SYSLOG_MAX_CONNECTIONS, value: "{{ $v.maxConnections }}" }
             - { name: SYSLOG_MAX_CONNECTIONS_PER_IP, value: "{{ $v.maxConnectionsPerIp }}" }
+            - { name: SYSLOG_QUEUE_MAX_BYTES, value: "{{ int64 $v.queue.maxBytes }}" }
+            - { name: SYSLOG_QUEUE_MAX_EVENTS, value: "{{ int64 $v.queue.maxEvents }}" }
+            - { name: SYSLOG_SPOOL_DIR, value: "/var/lib/centralops/syslog-spool" }
+            - { name: SYSLOG_SPOOL_MAX_BYTES, value: "{{ int64 $v.spool.maxBytes }}" }
+            - { name: SYSLOG_UDP_RCVBUF_BYTES, value: "{{ int64 $v.udpRcvbufBytes }}" }
+            - { name: SYSLOG_WORKERS, value: "{{ $v.workers }}" }
             {{- if $tls }}
             - { name: SYSLOG_TLS_CERT, value: "/syslog-tls/tls.crt" }
             - { name: SYSLOG_TLS_KEY, value: "/syslog-tls/tls.key" }
@@ -110,6 +117,8 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: spool
+              mountPath: /var/lib/centralops/syslog-spool
             {{- if $tls }}
             - name: syslog-tls
               mountPath: /syslog-tls
@@ -121,6 +130,9 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: spool
+          emptyDir:
+            sizeLimit: {{ $v.spool.sizeLimit }}
         {{- if $tls }}
         - name: syslog-tls
           secret:

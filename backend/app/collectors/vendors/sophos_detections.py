@@ -574,7 +574,7 @@ class SophosDetectionsCollector(BaseCollector):
                 return None
 
             if payload is None:
-                # 404 ou reset já tratado em _do_poll_request.
+                # Run expirado já tratado em _do_poll_request.
                 return None
 
             API_LATENCY.labels(vendor=self.platform, stream=self.stream).observe(
@@ -597,25 +597,35 @@ class SophosDetectionsCollector(BaseCollector):
     ) -> Optional[Dict[str, Any]]:
         """Executa uma única requisição de poll e retorna o payload JSON.
 
-        Retorna None se o run expirou (404) — cursor já atualizado.
+        Retorna None se o run expirou (4xx) — cursor já atualizado.
         Levanta exceções HTTP para outros erros.
         """
         async with self.ctx.domain_limiter.slot(self.domain):
             async with self.ctx.session.get(
                 poll_url, headers=self.ctx.headers
             ) as resp:
-                if resp.status == 404:
-                    # Run expirou (Sophos mantém runs por ~24h).
-                    logger.warning(
-                        "sophos detections: run_id=%s não encontrado (expirado?) — "
-                        "cursor será resetado no próximo ciclo",
-                        run_id,
+                if is_stale_cursor_response(resp.status, has_opaque_token=True):
+                    # O run expirou (a Sophos o mantém por ~24 h). A documentação
+                    # fala em 404, mas a API responde 400 "RunId either expired or
+                    # doesn't exist" (produção, dez/2026): tratado só como 404, o
+                    # ciclo levantava, o pipeline regravava o cursor com o run morto
+                    # e o stream parava até um reset manual — que ainda pulava a
+                    # janela não lida. A única entrada deste GET é o run_id, então um
+                    # 4xx aqui é sobre ele; se não for, a cura repetida vira erro.
+                    cursor = self.ctx.cursor or {}
+                    from_ts = cursor.get("from_ts") or _default_lookback_iso()
+                    log_stale_cursor(
+                        "sophos detections",
+                        status=resp.status,
+                        integration_id=self.ctx.integration_id,
+                        token_field=f"run_id={run_id}",
+                        resume_from=from_ts,
+                        body_preview=(await resp.text())[:200],
                     )
                     # Reseta run_id no cursor para criar run novo no próximo ciclo.
-                    cursor = self.ctx.cursor or {}
                     self.ctx.cursor = {
                         "run_id": None,
-                        "from_ts": cursor.get("from_ts") or _default_lookback_iso(),
+                        "from_ts": from_ts,
                         "page": 1,
                         # Mesmo ``from_ts`` ⇒ a memória da fronteira continua valendo
                         # (``load`` a descarta sozinho se a janela for outra). O que

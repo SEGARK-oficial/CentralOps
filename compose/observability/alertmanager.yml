@@ -1,0 +1,47 @@
+# Alertmanager do CentralOps. De fábrica o destino é "ninguem": os alertas ficam
+# visíveis na tela, mas não são enviados. Para enviar, descomente UM dos canais,
+# grave o segredo em ./secrets (fora do git) e troque o nome nas duas linhas
+# "receiver:" marcadas com CANAL.
+route:
+  receiver: ninguem                  # CANAL
+  group_by: ['alertname']
+  group_wait: 1m
+  group_interval: 10m
+  repeat_interval: 24h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: ninguem              # CANAL
+      group_wait: 15s
+      repeat_interval: 4h
+
+# Com o alvo de métricas fora, os demais alertas não são confiáveis.
+inhibit_rules:
+  - source_matchers: ['alertname="CentralOpsTargetDown"']
+    target_matchers: ['alertname=~"CentralOps.+"', 'alertname!="CentralOpsTargetDown"']
+  # Fluxo parado já diz tudo: não avisar também o atraso do mesmo fluxo.
+  - source_matchers: ['alertname="CentralOpsCollectionStopped"']
+    target_matchers: ['alertname="CentralOpsCollectionLagHigh"']
+    equal: ['integration_id', 'stream']
+
+receivers:
+  - name: ninguem
+
+  # - name: email
+  #   email_configs:
+  #     - to: plantao@example.com
+  #       from: alertas@example.com
+  #       smarthost: smtp.example.com:587
+  #       auth_username: alertas@example.com
+  #       auth_password_file: /etc/alertmanager/secrets/smtp
+  #       send_resolved: true
+
+  # - name: telegram
+  #   telegram_configs:
+  #     - bot_token_file: /etc/alertmanager/secrets/telegram
+  #       chat_id: -1000000000000
+  #       send_resolved: true
+
+  # - name: teams
+  #   msteamsv2_configs:
+  #     - webhook_url_file: /etc/alertmanager/secrets/teams
+  #       send_resolved: true

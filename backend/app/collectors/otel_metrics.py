@@ -248,10 +248,21 @@ _SPEC: Dict[str, Dict[str, Any]] = {
     # mandou algo que o servidor não normaliza.
     "collector_ingest_malformed_total": {"kind": "counter", "unit": "1", "labels": ("vendor", "stream", "reason")},
     # Receptor syslog: cada mensagem recebida, por transporte e destino
-    # (accepted | unknown_source | unclassified | dropped_memory) e cada conexão
+    # (accepted | unknown_source | unclassified) e cada conexão
     # recusada (unknown_source | connection_limit | tls_failed). ``unknown_source``
     # crescendo é alguém apontando syslog para nós sem fonte cadastrada.
     "collector_syslog_received_total": {"kind": "counter", "unit": "1", "labels": ("transport", "outcome")},
+    # Perda no receptor. reason = queue_full | spool_full | kernel | oversized |
+    # shutdown | spool_corrupt. Qualquer incremento é evento que não volta.
+    "collector_syslog_dropped_total": {"kind": "counter", "unit": "1", "labels": ("reason",)},
+    # Eventos aceitos por fonte CADASTRADA (cardinalidade = linhas de syslog_sources).
+    "collector_syslog_source_events_total": {"kind": "counter", "unit": "1", "labels": ("source_id",)},
+    # tier = memory | spool. Série por processo: somar para o total do receptor.
+    "collector_syslog_queue_events": {"kind": "gauge", "unit": "1", "labels": ("tier",)},
+    "collector_syslog_queue_bytes": {"kind": "gauge", "unit": "By", "labels": ("tier",)},
+    "collector_syslog_spool_used_ratio": {"kind": "gauge", "unit": "1", "labels": ()},
+    # Relógio do último batimento do laço: série parada = receptor parado.
+    "collector_syslog_heartbeat_timestamp_seconds": {"kind": "gauge", "unit": "s", "labels": ()},
     # data-plane Kafka (produce/consume/lag). ``outcome`` do
     # produce: ok|error; do consume: ok|transient|failed|invalid. ``lag`` (gauge por
     # partição) = highwater − position do consumer group (alerta no Grafana/KEDA).

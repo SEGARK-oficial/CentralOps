@@ -2310,10 +2310,12 @@ class RawProducer:
         *,
         historical: bool = False,
         vendor: Optional[str] = None,
+        organization_id: Optional[int] = None,
     ) -> None:
         self.integration_id = integration_id
         self.stream = stream
         self.config = config
+        self.organization_id = organization_id
         self.historical = historical
         # Só o ciclo de coleta informa o vendor: é o que liga a contagem de
         # eventos coletados. O backfill não entra nessa série (é carga histórica,
@@ -2339,12 +2341,19 @@ class RawProducer:
 
     async def flush(self) -> None:
         if self._pending:
-            from .dataplane.raw import produce_raw_async
+            from .dataplane.raw import OversizedRawEventError, produce_raw_async
 
-            await produce_raw_async(
-                self.integration_id, self.stream, self._pending, ids=self._ids,
-                historical=self.historical,
-            )
+            # ``produce_raw`` recusa ANTES de gravar qualquer coisa: tirar o evento
+            # culpado e repetir não duplica o resto do lote.
+            while self._pending:
+                try:
+                    await produce_raw_async(
+                        self.integration_id, self.stream, self._pending, ids=self._ids,
+                        historical=self.historical,
+                    )
+                    break
+                except OversizedRawEventError as exc:
+                    await self._divert_oversized(exc)
             if self.vendor:
                 # Depois do produce confirmado: conta o que de fato foi ao raw.
                 EVENTS_COLLECTED.labels(
@@ -2354,6 +2363,37 @@ class RawProducer:
                 ).inc(len(self._pending))
             self._pending, self._ids = [], []
         self._last_flush = time.monotonic()
+
+    async def _divert_oversized(self, exc: Any) -> None:
+        """Tira do lote o evento que não cabe no tópico e o guarda na DLQ.
+
+        Sem isto o ciclo inteiro falhava e o cursor voltava ao início: o ciclo
+        seguinte relia o mesmo evento e falhava igual, para sempre (produção,
+        dez/2026: um evento de 1,1 MB parou um stream até alguém intervir). Se a
+        DLQ não gravar, levanta: seguir em frente perderia o evento em silêncio.
+        """
+        from .delivery import persist_batch_dlq
+        from .dataplane.processor import RAW_DLQ_DESTINATION
+
+        index = next((i for i, ev in enumerate(self._pending) if ev is exc.event), None)
+        if index is None:
+            raise exc
+        logger.warning(
+            "collection: evento %s não cabe no tópico raw nem comprimido — desviado "
+            "p/ DLQ (error_kind=size); o ciclo segue (integration=%s stream=%s)",
+            self._ids[index], self.integration_id, self.stream,
+        )
+        saved = await asyncio.to_thread(
+            persist_batch_dlq,
+            [self._pending[index]],
+            destination_id=RAW_DLQ_DESTINATION,
+            error_kind="size",
+            organization_id=self.organization_id,
+            error_detail=f"integration={self.integration_id} stream={self.stream}: {exc}",
+        )
+        if saved is not True:
+            raise exc
+        del self._pending[index], self._ids[index]
 
 
 async def _run_collection_once(integration_id: int, stream: str) -> None:
@@ -2408,7 +2448,10 @@ async def _run_collection_once(integration_id: int, stream: str) -> None:
         domain_limiter = DomainLimiter(redis, config.domain_concurrency_limits)
         cursor_before = await cursor_store.load(integration_id, stream)
 
-        producer = RawProducer(integration_id, stream, config, vendor=platform)
+        producer = RawProducer(
+            integration_id, stream, config,
+            vendor=platform, organization_id=view.organization_id,
+        )
         async with _aiohttp_session() as session:
             ctx = CollectorContext(
                 integration_id=integration_id,
@@ -3367,6 +3410,7 @@ async def _send_chunk_with_retry(
     EVENTS_SENT: Any,
     BYTES_SENT: Any,
     RETRIES: Any,
+    split_on_reject: bool = False,
 ) -> Any:
     """Send ONE chunk with exponential-backoff retry.
 
@@ -3384,7 +3428,7 @@ async def _send_chunk_with_retry(
     and ``RETRIES`` (one per retry attempt). Returns the last ``DeliveryResult``.
     """
     from .circuit_breaker import BreakerOpen as _BreakerOpen
-    from .delivery import TransientDeliveryError
+    from .delivery import BatchRejected, TransientDeliveryError
     from .output._fastjson import dumps_bytes
     from .output.delivery_config import backoff_delay_s
 
@@ -3480,6 +3524,11 @@ async def _send_chunk_with_retry(
 
         elapsed = time.monotonic() - started
         DELIVERY_LATENCY.labels(**labels).observe(elapsed)
+
+        # Recusa do chunk inteiro num lote que o chamador juntou: ele re-entrega
+        # registro a registro, e só o ruim vai à DLQ (e é contado) lá.
+        if split_on_reject and result.rejected and not result.retryable and not result.accepted:
+            raise BatchRejected(dest_config.destination_id)
 
         EVENTS_SENT.labels(**labels).inc(result.accepted)
         if result.accepted > 0:
@@ -3584,9 +3633,13 @@ DISPATCH_REDIS: "ContextVar[Optional[Any]]" = ContextVar("dispatch_redis", defau
 
 
 async def dispatch_batch_to_destination(
-    destination_id: str, batch: list[Dict[str, Any]]
+    destination_id: str, batch: list[Dict[str, Any]], *, split_on_reject: bool = False
 ) -> DispatchOutcome:
     """Worker de dispatch **por destino**.
+
+    ``split_on_reject``: recusa permanente de um chunk inteiro levanta
+    ``BatchRejected`` em vez de ir à DLQ (o drenador do estacionamento junta
+    vários registros e precisa isolar o ruim).
 
     Totalmente funcional.  Resolve o destino, decifra secrets,
     verifica circuit breaker, fatia o lote em chunks
@@ -3607,7 +3660,7 @@ async def dispatch_batch_to_destination(
     from ..core.secrets import get_default_backend
     from . import circuit_breaker
     from .celery_app import get_worker_redis
-    from .delivery import persist_rejected_to_dlq
+    from .delivery import BatchRejected, TransientDeliveryError, persist_rejected_to_dlq
     from .metrics import (
         BYTES_SENT,
         DELIVERY_LATENCY,
@@ -3636,13 +3689,15 @@ async def dispatch_batch_to_destination(
             "persistindo lote na DLQ (error_kind=destination_missing, zero perda)",
             destination_id,
         )
-        await asyncio.to_thread(
+        if not await asyncio.to_thread(
             persist_batch_dlq,
             batch,
             destination_id=destination_id,
             error_kind="destination_missing",
             organization_id=_batch_org_id(batch),
-        )
+        ):
+            # Sem DLQ gravada o lote não tem cópia: quem chamou não pode commitar.
+            raise TransientDeliveryError(destination_id)
         DISPATCH_FAILURES.labels(
             target="destination", reason="destination_missing", destination_id=destination_id
         ).inc()
@@ -3672,13 +3727,15 @@ async def dispatch_batch_to_destination(
             "— lote p/ DLQ (error_kind=cross_tenant_destination, fail-closed)",
             destination_id, dest_config.organization_id, _batch_org,
         )
-        await asyncio.to_thread(
+        if not await asyncio.to_thread(
             persist_batch_dlq,
             batch,
             destination_id=destination_id,
             error_kind="cross_tenant_destination",
             organization_id=_batch_org,
-        )
+        ):
+            # Sem DLQ gravada o lote não tem cópia: quem chamou não pode commitar.
+            raise TransientDeliveryError(destination_id)
         DISPATCH_FAILURES.labels(
             target="destination", reason="cross_tenant_destination", destination_id=destination_id
         ).inc()
@@ -3823,6 +3880,7 @@ async def dispatch_batch_to_destination(
                     EVENTS_SENT=EVENTS_SENT,
                     BYTES_SENT=BYTES_SENT,
                     RETRIES=RETRIES,
+                    split_on_reject=split_on_reject,
                 )
                 accepted_total += last_result.accepted
                 rejected_total += len(last_result.rejected)
@@ -4007,6 +4065,9 @@ async def dispatch_batch_to_destination(
         # Registra o desfecho ANTES de propagar (best-effort: não mascara o erro) —
         # sem isto, "o breaker abriu" é justamente o caso invisível na escuta.
         await _capture_delivery_failed(batch, destination_id, "circuit breaker aberto")
+        raise
+    except BatchRejected:
+        # Não é desfecho: os mesmos eventos voltam em seguida, um registro por vez.
         raise
     except Exception as _dispatch_exc:  # noqa: BLE001 — só observa e re-levanta
         await _capture_delivery_failed(
