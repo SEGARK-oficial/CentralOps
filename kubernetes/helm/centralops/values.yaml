@@ -615,13 +615,26 @@ syslogReceiver:
   # Por réplica e por porta. Cada conexão TLS custa ~0,4 MB no pico.
   maxConnections: 300
   maxConnectionsPerIp: 100
+  # Fila em memória por réplica. Ao subir, aumente resources junto.
+  queue:
+    maxBytes: 33554432
+    maxEvents: 50000
+  # Broker fora ou rajada: os eventos esperam em disco (emptyDir por réplica).
+  # sizeLimit tem de ficar ACIMA de maxBytes, senão o kubelet despeja o pod.
+  spool:
+    maxBytes: 1073741824
+    sizeLimit: 2Gi
+  # SO_RCVBUF do UDP; o nó limita por net.core.rmem_max.
+  udpRcvbufBytes: 8388608
+  # Processos por réplica com SO_REUSEPORT.
+  workers: 1
   resources:
     limits:
-      cpu: "500m"
-      memory: "256Mi"
+      cpu: "1"
+      memory: "512Mi"
     requests:
-      cpu: "100m"
-      memory: "128Mi"
+      cpu: "200m"
+      memory: "192Mi"
 
 # Broker Redpanda IN-CLUSTER — APENAS dev/test (single-node, sem HA). Em produção
 # use MSK/Redpanda Cloud/Confluent e aponte dataPlane.kafka.bootstrapServers.

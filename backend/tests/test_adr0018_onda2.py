@@ -76,6 +76,7 @@ def test_raw_oversized_event_rejected_before_any_write(monkeypatch):
 def test_syslog_flush_writes_to_raw_in_kafka_mode(monkeypatch):
     from backend.app.collectors.dataplane import raw as raw_module
     from backend.app.syslog import server as srv
+    from backend.app.syslog.spool import Record
 
     produced: list = []
 
@@ -85,14 +86,14 @@ def test_syslog_flush_writes_to_raw_in_kafka_mode(monkeypatch):
 
     monkeypatch.setattr(raw_module, "produce_raw_async", _produce)
 
-    rec = srv.Receiver.__new__(srv.Receiver)
-    rec._queues = {(3, "traffic", "fortinet_fortigate"): [{"m": 1}, {"m": 2}]}
-    rec.batch_max = 500
-    rec.stats = {}
+    rec = srv.Receiver(sources=srv.SourceTable([]), registry_has=lambda p, s: True,
+                       batch_max=500, flush_ms=10, max_line=1024)
+    for i in range(2):
+        rec._admit(Record(i, str(i), 3, "traffic", "fortinet_fortigate", b'{"m":1}'), force=True)
 
     total = _run(rec.flush())
     assert total == 2 and produced == [(3, "traffic", 2)]
-    assert not rec._queues
+    assert not rec.has_work()
 
 
 # ── Processor → estágio de processamento (sem ciclo de coleta desde a Onda 3) ──
