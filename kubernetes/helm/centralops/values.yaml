@@ -544,6 +544,20 @@ dataPlane:
   # Role dispatcher (consumer do tópico deliver).
   dispatcher:
     replicaCount: 1
+    # Vazão da entrega e do dreno do estacionamento (vira KAFKA_DISPATCH_* e
+    # KAFKA_PARKED_* no pod). parkedCoalesceMaxEvents: 1 com
+    # parkedInflightPerPartition: 1 desliga o agrupamento.
+    tuning:
+      maxInflight: 32
+      inflightPerDest: 4
+      slowParkSeconds: 5
+      slowParkOnlyExcess: true
+      parkedHoldSeconds: 30
+      parkedMaxAttempts: 60
+      parkedMaxInflight: 8
+      parkedInflightPerPartition: 4
+      parkedCoalesceMaxEvents: 500
+      parkedCoalesceMaxBytes: 1048576
     resources:
       limits:
         cpu: "1000m"

@@ -391,10 +391,20 @@ class Settings(BaseSettings):
     KAFKA_PARKED_RETENTION_MS: int = 7 * 24 * 3600 * 1000
     KAFKA_PARKED_GROUP: str = "centralops-parked"
     KAFKA_PARKED_HOLD_SECONDS: float = 30.0
-    # Partições do estacionamento drenadas ao mesmo tempo (um lote em voo por
-    # partição). Um destino lento ou com muito atraso não segura a volta dos
-    # outros enquanto houver vaga.
+    # Partições do estacionamento drenadas ao mesmo tempo. Um destino lento ou
+    # com muito atraso não segura a volta dos outros enquanto houver vaga.
     KAFKA_PARKED_MAX_INFLIGHT: int = 8
+    # Dreno de destino que cobra por REQUISIÇÃO: registros do mesmo destino e
+    # org saem juntos (até MAX_EVENTS/MAX_BYTES) e até
+    # INFLIGHT_PER_PARTITION entregas ficam em voo por partição — ou seja, por
+    # destino. Antes, um registro em voo por destino: a 1,6 s por requisição o
+    # dreno não passava de ~54 mil registros/dia. Os padrões dos tetos são os do
+    # ``delivery.batch`` do destino (500 eventos, 1 MiB). MAX_EVENTS=1 e
+    # INFLIGHT_PER_PARTITION=1 voltam ao comportamento anterior. Destino com
+    # entrega em ordem ignora os três.
+    KAFKA_PARKED_INFLIGHT_PER_PARTITION: int = 4
+    KAFKA_PARKED_COALESCE_MAX_EVENTS: int = 500
+    KAFKA_PARKED_COALESCE_MAX_BYTES: int = 1024 * 1024
     # Teto de tentativas do DRENADOR para um lote estacionado cuja entrega
     # LEVANTA (desfecho ``retry``). Sem teto, um lote que sempre levanta era
     # re-tentado para sempre e prendia a partição dele — e todo destino que

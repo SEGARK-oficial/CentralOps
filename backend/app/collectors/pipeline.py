@@ -3410,6 +3410,7 @@ async def _send_chunk_with_retry(
     EVENTS_SENT: Any,
     BYTES_SENT: Any,
     RETRIES: Any,
+    split_on_reject: bool = False,
 ) -> Any:
     """Send ONE chunk with exponential-backoff retry.
 
@@ -3427,7 +3428,7 @@ async def _send_chunk_with_retry(
     and ``RETRIES`` (one per retry attempt). Returns the last ``DeliveryResult``.
     """
     from .circuit_breaker import BreakerOpen as _BreakerOpen
-    from .delivery import TransientDeliveryError
+    from .delivery import BatchRejected, TransientDeliveryError
     from .output._fastjson import dumps_bytes
     from .output.delivery_config import backoff_delay_s
 
@@ -3523,6 +3524,11 @@ async def _send_chunk_with_retry(
 
         elapsed = time.monotonic() - started
         DELIVERY_LATENCY.labels(**labels).observe(elapsed)
+
+        # Recusa do chunk inteiro num lote que o chamador juntou: ele re-entrega
+        # registro a registro, e só o ruim vai à DLQ (e é contado) lá.
+        if split_on_reject and result.rejected and not result.retryable and not result.accepted:
+            raise BatchRejected(dest_config.destination_id)
 
         EVENTS_SENT.labels(**labels).inc(result.accepted)
         if result.accepted > 0:
@@ -3627,9 +3633,13 @@ DISPATCH_REDIS: "ContextVar[Optional[Any]]" = ContextVar("dispatch_redis", defau
 
 
 async def dispatch_batch_to_destination(
-    destination_id: str, batch: list[Dict[str, Any]]
+    destination_id: str, batch: list[Dict[str, Any]], *, split_on_reject: bool = False
 ) -> DispatchOutcome:
     """Worker de dispatch **por destino**.
+
+    ``split_on_reject``: recusa permanente de um chunk inteiro levanta
+    ``BatchRejected`` em vez de ir à DLQ (o drenador do estacionamento junta
+    vários registros e precisa isolar o ruim).
 
     Totalmente funcional.  Resolve o destino, decifra secrets,
     verifica circuit breaker, fatia o lote em chunks
@@ -3650,7 +3660,7 @@ async def dispatch_batch_to_destination(
     from ..core.secrets import get_default_backend
     from . import circuit_breaker
     from .celery_app import get_worker_redis
-    from .delivery import persist_rejected_to_dlq
+    from .delivery import BatchRejected, TransientDeliveryError, persist_rejected_to_dlq
     from .metrics import (
         BYTES_SENT,
         DELIVERY_LATENCY,
@@ -3679,13 +3689,15 @@ async def dispatch_batch_to_destination(
             "persistindo lote na DLQ (error_kind=destination_missing, zero perda)",
             destination_id,
         )
-        await asyncio.to_thread(
+        if not await asyncio.to_thread(
             persist_batch_dlq,
             batch,
             destination_id=destination_id,
             error_kind="destination_missing",
             organization_id=_batch_org_id(batch),
-        )
+        ):
+            # Sem DLQ gravada o lote não tem cópia: quem chamou não pode commitar.
+            raise TransientDeliveryError(destination_id)
         DISPATCH_FAILURES.labels(
             target="destination", reason="destination_missing", destination_id=destination_id
         ).inc()
@@ -3715,13 +3727,15 @@ async def dispatch_batch_to_destination(
             "— lote p/ DLQ (error_kind=cross_tenant_destination, fail-closed)",
             destination_id, dest_config.organization_id, _batch_org,
         )
-        await asyncio.to_thread(
+        if not await asyncio.to_thread(
             persist_batch_dlq,
             batch,
             destination_id=destination_id,
             error_kind="cross_tenant_destination",
             organization_id=_batch_org,
-        )
+        ):
+            # Sem DLQ gravada o lote não tem cópia: quem chamou não pode commitar.
+            raise TransientDeliveryError(destination_id)
         DISPATCH_FAILURES.labels(
             target="destination", reason="cross_tenant_destination", destination_id=destination_id
         ).inc()
@@ -3866,6 +3880,7 @@ async def dispatch_batch_to_destination(
                     EVENTS_SENT=EVENTS_SENT,
                     BYTES_SENT=BYTES_SENT,
                     RETRIES=RETRIES,
+                    split_on_reject=split_on_reject,
                 )
                 accepted_total += last_result.accepted
                 rejected_total += len(last_result.rejected)
@@ -4050,6 +4065,9 @@ async def dispatch_batch_to_destination(
         # Registra o desfecho ANTES de propagar (best-effort: não mascara o erro) —
         # sem isto, "o breaker abriu" é justamente o caso invisível na escuta.
         await _capture_delivery_failed(batch, destination_id, "circuit breaker aberto")
+        raise
+    except BatchRejected:
+        # Não é desfecho: os mesmos eventos voltam em seguida, um registro por vez.
         raise
     except Exception as _dispatch_exc:  # noqa: BLE001 — só observa e re-levanta
         await _capture_delivery_failed(

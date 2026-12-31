@@ -53,6 +53,26 @@ spec:
           env:
             - name: SERVICE_ROLE
               value: "kafka-dispatcher"
+            - name: KAFKA_DISPATCH_MAX_INFLIGHT
+              value: {{ .Values.dataPlane.dispatcher.tuning.maxInflight | int64 | quote }}
+            - name: KAFKA_DISPATCH_INFLIGHT_PER_DEST
+              value: {{ .Values.dataPlane.dispatcher.tuning.inflightPerDest | int64 | quote }}
+            - name: KAFKA_DISPATCH_SLOW_PARK_SECONDS
+              value: {{ .Values.dataPlane.dispatcher.tuning.slowParkSeconds | quote }}
+            - name: KAFKA_DISPATCH_SLOW_PARK_ONLY_EXCESS
+              value: {{ .Values.dataPlane.dispatcher.tuning.slowParkOnlyExcess | quote }}
+            - name: KAFKA_PARKED_HOLD_SECONDS
+              value: {{ .Values.dataPlane.dispatcher.tuning.parkedHoldSeconds | quote }}
+            - name: KAFKA_PARKED_MAX_ATTEMPTS
+              value: {{ .Values.dataPlane.dispatcher.tuning.parkedMaxAttempts | int64 | quote }}
+            - name: KAFKA_PARKED_MAX_INFLIGHT
+              value: {{ .Values.dataPlane.dispatcher.tuning.parkedMaxInflight | int64 | quote }}
+            - name: KAFKA_PARKED_INFLIGHT_PER_PARTITION
+              value: {{ .Values.dataPlane.dispatcher.tuning.parkedInflightPerPartition | int64 | quote }}
+            - name: KAFKA_PARKED_COALESCE_MAX_EVENTS
+              value: {{ .Values.dataPlane.dispatcher.tuning.parkedCoalesceMaxEvents | int64 | quote }}
+            - name: KAFKA_PARKED_COALESCE_MAX_BYTES
+              value: {{ .Values.dataPlane.dispatcher.tuning.parkedCoalesceMaxBytes | int64 | quote }}
           {{- if .Values.dataPlane.dispatcher.probes.enabled }}
           # Liveness: verifica que o dispatcher está ciclando (heartbeat escrito
           # pelo processo Python a cada poll). Se o arquivo envelhecer mais de
