@@ -43,6 +43,8 @@ import type {
 
 type Feedback = { type: "success" | "error"; message: string }
 
+const DLQ_PAGE_SIZE = 50
+
 const STATUS_VARIANT: Record<DestinationHealthStatus, "success" | "warning" | "danger" | "default" | "outline"> = {
   healthy: "success",
   degraded: "warning",
@@ -93,7 +95,11 @@ const DestinationDetailPage: React.FC = () => {
   const [shadowing, setShadowing] = useState(false)
   const [testing, setTesting] = useState(false)
   const [metrics, setMetrics] = useState<DestinationMetrics | null>(null)
+  // `dlq` nulo sem `dlqError` = ainda carregando. Lista vazia só se afirma com resposta.
   const [dlq, setDlq] = useState<DestinationDlqResponse | null>(null)
+  const [dlqError, setDlqError] = useState<string | null>(null)
+  const [dlqLoadedAt, setDlqLoadedAt] = useState<Date | null>(null)
+  const [dlqLoading, setDlqLoading] = useState(false)
   const [expandedDlq, setExpandedDlq] = useState<string | null>(null)
   const [tap, setTap] = useState<Record<string, unknown>[] | null>(null)
 
@@ -128,13 +134,28 @@ const DestinationDetailPage: React.FC = () => {
     }
   }, [id])
 
-  const loadDlq = useCallback(async () => {
-    try {
-      setDlq(await api.getDestinationDlq(id, { limit: 50 }))
-    } catch {
-      setDlq(null)
-    }
-  }, [id])
+  const loadDlq = useCallback(
+    async (offset = 0) => {
+      setDlqLoading(true)
+      try {
+        const page = await api.getDestinationDlq(id, { limit: DLQ_PAGE_SIZE, ...(offset > 0 ? { offset } : {}) })
+        setDlq((prev) => {
+          if (offset === 0 || !prev) return page
+          // Evento novo desloca as páginas: a repetida não entra duas vezes.
+          const seen = new Set(prev.entries.map((e) => e.id))
+          return { ...page, entries: [...prev.entries, ...page.entries.filter((e) => !seen.has(e.id))] }
+        })
+        setDlqLoadedAt(new Date())
+        setDlqError(null)
+      } catch (err) {
+        // A última lista válida continua na tela, com o aviso da hora dela.
+        setDlqError(err instanceof Error ? err.message : t("detailPage.dlq.loadError"))
+      } finally {
+        setDlqLoading(false)
+      }
+    },
+    [id, t],
+  )
 
   const loadTap = useCallback(async () => {
     try {
@@ -142,6 +163,11 @@ const DestinationDetailPage: React.FC = () => {
     } catch {
       setTap(null)
     }
+  }, [id])
+
+  useEffect(() => {
+    setDlq(null)
+    setDlqError(null)
   }, [id])
 
   useEffect(() => {
@@ -243,6 +269,8 @@ const DestinationDetailPage: React.FC = () => {
   // Linha ``__raw__`` já regravada continua na lista, mas não se reprocessa.
   const dlqPending = dlq ? dlq.total - (dlq.by_error_kind.reprocessed ?? 0) : 0
 
+  const dlqKindLabel = (kind: string) => (kind === "reprocessed" ? t("detailPage.dlq.reprocessedLabel") : kind)
+
   const dlqReprocessAllDescription =
     dlqPending > 0
       ? t(isRaw ? "detailPage.rawDlq.reprocessAllDescription" : "detailPage.dlq.reprocessAllDescriptionWithCount", { count: dlqPending })
@@ -254,9 +282,11 @@ const DestinationDetailPage: React.FC = () => {
 
   const dlqCard = (
     <Card padding="md" className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-text">{t("detailPage.dlq.title")}</h3>
-        <div className="flex gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-text">
+          {t(isRaw ? "detailPage.rawDlq.listTitle" : "detailPage.dlq.title")}
+        </h2>
+        <div className="flex flex-wrap gap-2">
           {dlqPending > 0 && (
             <Button
               variant="primary"
@@ -268,7 +298,7 @@ const DestinationDetailPage: React.FC = () => {
               {t("detailPage.dlq.reprocessAll", { count: dlqPending })}
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={() => void loadDlq()} leftIcon={<RefreshCcwIcon size={14} />}>
+          <Button variant="outline" size="sm" onClick={() => void loadDlq()} loading={dlqLoading} leftIcon={<RefreshCcwIcon size={14} />}>
             {t("common:actions.refresh")}
           </Button>
         </div>
@@ -276,50 +306,61 @@ const DestinationDetailPage: React.FC = () => {
 
       <p className="text-xs text-text-secondary">{t(isRaw ? "detailPage.rawDlq.explanation" : "detailPage.dlq.onlyRejections")}</p>
 
-      {!dlq || dlq.total === 0 ? (
+      {dlq && dlqError && (
+        <Notice variant="warning" title={t("detailPage.dlq.staleTitle")}>
+          {t("detailPage.dlq.staleMessage", { when: dlqLoadedAt ? formatDateTime(dlqLoadedAt) : "", detail: dlqError })}
+        </Notice>
+      )}
+
+      {!dlq && dlqError ? (
+        <ErrorState title={t("detailPage.dlq.loadError")} message={dlqError} onRetry={() => void loadDlq()} />
+      ) : !dlq ? (
+        <div role="status" aria-label={t("detailPage.dlq.loading")}>
+          <SkeletonCard lines={3} />
+        </div>
+      ) : dlq.total === 0 ? (
         <p className="text-sm text-text-tertiary">{t(isRaw ? "detailPage.rawDlq.empty" : "detailPage.dlq.empty")}</p>
       ) : (
         <>
           <div className="flex flex-wrap gap-2">
             <Badge variant="outline">{t("detailPage.dlq.total", { count: dlq.total })}</Badge>
             {Object.entries(dlq.by_error_kind).map(([k, n]) => (
-              <Badge key={k} variant="danger">{k}: {n}</Badge>
+              <Badge key={k} variant={k === "reprocessed" ? "default" : "danger"}>{dlqKindLabel(k)}: {n}</Badge>
             ))}
           </div>
           <div className="divide-y divide-border">
             {dlq.entries.map((e) => (
               <div key={e.id} className="py-2">
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-between gap-2 text-left"
-                  onClick={() => setExpandedDlq(expandedDlq === e.id ? null : e.id)}
-                  aria-expanded={expandedDlq === e.id}
-                  aria-controls={`dlq-payload-${e.id}`}
-                >
-                  <span className="flex flex-wrap items-center gap-2">
-                    <Badge variant="danger" size="sm">{e.error_kind}</Badge>
-                    <span className="font-mono text-xs text-text-secondary">{e.event_id}</span>
-                    {e.error_detail && <span className="text-xs text-text-tertiary">— {e.error_detail}</span>}
-                  </span>
-                  <div className="flex items-center gap-2">
+                {/* Dois botões IRMÃOS: um dentro do outro é HTML inválido, e o
+                    leitor de tela não alcança o de dentro. */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    className="focus-ring flex min-h-7 min-w-0 flex-1 basis-64 flex-wrap items-center justify-between gap-2 rounded text-left"
+                    onClick={() => setExpandedDlq(expandedDlq === e.id ? null : e.id)}
+                    aria-expanded={expandedDlq === e.id}
+                    aria-controls={`dlq-payload-${e.id}`}
+                  >
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Badge variant={e.error_kind === "reprocessed" ? "default" : "danger"} size="sm">{dlqKindLabel(e.error_kind)}</Badge>
+                      <span className="break-all font-mono text-xs text-text-secondary">{e.event_id}</span>
+                      {e.error_detail && <span className="text-xs text-text-tertiary">— {e.error_detail}</span>}
+                    </span>
                     <span className="text-xs text-text-tertiary">{formatDateTime(e.created_at)}</span>
-                    {e.error_kind !== "reprocessed" && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        leftIcon={<RotateCcwIcon size={12} />}
-                        onClick={(ev) => {
-                          ev.stopPropagation()
-                          setReprocessEntryId(e.event_id)
-                        }}
-                        aria-label={t("detailPage.dlq.reprocessEntryAria", { eventId: e.event_id })}
-                        data-testid={`btn-reprocess-entry-${e.event_id}`}
-                      >
-                        {t("detailPage.dlq.reprocessEntry")}
-                      </Button>
-                    )}
-                  </div>
-                </button>
+                  </button>
+                  {e.error_kind !== "reprocessed" && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      leftIcon={<RotateCcwIcon size={12} />}
+                      onClick={() => setReprocessEntryId(e.event_id)}
+                      aria-label={t("detailPage.dlq.reprocessEntryAria", { eventId: e.event_id })}
+                      data-testid={`btn-reprocess-entry-${e.event_id}`}
+                    >
+                      {t("detailPage.dlq.reprocessEntry")}
+                    </Button>
+                  )}
+                </div>
                 {expandedDlq === e.id && (
                   <pre
                     id={`dlq-payload-${e.id}`}
@@ -331,6 +372,16 @@ const DestinationDetailPage: React.FC = () => {
               </div>
             ))}
           </div>
+          {dlq.entries.length < dlq.total && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-text-secondary" role="status">
+                {t("detailPage.dlq.showing", { shown: dlq.entries.length, count: dlq.total })}
+              </span>
+              <Button variant="outline" size="sm" loading={dlqLoading} onClick={() => void loadDlq(dlq.entries.length)} data-testid="btn-dlq-more">
+                {t("detailPage.dlq.loadMore")}
+              </Button>
+            </div>
+          )}
         </>
       )}
     </Card>

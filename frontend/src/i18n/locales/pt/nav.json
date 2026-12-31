@@ -112,6 +112,7 @@
       "integrations": "Integrações",
       "collectors": "Coletores",
       "destinations": "Destinos",
+      "rawDlq": "Eventos não processados",
       "routes": "Rotas",
       "flow": "Fluxo de dados",
       "detections": "Detecções",

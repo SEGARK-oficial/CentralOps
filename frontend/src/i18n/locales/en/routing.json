@@ -156,7 +156,8 @@
       "explanation": "Each row keeps the event as received, with integration, stream and error type. Fix the cause before reprocessing.",
       "empty": "No events stopped in processing.",
       "reprocessAllDescription": "Reprocess the {{count}} events? They go back to the raw topic and are processed again.",
-      "reprocessEntryDescription": "Reprocess only event {{eventId}}? It goes back to the raw topic."
+      "reprocessEntryDescription": "Reprocess only event {{eventId}}? It goes back to the raw topic.",
+      "listTitle": "Reprocessing queue"
     },
     "backToDestinations": "Destinations",
     "idLabel": "ID {{id}}",
@@ -231,7 +232,14 @@
       "reprocessEntryTitle": "Reprocess event",
       "reprocessEntryDescription": "Reprocess only event {{eventId}}? It will be re-queued for delivery.",
       "noPayload": "(no payload)",
-      "onlyRejections": "Only events the destination rejected for good (format, size, permission) end up here. A destination that is down sends nothing here: its batches wait in the parking topic and drain on their own when it comes back."
+      "onlyRejections": "Only events the destination rejected for good (format, size, permission) end up here. A destination that is down sends nothing here: its batches wait in the parking topic and drain on their own when it comes back.",
+      "loadError": "Could not load the list.",
+      "loading": "Loading events",
+      "staleTitle": "List out of date",
+      "staleMessage": "The refresh failed. Data from {{when}}. {{detail}}",
+      "showing": "Showing {{shown}} of {{count}}, newest first.",
+      "loadMore": "Load more",
+      "reprocessedLabel": "reprocessed"
     },
     "tap": {
       "title": "Live data-tap (recent events, redacted)",

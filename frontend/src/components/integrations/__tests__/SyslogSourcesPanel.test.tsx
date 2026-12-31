@@ -60,7 +60,7 @@ describe("SyslogSourcesPanel", () => {
     expect(screen.getByTestId("syslog-create")).toBeDisabled() // sem CIDR
     fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "10.0.5.7/32" } })
     fireEvent.click(screen.getByTestId("syslog-add-rule"))
-    fireEvent.change(screen.getByLabelText("when-0"), { target: { value: "@fortigate" } })
+    fireEvent.change(screen.getByLabelText("Condição da regra 1"), { target: { value: "@fortigate" } })
     expect(screen.getByTestId("syslog-create")).not.toBeDisabled()
     fireEvent.click(screen.getByTestId("syslog-create"))
     await waitFor(() => expect(mocked.createSyslogSource).toHaveBeenCalledTimes(1))
@@ -190,5 +190,87 @@ describe("SyslogSourcesPanel", () => {
       await waitFor(() => expect(mocked.createSyslogSource).toHaveBeenCalledTimes(1))
       expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     })
+  })
+
+  it("falha ao carregar não vira 'nenhuma fonte', e dá para tentar de novo", async () => {
+    mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
+    mocked.listSyslogSources.mockRejectedValueOnce(new Error("Banco indisponível")).mockResolvedValue([source])
+    render(<SyslogSourcesPanel integrationId={7} canManage />)
+    expect(await screen.findByText("Banco indisponível")).toBeInTheDocument()
+    expect(screen.queryByText(/Nenhuma fonte cadastrada/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+    expect(await screen.findByTestId("syslog-source-3")).toBeInTheDocument()
+  })
+
+  it("edita o fuso de uma fonte existente sem recriá-la", async () => {
+    mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
+    mocked.listSyslogSources.mockResolvedValue([source])
+    mocked.updateSyslogSource.mockResolvedValue({ ...source, timezone: "America/Sao_Paulo" })
+    render(<SyslogSourcesPanel integrationId={7} canManage />)
+    expect((await screen.findByTestId("syslog-source-3")).textContent).toContain("fuso UTC")
+    fireEvent.click(screen.getByRole("button", { name: "Editar a fonte fw-edge" }))
+    expect(screen.getByTestId("syslog-name")).toHaveValue("fw-edge")
+    expect(screen.getByTestId("syslog-name")).toHaveFocus()
+    fireEvent.change(screen.getByTestId("syslog-timezone"), { target: { value: "America/Sao_Paulo" } })
+    fireEvent.click(screen.getByRole("button", { name: "Salvar alterações" }))
+    await waitFor(() => expect(screen.getByTestId("syslog-source-3").textContent).toContain("fuso America/Sao_Paulo"))
+    expect(mocked.updateSyslogSource).toHaveBeenCalledWith(3, {
+      name: "fw-edge", source_cidr: "10.0.5.7/32", listen_port: null, transport: "any", default_stream: "traffic",
+      classifier: { rules: [{ when: "@fortigate", stream: "traffic" }] }, timezone: "America/Sao_Paulo",
+    })
+    expect(mocked.createSyslogSource).not.toHaveBeenCalled()
+    expect(screen.getByRole("button", { name: "Editar a fonte fw-edge" })).toHaveFocus()
+    expect(screen.getByTestId("syslog-name")).toHaveValue("")
+  })
+
+  it("tirar o TLS de uma fonte com certificado apaga o certificado junto", async () => {
+    const tls: api.SyslogSource = { ...source, transport: "tls", client_cert: { sha256: "ab", subject: "CN=fw", expires_at: "2027-01-01T00:00:00Z" } }
+    mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
+    mocked.listSyslogSources.mockResolvedValue([tls])
+    mocked.updateSyslogSource.mockResolvedValue(source)
+    render(<SyslogSourcesPanel integrationId={7} canManage />)
+    fireEvent.click(await screen.findByRole("button", { name: "Editar a fonte fw-edge" }))
+    expect(screen.getByText(/Já existe o certificado de CN=fw/)).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText(/^Transporte/))
+    fireEvent.click(await screen.findByRole("option", { name: "TCP" }))
+    fireEvent.click(screen.getByRole("button", { name: "Salvar alterações" }))
+    await waitFor(() => expect(mocked.updateSyslogSource).toHaveBeenCalledTimes(1))
+    expect(mocked.updateSyslogSource.mock.calls[0][1]).toMatchObject({ transport: "tcp", client_cert_pem: "" })
+  })
+
+  it("aponta o fuso inválido no próprio campo, venha do navegador ou do servidor", async () => {
+    mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
+    mocked.listSyslogSources.mockResolvedValue([])
+    render(<SyslogSourcesPanel integrationId={7} canManage />)
+    await screen.findByText(/Nenhuma fonte cadastrada/)
+    fireEvent.change(screen.getByTestId("syslog-name"), { target: { value: "fw-edge" } })
+    fireEvent.change(screen.getByTestId("syslog-cidr"), { target: { value: "10.0.5.7/32" } })
+    const tz = screen.getByTestId("syslog-timezone")
+    fireEvent.change(tz, { target: { value: "Brasilia" } })
+    fireEvent.click(screen.getByTestId("syslog-create"))
+    expect(tz).toHaveAttribute("aria-invalid", "true")
+    expect(tz).toHaveFocus()
+    expect(tz).toHaveAccessibleDescription(/Fuso inválido/)
+    expect(mocked.createSyslogSource).not.toHaveBeenCalled()
+
+    // O servidor é mais estrito (diferencia maiúsculas): o erro dele cai no mesmo campo.
+    mocked.createSyslogSource.mockRejectedValue(Object.assign(new Error("fuso inválido: america/sao_paulo"), { code: "syslog.invalid_timezone" }))
+    fireEvent.change(tz, { target: { value: "america/sao_paulo" } })
+    fireEvent.click(screen.getByTestId("syslog-create"))
+    await waitFor(() => expect(tz).toHaveAccessibleDescription("fuso inválido: america/sao_paulo"))
+    expect(screen.getByTestId("syslog-name")).toHaveValue("fw-edge") // nada a redigitar
+  })
+
+  it("remover pede confirmação com o nome da fonte", async () => {
+    mocked.getIngestInfo.mockResolvedValue(info("push", ["traffic"]))
+    mocked.listSyslogSources.mockResolvedValue([source])
+    mocked.deleteSyslogSource.mockResolvedValue(undefined)
+    render(<SyslogSourcesPanel integrationId={7} canManage />)
+    fireEvent.click(await screen.findByRole("button", { name: "Remover a fonte fw-edge" }))
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("fw-edge")
+    expect(mocked.deleteSyslogSource).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId("syslog-delete-dialog-confirm"))
+    await waitFor(() => expect(screen.queryByTestId("syslog-source-3")).not.toBeInTheDocument())
+    expect(mocked.deleteSyslogSource).toHaveBeenCalledWith(3)
   })
 })

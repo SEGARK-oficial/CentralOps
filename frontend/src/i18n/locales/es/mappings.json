@@ -428,7 +428,12 @@
     "tolerantAriaLabel": "tolerant: continuar aunque falle el parseo",
     "tolerantHint": "(continúa incluso si el parseo falla)",
     "moveUp": "Mover operación hacia arriba",
-    "moveDown": "Mover operación hacia abajo"
+    "moveDown": "Mover operación hacia abajo",
+    "ops": {
+      "json_parse": "texto JSON se convierte en campos",
+      "kv_parse": "texto clave=valor se convierte en campos",
+      "fortios_time": "fecha y hora de FortiOS se convierten en instante"
+    }
   },
   "dryRunStatusBar": {
     "statusAriaLabel": "Estado del dry-run",
