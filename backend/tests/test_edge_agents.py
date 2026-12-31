@@ -20,7 +20,7 @@ os.environ.setdefault("SESSION_SECURE_COOKIE", "false")
 import fakeredis
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from backend.app import main as app_main
@@ -124,6 +124,9 @@ def env(monkeypatch, tmp_path):
     # Em arquivo, uma conexão por sessão: aqui a auditoria usa o mesmo banco e grava
     # enquanto outra thread fecha a sessão da requisição. Numa conexão só, o sqlite3 quebra.
     engine = create_engine(f"sqlite:///{tmp_path}/env.db")
+    # Banco descartável: sem isto, criar as tabelas leva 0,4 s em vez de 0,03 s por teste.
+    event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA journal_mode=MEMORY"))
+    event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA synchronous=OFF"))
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
 
