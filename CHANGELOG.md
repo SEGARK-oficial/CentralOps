@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.32.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.31.0...v2.32.0) (2026-12-31)
+
+
+### Features
+
+* agentes de coleta por cliente ([#194](https://github.com/SEGARK-oficial/CentralOps/issues/194)) ([1c18b40](https://github.com/SEGARK-oficial/CentralOps/commit/1c18b40e5040a49feb59414b0352f1f57aebe315))
+
 ## [2.31.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.30.0...v2.31.0) (2026-12-31)
 
 
