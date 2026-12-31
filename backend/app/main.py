@@ -365,6 +365,11 @@ async def audit_api_requests(request: Request, call_next):
     # transporte do SDK já limita.
     if request.url.path == MCP_ENDPOINT_PATH:
         return await call_next(request)
+    # Ingestão push: o corpo é log do cliente e chega em alto volume. Auditar
+    # gravaria uma linha por lote, com trecho do conteúdo, e leria o corpo
+    # inteiro antes de autenticar o token.
+    if ingest.DATA_PATH_RE.fullmatch(request.url.path):
+        return await call_next(request)
 
     request, request_payload = await _capture_request_payload(request)
 

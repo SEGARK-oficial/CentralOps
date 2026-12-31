@@ -22,9 +22,10 @@ import dataclasses
 import hashlib
 import json
 import logging
+import re
 import time
 import zlib
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel
@@ -48,6 +49,19 @@ router = APIRouter(prefix="/ingest", tags=["ingest"])
 # Caps por requisição (defesa contra payloads abusivos antes do data-plane).
 _MAX_BODY_BYTES = 16 * 1024 * 1024  # 16 MiB
 _MAX_EVENTS_PER_REQUEST = 20_000
+# Id de lote escolhido pelo remetente (``X-CentralOps-Batch-Id``).
+_BATCH_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+# Caminhos que carregam LOG DO CLIENTE: a auditoria (``main.py``) não os lê nem
+# grava. Lista exata — a gestão de token (/ingest/integrations/...) fica de fora
+# e segue auditada. Rota de dados nova entra aqui (há teste cobrando).
+DATA_PATH_RE = re.compile(
+    r"/api/ingest/(?:"
+    r"[^/]+"
+    r"|hec/[^/]+/services/collector(?:(?:/event|/raw|/health)(?:/1\.0)?)?"
+    r"|otlp/[^/]+/v1/logs"
+    r"|firehose/[^/]+"
+    r")/?"
+)
 # Espera sugerida ao edge quando o data-plane não gravou (broker fora).
 _RETRY_AFTER_S = 20
 # Teto por-evento individual (após o teto do corpo). Um único evento gigante trava a
@@ -70,6 +84,7 @@ class IngestResponse(BaseModel):
     type_errors: int = 0      # JSON válido mas não é objeto (ex.: número/string/null soltos)
     oversized: int = 0        # eventos individuais acima de _MAX_EVENT_BYTES
     error_detail: Optional[str] = None  # amostra do 1º erro (diagnóstico, sem vazar payload)
+    batch_id: Optional[str] = None  # eco do X-CentralOps-Batch-Id
 
 
 @dataclasses.dataclass
@@ -260,17 +275,25 @@ def _parse_events(body: bytes, content_type: str) -> _ParsedBatch:
     return batch
 
 
-def _stamp(event: dict, stream: str) -> dict:
-    """Carimba ``_ingest`` com um id estável por CONTEÚDO (dedupe idempotente sob
-    retry) + timestamp de recepção. O id é computado ANTES de adicionar metadados
-    voláteis para não envenenar o hash."""
-    digest = hashlib.sha256(
-        json.dumps(event, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    ).hexdigest()
+def _stamp(event: dict, stream: str, event_id: Optional[str] = None) -> dict:
+    """Carimba ``_ingest`` com o id de dedupe + timestamp de recepção. Sem
+    ``event_id`` o id é o hash do CONTEÚDO (idempotente sob retry), computado
+    ANTES de adicionar metadados voláteis para não envenenar o hash."""
+    if event_id is None:
+        event_id = hashlib.sha256(
+            json.dumps(event, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()
     from ..collectors.base import utcnow_iso
 
-    event["_ingest"] = {"id": digest, "received_at": utcnow_iso(), "stream": stream}
+    event["_ingest"] = {"id": event_id, "received_at": utcnow_iso(), "stream": stream}
     return event
+
+
+def _batch_event_id(integration_id: int, stream: str, batch_id: str, position: int) -> str:
+    """Id por POSIÇÃO no lote: reenviar o mesmo lote repete os ids, e linhas
+    idênticas em posições diferentes continuam sendo eventos distintos."""
+    key = json.dumps([integration_id, stream, batch_id, position])
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 # ── Núcleo comum dos endpoints de ingestão ─────────────────────────────────
@@ -362,7 +385,9 @@ def _count_rejections(integ: models.Integration, stream: str, batch: _ParsedBatc
 
 
 
-async def _store_events(integ: models.Integration, stream: str, stamped: List[dict]) -> int:
+async def _store_events(
+    integ: models.Integration, stream: str, stamped: List[dict], ids: Optional[List[str]] = None
+) -> int:
     """Grava os eventos no tópico raw e devolve quantos foram aceitos.
 
     ADR-0018 Onda 2: o 200 só sai DEPOIS do ack do tópico raw (acks=all). O Kafka
@@ -370,7 +395,7 @@ async def _store_events(integ: models.Integration, stream: str, stamped: List[di
     disco dela. Nunca um 200 de evento que não está gravado. A lista Redis de
     antes (sem broker) saiu na Onda 5."""
     try:
-        accepted = await produce_raw_async(integ.id, stream, stamped)
+        accepted = await produce_raw_async(integ.id, stream, stamped, ids=ids)
     except OversizedRawEventError as exc:
         logger.warning("ingest: %s", exc)
         raise HTTPException(
@@ -401,6 +426,7 @@ async def ingest(
     response: Response,
     authorization: Optional[str] = Header(default=None),
     x_centralops_ingest_token: Optional[str] = Header(default=None),
+    x_centralops_batch_id: Optional[str] = Header(default=None),
     db: Session = Depends(database.get_session),
 ) -> IngestResponse:
     """Recebe eventos crus de um edge-collector e os grava no tópico raw.
@@ -410,10 +436,24 @@ async def ingest(
     concede acesso a todos os ``stream`` registrados DESSA integração (o ``stream``
     no path é só o canal de dados, não um vetor de escopo). Não há acesso
     cross-org: o token resolve exatamente a integração que o emitiu. Valida que a
-    plataforma é ``transport="push"`` e que o ``stream`` existe para ela."""
+    plataforma é ``transport="push"`` e que o ``stream`` existe para ela.
+
+    ``X-CentralOps-Batch-Id`` (opcional): identifica o lote para que o reenvio
+    dele seja deduplicado por posição, não por conteúdo."""
     token = _extract_token(authorization, x_centralops_ingest_token)
     integ = _authenticate(db, token)
     _admit(integ, stream)
+    batch_id = x_centralops_batch_id
+    if batch_id is not None and not _BATCH_ID_RE.fullmatch(batch_id):
+        raise ApiError(
+            "ingest.invalid_batch_id",
+            status.HTTP_400_BAD_REQUEST,
+            messages={
+                "pt": "X-CentralOps-Batch-Id inválido: use de 1 a 64 caracteres de A-Z, a-z, 0-9, '.', '_' ou '-'",
+                "en": "invalid X-CentralOps-Batch-Id: use 1 to 64 characters from A-Z, a-z, 0-9, '.', '_' or '-'",
+                "es": "X-CentralOps-Batch-Id no válido: use de 1 a 64 caracteres de A-Z, a-z, 0-9, '.', '_' o '-'",
+            },
+        )
 
     body = await _read_body(request)
     batch = _parse_events(body, request.headers.get("content-type", ""))
@@ -428,13 +468,22 @@ async def ingest(
             accepted=accepted,
             parse_errors=batch.parse_errors, type_errors=batch.type_errors,
             oversized=batch.oversized, error_detail=batch.first_error,
+            batch_id=batch_id,
         )
 
     if not batch.events:
         return _resp(accepted=0)
 
-    stamped = [_stamp(ev, stream) for ev in batch.events]
-    return _resp(accepted=await _store_events(integ, stream, stamped))
+    ids = (
+        None
+        if batch_id is None
+        else [
+            _batch_event_id(cast(int, integ.id), stream, batch_id, i)
+            for i in range(len(batch.events))
+        ]
+    )
+    stamped = [_stamp(ev, stream, ids[i] if ids else None) for i, ev in enumerate(batch.events)]
+    return _resp(accepted=await _store_events(integ, stream, stamped, ids))
 
 
 # ── 1b. Splunk HEC e OTLP/HTTP (ADR-0018 Onda 2b) ───────────────────────────
