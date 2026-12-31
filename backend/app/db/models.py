@@ -1391,7 +1391,7 @@ class EdgeAgent(Base):
     enrolled_at = Column(DateTime, nullable=True)
     revoked_at = Column(DateTime, nullable=True)
 
-    #: Último contato autenticado de qualquer tipo (registro, eventos ou sinal).
+    #: Último contato do serviço (eventos ou sinal). O registro não conta.
     last_seen_at = Column(DateTime, nullable=True)
     #: Último lote com evento aceito.
     last_event_at = Column(DateTime, nullable=True)

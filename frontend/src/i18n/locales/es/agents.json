@@ -127,7 +127,7 @@
     "newTab": "(se abre en otra pestaña)",
     "installHelp": "Ejecútelo en la carpeta donde está el archivo.",
     "urlHelp": "Si el servidor llega a esta consola por otra dirección, cambie el valor de --url.",
-    "pointHelp": "En el syslog de cada equipo, use la IP de este servidor y el puerto 514.",
+    "pointHelp": "En el syslog de cada equipo, use la IP de este servidor y el puerto 514. Abra ese puerto en el firewall del servidor solo para la red de los equipos.",
     "progress": {
       "waiting": "Esperando el registro del agente.",
       "registered": "Agente registrado. Falta iniciar el servicio.",

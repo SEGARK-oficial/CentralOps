@@ -127,7 +127,7 @@
     "newTab": "(abre em outra aba)",
     "installHelp": "Rode na pasta onde o arquivo está.",
     "urlHelp": "Se o servidor chega a este console por outro endereço, troque o valor de --url.",
-    "pointHelp": "No syslog de cada equipamento, use o IP deste servidor e a porta 514.",
+    "pointHelp": "No syslog de cada equipamento, use o IP deste servidor e a porta 514. Libere essa porta no firewall do servidor só para a rede dos equipamentos.",
     "progress": {
       "waiting": "Aguardando o registro do agente.",
       "registered": "Agente registrado. Falta iniciar o serviço.",

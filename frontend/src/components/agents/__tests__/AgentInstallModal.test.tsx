@@ -12,6 +12,8 @@ import { AgentInstallModal, type InstallSession } from "../AgentInstallModal"
 import { makeAgent, makeDetail, makePendingAgent, minutesAhead } from "./agentFixtures"
 
 const mocked = vi.mocked(api)
+/** O teste roda em http; o comando sai em https, o único que o agente aceita. */
+const HTTPS_ORIGIN = window.location.origin.replace("http://", "https://")
 
 const session = (overrides: Partial<InstallSession> = {}): InstallSession => ({
   agent: makePendingAgent(),
@@ -39,7 +41,7 @@ describe("AgentInstallModal", () => {
     await flush()
     expect(screen.getByRole("dialog", { name: "Instalar Matriz" })).toBeInTheDocument()
     expect(screen.getByTestId("cmd-install")).toHaveTextContent("sudo apt install ./centralops-agent_*_linux_amd64.deb")
-    expect(screen.getByTestId("cmd-enroll").textContent).toBe(`sudo centralops-agent enroll --url ${window.location.origin} --code coe_7_primeiro`)
+    expect(screen.getByTestId("cmd-enroll").textContent).toBe(`sudo centralops-agent enroll --url ${HTTPS_ORIGIN} --code coe_7_primeiro`)
     expect(screen.getByTestId("cmd-start")).toHaveTextContent("sudo systemctl enable --now centralops-agent")
     expect(screen.getByTestId("enroll-deadline")).toHaveTextContent(/vale até .+faltam 60 minutos.+só desta vez/)
     expect(screen.getByRole("link", { name: /Abrir downloads/ })).toHaveAttribute("href", "https://github.com/SEGARK-oficial/centralops-agent/releases/latest")
@@ -124,7 +126,7 @@ describe("AgentInstallModal", () => {
     await flush()
     fireEvent.click(screen.getByRole("button", { name: "Copiar o comando de registro" }))
     await flush()
-    expect(writeText).toHaveBeenCalledWith(`sudo centralops-agent enroll --url ${window.location.origin} --code coe_7_primeiro`)
+    expect(writeText).toHaveBeenCalledWith(`sudo centralops-agent enroll --url ${HTTPS_ORIGIN} --code coe_7_primeiro`)
     expect(screen.getAllByText("Copiado").length).toBeGreaterThan(0)
   })
 

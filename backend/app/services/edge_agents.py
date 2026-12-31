@@ -88,8 +88,10 @@ def redeem_code(
         )
         .values(
             enroll_code_hash=None, enroll_expires_at=None, token_hash=digest,
-            enrolled_at=now, revoked_at=None, last_seen_at=now, remote_ip=remote_ip,
+            enrolled_at=now, revoked_at=None, remote_ip=remote_ip,
             # Outra instalação: os contadores da anterior não são dela.
+            # Nem o último contato: quem registra é um comando, e o serviço pode não ter subido.
+            last_seen_at=None,
             started_at=None, counters_at=None, received_events=None, kernel_drops=None, lost_events=None,
             queue_bytes=None, queue_capacity_bytes=None, oldest_batch_age_s=None, events_per_min=None,
             os_name=None, **{k: reported.get(k) for k in ("version", "hostname", "os", "arch")},

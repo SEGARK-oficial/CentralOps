@@ -127,7 +127,7 @@
     "newTab": "(opens in a new tab)",
     "installHelp": "Run it in the folder where the file is.",
     "urlHelp": "If the server reaches this console by another address, change the --url value.",
-    "pointHelp": "In the syslog settings of each device, use this server's IP and port 514.",
+    "pointHelp": "In the syslog settings of each device, use this server's IP and port 514. Open that port on the server firewall for the device network only.",
     "progress": {
       "waiting": "Waiting for the agent to enroll.",
       "registered": "Agent enrolled. The service still has to be started.",

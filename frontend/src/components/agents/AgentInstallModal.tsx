@@ -21,6 +21,8 @@ import { CopyCommand } from "./CopyCommand"
 
 const RELEASES_URL = "https://github.com/SEGARK-oficial/centralops-agent/releases/latest"
 const POLL_MS = 5000
+/** O agente só fala HTTPS, mesmo que este console tenha sido aberto por http. */
+const CONSOLE_URL = window.location.origin.replace(/^http:/, "https:")
 
 const DISTROS = ["debian", "rhel"] as const
 const ARCHS = ["amd64", "arm64"] as const
@@ -171,7 +173,7 @@ const InstallGuide: React.FC<{ session: InstallSession; onClose: () => void }> =
           ) : (
             <>
               <CopyCommand
-                command={`sudo centralops-agent enroll --url ${window.location.origin} --code ${enroll.enroll_code}`}
+                command={`sudo centralops-agent enroll --url ${CONSOLE_URL} --code ${enroll.enroll_code}`}
                 copyLabel={t("copy.enrollCommand")}
                 data-testid="cmd-enroll"
               />

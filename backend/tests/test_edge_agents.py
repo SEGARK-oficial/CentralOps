@@ -231,7 +231,11 @@ def test_exclusao_recusada_enquanto_houver_fonte(env):
 
 
 def test_estados(env):
-    agent_id, _ = env.agent()
+    agent_id, token = env.agent()
+    # Registrado, mas o serviço ainda não deu sinal: não está no ar.
+    fresh = env.read(agent_id)
+    assert fresh["state"] == "silent" and fresh["enrolled_at"] and fresh["last_seen_at"] is None
+    assert env.beat(token).status_code == 200
     assert env.read(agent_id)["state"] == "online"
     now = edge_agents.utcnow()
     env.edit(agent_id, last_seen_at=now - timedelta(seconds=170))
@@ -397,7 +401,7 @@ def test_codigo_usado_vencido_ou_invalido_da_a_mesma_resposta(env):
     assert (r.json()["agent_id"], r.json()["name"]) == (agent_id, "Matriz")
     assert r.json()["token"].startswith(f"coa_{agent_id}_")
     detail = env.read(agent_id)
-    assert (detail["state"], detail["hostname"], detail["version"], detail["arch"]) == ("online", "fw-relay-01", "0.1.0", "amd64")
+    assert (detail["state"], detail["hostname"], detail["version"], detail["arch"]) == ("silent", "fw-relay-01", "0.1.0", "amd64")
     used = env.enroll(code)
 
     late = env.create()
@@ -488,8 +492,9 @@ def test_revogado_recebe_403_e_o_registro_novo_mata_o_token_antigo(env):
     assert env.read(agent_id)["state"] == "revoked"  # só cai quando o código é usado
     assert env.beat(old).status_code == 403
     new = env.enroll(code).json()["token"]
-    assert env.read(agent_id)["state"] == "online"
+    assert env.read(agent_id)["state"] == "silent"
     assert env.beat(new).status_code == 200
+    assert env.read(agent_id)["state"] == "online"
     assert env.beat(old).status_code == 401
 
 
@@ -617,14 +622,22 @@ def test_lote_sem_id_valido_e_400(env, batch):
     assert r.status_code == 400 and _code(r) == "ingest.invalid_batch_id"
 
 
-def test_linha_que_sempre_falharia_nao_derruba_o_lote(env):
+def test_linha_que_sempre_falharia_nao_derruba_o_lote(env, monkeypatch):
     """O agente reenvia o mesmo lote até dar certo: um 500 por causa de uma linha
     travaria a fila dele para sempre."""
+    classify = agent_routing.classify_line
+
+    def explode(raw, *args, **kwargs):
+        if raw == b"defeito no parser":
+            raise RuntimeError("defeito")
+        return classify(raw, *args, **kwargs)
+
+    monkeypatch.setattr(agent_routing, "classify_line", explode)
     agent_id, token = env.agent()
     env.source(agent_id)
     r = env.send(
         token, _line("boa"),
-        _line("<13>LEEF:2.0|a|b|c|d|xyz|k=v"),                        # o parser levanta
+        _line("defeito no parser"),
         '{"message":"\\ud800 solto","_agent":{"peer":"10.0.0.1","transport":"udp"}}',  # surrogate
         "[" * 100_000, "nao e json", "[1]", "null",
         {"message": "sem _agent"}, {"message": 7, "_agent": {"peer": "10.0.0.1", "transport": "udp"}},
