@@ -407,7 +407,11 @@ workers:
 ingress:
   enabled: true
   className: "traefik"
-  annotations: {}
+  annotations:
+    # Só o ingress-nginx lê (o Traefik não limita o corpo por padrão): sem isto
+    # ele corta a ingestão em 1 MiB. Não abre 16 MiB para a API toda: o nginx do
+    # frontend, atrás do Ingress, segue em 1 MiB fora de /api/ingest/.
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
   hosts:
     - host: ""
       paths:

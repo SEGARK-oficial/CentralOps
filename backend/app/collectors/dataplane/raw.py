@@ -25,6 +25,7 @@ import logging
 import random
 import zlib
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from ...core.config import settings
@@ -237,7 +238,7 @@ def produce_raw(
         return 0
     if ids is not None and len(ids) != len(events):
         raise ValueError("ids e events com tamanhos diferentes")
-    from .kafka_transport import _exceeds_request_limit, _producer_thread
+    from .kafka_transport import _exceeds_request_limit
 
     _ensure_raw_topic()
     limit = max(1, int(settings.KAFKA_MAX_REQUEST_BYTES * 0.9))
@@ -273,10 +274,41 @@ def produce_raw(
                     )
                 value = packed
             planned.append((key, value, shard))
-    topic = raw_topic()
-    for key, value, shard in planned:
-        _producer_thread._produce_value("__raw__", value, key, topic, spread=(base, shard))
+    _produce_shards(planned, base)
     return len(events)
+
+
+#: Shards gravados ao mesmo tempo por lote.
+_SHARD_WRITERS = 16
+
+
+def _produce_shards(planned: List[Tuple[bytes, bytes, int]], base: int) -> None:
+    """Grava os registros, um shard por thread; dentro do shard, em ordem.
+
+    Um lote com ids vira até ``KAFKA_RAW_SHARDS_PER_STREAM`` registros, e cada
+    gravação espera o ack: em série, 16 shards a ~8 ms seguravam a requisição (ou o
+    flush do syslog) por mais de 100 ms. Só volta quando TODAS terminaram; se uma
+    falhou, levanta, e o reenvio do lote é absorvido pelo dedupe.
+    """
+    from .kafka_transport import _producer_thread
+
+    topic = raw_topic()
+    by_shard: Dict[int, List[Tuple[bytes, bytes]]] = {}
+    for key, value, shard in planned:
+        by_shard.setdefault(shard, []).append((key, value))
+
+    def _write(shard: int) -> None:
+        for key, value in by_shard[shard]:
+            _producer_thread._produce_value("__raw__", value, key, topic, spread=(base, shard))
+
+    if len(by_shard) == 1:
+        _write(next(iter(by_shard)))
+        return
+    with ThreadPoolExecutor(
+        max_workers=min(_SHARD_WRITERS, len(by_shard)), thread_name_prefix="raw-produce"
+    ) as pool:
+        for done in [pool.submit(_write, shard) for shard in by_shard]:
+            done.result()
 
 
 async def produce_raw_async(

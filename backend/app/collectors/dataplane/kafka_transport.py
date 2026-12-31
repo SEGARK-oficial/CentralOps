@@ -782,6 +782,10 @@ class _ProducerThread:
         outcome = "ok"
         fut: Optional[concurrent.futures.Future] = None
         try:
+            # Quem chega aqui sem passar por ``produce`` (o tópico raw) também precisa
+            # recriar o producer descartado por erro fatal: sem isto, ingestão e coleta
+            # falhavam em todo envio até o processo reiniciar.
+            self._ensure_started()
             fut = asyncio.run_coroutine_threadsafe(
                 self._bounded_send(value, key, topic, spread), self._loop
             )
