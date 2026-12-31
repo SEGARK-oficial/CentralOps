@@ -182,7 +182,7 @@ def test_load_source_table_le_do_banco_e_ignora_fonte_invalida(monkeypatch, tmp_
     assert t.resolve("10.0.6.9", 514, "udp") is None and t.resolve("10.0.7.9", 514, "udp") is None
 
 
-def test_o_receptor_aplica_o_fuso_da_fonte():
+def test_o_receptor_aplica_o_fuso_da_fonte(raw):
     from dataclasses import replace
 
     table = _sources(("127.0.0.0/8", None, "any", 9, "fortinet_fortigate", {}, "traffic"))
@@ -190,5 +190,6 @@ def test_o_receptor_aplica_o_fuso_da_fonte():
     entry.match = replace(entry.match, timezone="America/Sao_Paulo")
     rec = _receiver(table)
     assert rec.handle_line(b"<34>Jun 15 11:22:33 fw a: x", peer_ip="127.0.0.1", port=514, transport="udp") == "accepted"
-    (event,) = next(iter(rec._queues.values()))
+    asyncio.run(rec.flush())
+    (event,) = raw[(9, "traffic")]
     assert event["timestamp"].endswith("T14:22:33.000Z") and event["source_tz"] == "America/Sao_Paulo"
