@@ -216,7 +216,9 @@ def _parse_events(body: bytes, content_type: str) -> _ParsedBatch:
 
     if is_ndjson:
         # Cada linha é independente: uma inválida vira parse_error e o loop continua.
-        for line in text.splitlines():
+        # Só "\n": ``splitlines`` também corta em U+2028, U+2029 e U+0085, que são
+        # válidos dentro de uma string JSON, e partia o evento ao meio.
+        for line in text.split("\n"):
             line = line.strip()
             if not line:
                 continue
@@ -508,9 +510,9 @@ def _parse_hec(body: bytes, *, raw: bool) -> _ParsedBatch:
     text = body.decode("utf-8", errors="replace")
     batch = _ParsedBatch()
     if raw:
-        for line in text.splitlines():
+        for line in text.split("\n"):
             if line.strip():
-                _collect(batch, {"message": line})
+                _collect(batch, {"message": line.rstrip("\r")})
     else:
         decoder = json.JSONDecoder()
         i, n = 0, len(text)

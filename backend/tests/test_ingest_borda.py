@@ -204,6 +204,26 @@ def test_chunked_gzip_body_reaches_the_route(env):
     assert [e["msg"] for e in broker.events()] == ["linha-do-cliente"] * 2
 
 
+# ── Separação de linhas ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("sep", ["\u2028", "\u2029", "\x85"])
+def test_unicode_line_separator_does_not_split_the_event(env, sep):
+    """São caracteres válidos dentro de uma string JSON; só "\\n" separa eventos."""
+    client, _iid, token, _broker, _rows = env
+    line = json.dumps({"msg": f"antes{sep}depois"}, ensure_ascii=False)
+    body = f"{line}\r\n{line}\n".encode()
+
+    r = client.post("/api/ingest/traffic", content=body, headers=_headers(token, "lote-u"))
+    assert (r.json()["accepted"], r.json()["parse_errors"]) == (2, 0)
+
+    raw = client.post(
+        "/api/ingest/hec/traffic/services/collector/raw/1.0", content=body, headers=_headers(token, "lote-h")
+    )
+    assert raw.status_code == 200
+    assert ingest_router._parse_hec(body, raw=True).events == [{"message": line}] * 2
+
+
 # ── X-CentralOps-Batch-Id ───────────────────────────────────────────────────
 
 
