@@ -20,15 +20,27 @@ não assumida — hoje ela é só um comentário no pipeline, e comentário não
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import time
 from collections import Counter, OrderedDict
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Sequence, Tuple
 
+from sqlalchemy import case
+
+from .. import config_snapshot
 from ..normalize.dotpath import compile_source  # noqa: F401  (reexport p/ testes)
 from .applier import ApplyStats, apply, evaluate_when, extract_key
-from .cache import CacheState, EnrichCache, L1Cache, build_redis_client, cache_key
+from .cache import (
+    CacheState,
+    EnrichCache,
+    L1Cache,
+    build_redis_client,
+    cache_key,
+    value_version,
+)
 from .contract import EnrichContext, EnricherRegistration, LookupTable
 from .dsl import CompiledEnrichRule, CompiledPolicy, compile_policy
 from .remote import error_reason
@@ -227,6 +239,16 @@ class ChainResolution:
         return False, None
 
 
+@dataclass(frozen=True, slots=True)
+class _Source:
+    """Uma ``EnrichmentSource`` já lida do banco. ``secret_ref`` é ciphertext."""
+
+    id: str
+    enricher: str
+    config: Mapping[str, Any]
+    secret_ref: Optional[str]
+
+
 @dataclass(slots=True)
 class _CachedTable:
     table: LookupTable
@@ -261,9 +283,9 @@ class EnrichRuntime:
         self._cache_bytes = 0
         self._disabled_this_cycle: set = set()
         self._seen_org_id: Optional[int] = None
-        #: nome da fonte → (config, secret_ref), resolvido 1×/ciclo. Zerado em
+        #: nome da fonte → linha resolvida, 1×/ciclo. Zerado em
         #: ``begin_cycle``/``end_cycle`` — credencial nunca atravessa ciclo.
-        self._sources_this_cycle: Dict[str, Tuple[Mapping[str, Any], Optional[str]]] = {}
+        self._sources_this_cycle: Dict[str, _Source] = {}
         #: Cache L1/L2 de VALORES resolvidos (remoto). Distinto de ``_cache``, que
         #: é o LRU de TABELAS residentes — reusar o mesmo nome apagaria o LRU.
         self._kv_cache: Optional[EnrichCache] = None
@@ -317,58 +339,20 @@ class EnrichRuntime:
         Aqui o nome só é procurado dentro da org do ciclo — e o ciclo é
         mono-tenant por invariante (``assert_mono_tenant``).
 
-        Cacheado por ciclo: é 1 SELECT por fonte por ciclo, nunca por lote.
+        Cacheado por ciclo e, no processor, pelo snapshot de configuração: a edição
+        da fonte vale em até ``CONFIG_SNAPSHOT_TTL_SECONDS``, como a da política.
         """
-        cached = self._sources_this_cycle.get(source_name)
-        if cached is not None:
-            return cached
-
-        import json as _json
-
-        from ...db import models
-        from ...db.database import SessionLocal
-
-        config: Mapping[str, Any] = {}
-        secret_ref: Optional[str] = None
-        with SessionLocal() as db:
-            # Join pela lista de orgs, NÃO por ``EnrichmentSource.organization_id``:
-            # numa MSP a fonte pertence à matriz e atende as filhas escolhidas. A
-            # dona também está na lista, então este join cobre os dois casos com
-            # uma query só. O filtro por org continua sendo a propriedade de
-            # segurança: sem ele, o nome da fonte viraria um espaço global e um
-            # tenant usaria a credencial do vizinho.
-            row = (
-                db.query(models.EnrichmentSource)
-                .join(
-                    models.EnrichmentSourceOrg,
-                    models.EnrichmentSourceOrg.source_id == models.EnrichmentSource.id,
-                )
-                .filter(
-                    models.EnrichmentSourceOrg.organization_id == organization_id,
-                    models.EnrichmentSource.name == source_name,
-                    models.EnrichmentSource.enabled.is_(True),
-                )
-                .first()
+        found = self._sources_this_cycle.get(source_name)
+        if found is None:
+            # Pelo snapshot do processor: sem ele, cada lote pagaria um SELECT por
+            # fonte só para montar a chave do cache.
+            found = config_snapshot.read(
+                "enrichment_source",
+                (organization_id, source_name),
+                lambda: _load_source(organization_id, source_name),
             )
-            if row is None:
-                # Fail-closed e ALTO: a regra cita uma fonte que não existe nesta
-                # org (apagada, renomeada, ou de outro tenant). Devolver config
-                # vazia faria o enricher levantar um erro genérico bem longe daqui.
-                raise LookupError(
-                    f"fonte de enriquecimento {source_name!r} não existe (ou está "
-                    f"desabilitada) na organização {organization_id}"
-                )
-            try:
-                config = _json.loads(row.config or "{}")
-            except Exception as exc:  # noqa: BLE001
-                raise LookupError(
-                    f"config da fonte {source_name!r} não é JSON válido"
-                ) from exc
-            secret_ref = row.secret_ref
-
-        resolved = (config, secret_ref)
-        self._sources_this_cycle[source_name] = resolved
-        return resolved
+            self._sources_this_cycle[source_name] = found
+        return found.config, found.secret_ref
 
     def _ctx_for_rule(
         self, ctx: EnrichContext, rule: CompiledEnrichRule
@@ -381,7 +365,25 @@ class EnrichRuntime:
         if not rule.source:
             return replace(ctx, table=rule.table)
         config, secret_ref = self._resolve_source(ctx.organization_id, rule.source)
+        source = self._sources_this_cycle.get(rule.source)
+        if source is not None and source.enricher != rule.enricher:
+            # Mandar a credencial de um provedor para outro, ou ler a config de um
+            # com o schema do outro, é pior do que não enriquecer.
+            raise LookupError(
+                f"a fonte {rule.source!r} é do enricher {source.enricher!r}, mas a "
+                f"regra {rule.rule_id!r} usa {rule.enricher!r}"
+            )
         return replace(ctx, table=rule.table, config=config, secret_ref=secret_ref)
+
+    def _source_fingerprint(self, rule: CompiledEnrichRule, rule_ctx: EnrichContext) -> str:
+        """Identidade estável da fonte: id da linha + hash da config.
+
+        A credencial fica de fora: o ciphertext muda a cada gravação (o Fernet usa
+        nonce), e trocar a chave de API não muda a resposta do provedor."""
+        source = self._sources_this_cycle.get(rule.source or "")
+        raw = json.dumps(dict(rule_ctx.config or {}), sort_keys=True, default=str)
+        digest = hashlib.sha256(raw.encode()).hexdigest()[:12]
+        return f"{source.id if source is not None else rule.source or '-'}.{digest}"
 
     # ── carga de tabela ──────────────────────────────────────────────────────
     async def load_tables(
@@ -568,10 +570,47 @@ class EnrichRuntime:
             if not keys:
                 continue
 
+            if deadline - time.monotonic() <= 0:
+                _count_budget_exhausted(ctx.organization_id)
+                logger.info(
+                    "orçamento de enriquecimento remoto esgotado antes da regra %r — "
+                    "o LOTE inteiro segue sem enriquecimento remoto (gate binário)",
+                    rule.rule_id,
+                    extra={"event": "enrich.budget_exhausted", "rule_id": rule.rule_id},
+                )
+                await _activity(
+                    ctx.organization_id, "remote_batch", ok=False,
+                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
+                    reason="budget_exhausted", keys=len(keys),
+                    detail=(
+                        f"orçamento de {budget_s:.1f}s do lote esgotado antes desta "
+                        "regra; o lote inteiro segue sem enriquecimento remoto "
+                        "(gate binário). Ajuste ENRICH_REMOTE_BATCH_BUDGET_S."
+                    ),
+                )
+                break
+
+            try:
+                rule_ctx = await asyncio.to_thread(self._ctx_for_rule, ctx, rule)
+            except LookupError as exc:
+                # Fonte inexistente, desabilitada ou de outro enricher. Desabilita
+                # no ciclo em vez de tentar a cada lote — e o lote SEGUE, sem
+                # enriquecimento, porque enriquecimento é observador.
+                _count_error(rule.enricher, "config")
+                self._disabled_this_cycle.add(rule.enricher)
+                logger.warning(
+                    "enrich: %s — regra %r desabilitada neste ciclo",
+                    exc, rule.rule_id,
+                    extra={"event": "enrich.source_unresolved"},
+                )
+                await _activity(
+                    ctx.organization_id, "remote_batch", ok=False,
+                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
+                    reason="config", detail=str(exc), keys=len(keys),
+                )
+                continue
+
             # ── Cache L1/L2 ────────────────────────────────────────────────
-            # A chave do cache carrega organization_id (anti cross-tenant) e a
-            # versão da política, para que editar a política invalide o cache sem
-            # precisar de purge manual.
             ttl = rule.ttl_s if rule.ttl_s is not None else reg.caps.suggested_ttl_s
             nttl = (
                 rule.negative_ttl_s
@@ -579,9 +618,12 @@ class EnrichRuntime:
                 else reg.caps.suggested_negative_ttl_s
             )
             cache = self._cache_for(ctx)
+            version = value_version(
+                self._source_fingerprint(rule, rule_ctx),
+                policy.version_id or str(policy.version),
+            )
             ck = {
-                k: cache_key(ctx.organization_id, rule.enricher, str(policy.version), k)
-                for k in keys
+                k: cache_key(ctx.organization_id, rule.enricher, version, k) for k in keys
             } if cache is not None else {}
 
             to_resolve = list(keys)
@@ -604,26 +646,6 @@ class EnrichRuntime:
                 continue
 
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                _count_budget_exhausted(ctx.organization_id)
-                logger.info(
-                    "orçamento de enriquecimento remoto esgotado antes da regra %r — "
-                    "o LOTE inteiro segue sem enriquecimento remoto (gate binário)",
-                    rule.rule_id,
-                    extra={"event": "enrich.budget_exhausted", "rule_id": rule.rule_id},
-                )
-                await _activity(
-                    ctx.organization_id, "remote_batch", ok=False,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    reason="budget_exhausted", keys=len(keys),
-                    detail=(
-                        f"orçamento de {budget_s:.1f}s do lote esgotado antes desta "
-                        "regra; o lote inteiro segue sem enriquecimento remoto "
-                        "(gate binário). Ajuste ENRICH_REMOTE_BATCH_BUDGET_S."
-                    ),
-                )
-                break
-
             # Single-flight POR CHAVE: quem não pega o lock espera um pouco pelo
             # resultado do par em vez de repagar a chamada. Travar por lote não
             # preveniria stampede nenhum (basta um evento diferir e o hash muda).
@@ -670,25 +692,6 @@ class EnrichRuntime:
                 )
                 continue
 
-            try:
-                rule_ctx = self._ctx_for_rule(ctx, rule)
-            except LookupError as exc:
-                # Fonte inexistente/desabilitada nesta org. Desabilita o enricher
-                # no ciclo em vez de tentar a cada lote — e o lote SEGUE, sem
-                # enriquecimento, porque enriquecimento é observador.
-                _count_error(rule.enricher, "config")
-                self._disabled_this_cycle.add(rule.enricher)
-                logger.warning(
-                    "enrich: %s — regra %r desabilitada neste ciclo",
-                    exc, rule.rule_id,
-                    extra={"event": "enrich.source_unresolved"},
-                )
-                await _activity(
-                    ctx.organization_id, "remote_batch", ok=False,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    reason="config", detail=str(exc), keys=len(owned),
-                )
-                continue
             instance = reg.factory(dict(rule_ctx.config or {}))
             started = time.monotonic()
             try:
@@ -1022,6 +1025,58 @@ def note_unenriched(batch: Sequence[MutableMapping[str, Any]], reason: str) -> i
     return marked
 
 
+def _load_source(organization_id: int, source_name: str) -> _Source:
+    """Lê a fonte no banco. Síncrona. ``LookupError`` se a org não a enxerga."""
+    from ...db import models
+    from ...db.database import SessionLocal
+
+    with SessionLocal() as db:
+        # Join pela lista de orgs, NÃO por ``EnrichmentSource.organization_id``:
+        # numa MSP a fonte pertence à matriz e atende as filhas escolhidas. A
+        # dona também está na lista, então este join cobre os dois casos com
+        # uma query só. O filtro por org continua sendo a propriedade de
+        # segurança: sem ele, o nome da fonte viraria um espaço global e um
+        # tenant usaria a credencial do vizinho.
+        row = (
+            db.query(models.EnrichmentSource)
+            .join(
+                models.EnrichmentSourceOrg,
+                models.EnrichmentSourceOrg.source_id == models.EnrichmentSource.id,
+            )
+            .filter(
+                models.EnrichmentSourceOrg.organization_id == organization_id,
+                models.EnrichmentSource.name == source_name,
+                models.EnrichmentSource.enabled.is_(True),
+            )
+            # Homônimas: a própria vence a herdada da matriz. O id desempata, para
+            # dois processos nunca escolherem fontes diferentes.
+            .order_by(
+                case(
+                    (models.EnrichmentSource.organization_id == organization_id, 0),
+                    else_=1,
+                ),
+                models.EnrichmentSource.id,
+            )
+            .first()
+        )
+        if row is None:
+            # Fail-closed e ALTO: a regra cita uma fonte que não existe nesta
+            # org (apagada, renomeada, ou de outro tenant). Devolver config
+            # vazia faria o enricher levantar um erro genérico bem longe daqui.
+            raise LookupError(
+                f"fonte de enriquecimento {source_name!r} não existe (ou está "
+                f"desabilitada) na organização {organization_id}"
+            )
+        try:
+            config = json.loads(row.config or "{}")
+        except ValueError as exc:
+            raise LookupError(f"config da fonte {source_name!r} não é JSON válido") from exc
+        return _Source(
+            id=str(row.id), enricher=str(row.enricher), config=config,
+            secret_ref=row.secret_ref,
+        )
+
+
 def load_policy_for_org(
     organization_id: Optional[int],
     *,
@@ -1131,7 +1186,9 @@ def load_policy_for_org(
         return None
 
     try:
-        return compile_policy(_json.loads(raw_rules))
+        return replace(
+            compile_policy(_json.loads(raw_rules)), version_id=str(version_row.id)
+        )
     except Exception:  # noqa: BLE001
         # A política foi validada no commit; chegar aqui significa que ela foi
         # gravada por um caminho que não valida, ou que o vocabulário mudou entre

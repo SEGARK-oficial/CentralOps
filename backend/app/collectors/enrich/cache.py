@@ -50,6 +50,7 @@ __all__ = [
     "EnrichCache",
     "L1Cache",
     "cache_key",
+    "value_version",
 ]
 
 
@@ -78,6 +79,20 @@ def cache_key(org_id: int, enricher: str, version: str, key: str) -> str:
     """
     digest = hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:24]
     return f"enr:{org_id}:{enricher}:{version}:{digest}"
+
+
+#: Formato do valor gravado. Suba ao mudar os campos que um enricher devolve:
+#: entrada no formato antigo deixa de ser lida em vez de chegar torta ao evento.
+VALUE_FORMAT = 2
+
+
+def value_version(source: str, policy: str) -> str:
+    """Segmento de versão de :func:`cache_key`: formato, fonte e política publicada.
+
+    Sem a fonte, duas fontes do mesmo enricher (duas contas, dois ``key_kind``)
+    liam o resultado uma da outra, e editar a fonte só valia quando o TTL vencesse."""
+    digest = hashlib.sha1(f"{source}|{policy}".encode("utf-8", "replace")).hexdigest()[:16]
+    return f"{VALUE_FORMAT}-{digest}"
 
 
 class L1Cache:

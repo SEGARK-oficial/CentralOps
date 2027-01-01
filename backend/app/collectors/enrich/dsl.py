@@ -170,7 +170,11 @@ class CompiledPolicy:
     """
 
     rules: Tuple[CompiledEnrichRule, ...]
+    #: Versão do FORMATO do documento, não da publicação.
     version: int = 1
+    #: Id da versão PUBLICADA (``None`` no dry-run). Entra na chave do cache
+    #: remoto: publicar de novo invalida na hora.
+    version_id: Optional[str] = None
 
     @property
     def has_remote(self) -> bool:
