@@ -865,7 +865,7 @@
           "name": "process.cmd_line",
           "type": "Other",
           "type_id": 12,
-          "source": "rawData.cmdline"
+          "source": "rawData.cmdline | [@] | [?length(to_string(@)) <= `4096`] | [0]"
         },
         {
           "name": "process.file.path",
@@ -895,7 +895,7 @@
           "name": "process.parent_process.cmd_line",
           "type": "Other",
           "type_id": 12,
-          "source": "rawData.parent_cmdline"
+          "source": "rawData.parent_cmdline | [@] | [?length(to_string(@)) <= `4096`] | [0]"
         },
         {
           "name": "src_endpoint.ip",
@@ -928,7 +928,7 @@
           "name": "process.cmd_line",
           "type": "Other",
           "type_id": 12,
-          "source": "rawData.process_cmd_line"
+          "source": "rawData.process_cmd_line | [@] | [?length(to_string(@)) <= `4096`] | [0]"
         },
         {
           "name": "process.file.path",
@@ -1014,6 +1014,27 @@
           "type": "Process Name",
           "type_id": 29,
           "source": "_lineage_parsed[*].name",
+          "explode": true
+        },
+        {
+          "name": "ip_address",
+          "type": "IP Address",
+          "type_id": 2,
+          "source": "_raw_parsed.evidence[?ipAddress].ipAddress | [:50]",
+          "explode": true
+        },
+        {
+          "name": "user.name",
+          "type": "User Name",
+          "type_id": 4,
+          "source": "_raw_parsed.evidence[?userAccount].userAccount.accountName | [:25]",
+          "explode": true
+        },
+        {
+          "name": "user.email_addr",
+          "type": "Email Address",
+          "type_id": 5,
+          "source": "_raw_parsed.evidence[?userAccount].userAccount.userPrincipalName | [?contains(@, '@')] | [:25]",
           "explode": true
         }
       ],
@@ -1332,6 +1353,35 @@
       "type_cast": "to_int",
       "when": {
         "exists": "_lineage_parsed[0]"
+      }
+    },
+    {
+      "_comment": "Alerta da Microsoft (Graph alerts_v2) que chega pela Sophos: a conta vem em `evidence`. So quando ha uma; com varias, todas ficam nos observables. Vai em user, e nao em actor, porque a Microsoft nao diz se ela fez ou sofreu a acao.",
+      "target": "normalized.user.name",
+      "source": "_raw_parsed.evidence[?userAccount].userAccount | [@] | [?length(@)==`1`] | [0][0] | (accountName || userPrincipalName)",
+      "when": {
+        "exists": "_raw_parsed.evidence[?userAccount].userAccount | [@] | [?length(@)==`1`] | [0][0] | (accountName || userPrincipalName)"
+      }
+    },
+    {
+      "target": "normalized.user.domain",
+      "source": "_raw_parsed.evidence[?userAccount].userAccount | [@] | [?length(@)==`1`] | [0][0] | domainName",
+      "when": {
+        "exists": "_raw_parsed.evidence[?userAccount].userAccount | [@] | [?length(@)==`1`] | [0][0] | domainName"
+      }
+    },
+    {
+      "target": "normalized.user.uid",
+      "source": "_raw_parsed.evidence[?userAccount].userAccount | [@] | [?length(@)==`1`] | [0][0] | (userSid || azureAdUserId)",
+      "when": {
+        "exists": "_raw_parsed.evidence[?userAccount].userAccount | [@] | [?length(@)==`1`] | [0][0] | (userSid || azureAdUserId)"
+      }
+    },
+    {
+      "target": "normalized.user.email_addr",
+      "source": "_raw_parsed.evidence[?userAccount].userAccount | [@] | [?length(@)==`1`] | [0][0] | userPrincipalName | [@] | [?contains(@, '@')] | [0]",
+      "when": {
+        "exists": "_raw_parsed.evidence[?userAccount].userAccount | [@] | [?length(@)==`1`] | [0][0] | userPrincipalName | [@] | [?contains(@, '@')] | [0]"
       }
     }
   ],
