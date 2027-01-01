@@ -17,6 +17,9 @@ import { useMediaQuery } from "@/hooks/useMediaQuery"
 import type { TableColumn, PaginationConfig } from "@/types"
 
 const DEFAULT_MOBILE_BREAKPOINT = "(min-width: 768px)"
+// `relative` segura aqui os textos só para leitor de tela: eles são absolutos, e
+// sem isso alargavam a PÁGINA quando a tabela rola por dentro.
+const SCROLL_BOX = "relative overflow-x-auto rounded-lg border border-border"
 const SUMMARY_ROW_ESTIMATE_PX = 34
 const DETAIL_ROW_ESTIMATE_PX = 200
 
@@ -524,7 +527,7 @@ export const DataTable = <T extends object, Id extends RowId = RowId>({
         <div role="status" aria-live="polite" aria-busy="true" className="sr-only">
           {t("loadingSpinner.loading")}
         </div>
-        <div className={cn("overflow-x-auto rounded-lg border border-border", tableClassName)}>
+        <div className={cn(SCROLL_BOX, tableClassName)}>
           <table className="w-full text-sm" role="table">
             {tableHead}
             <tbody className="divide-y divide-border">
@@ -630,7 +633,7 @@ export const DataTable = <T extends object, Id extends RowId = RowId>({
         </div>
       ) : (
         // Modo padrão: todos os rows no DOM (retrocompatível)
-        <div className={cn("overflow-x-auto rounded-lg border border-border", tableClassName)}>
+        <div className={cn(SCROLL_BOX, tableClassName)}>
           <table className="w-full text-sm" role="table" aria-rowcount={ariaRowCount} aria-label={tableAriaLabel} aria-busy={isRefreshing || undefined}>
             {tableHead}
             <tbody className="divide-y divide-border">
