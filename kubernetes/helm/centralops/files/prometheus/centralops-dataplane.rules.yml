@@ -58,7 +58,8 @@ groups:
           runbook: https://docs.segark.com/centralops/runbooks/dispatcher
 
       - alert: CentralOpsDestinationBreakerOpen
-        expr: max by (destination_id) (collector_destination_breaker_state) == 1
+        # O enriquecimento usa a mesma métrica, e tem alerta próprio.
+        expr: max by (destination_id) (collector_destination_breaker_state{kind!="enrich"}) == 1
         for: 5m
         labels:
           severity: warning
@@ -282,3 +283,91 @@ groups:
             sistema (suba net.core.rmem_max no equipamento dele) ou fila em disco cheia
             (veja o uso da fila na tela do agente). Evento perdido na borda não volta.
           runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
+
+  - name: centralops-enrichment
+    rules:
+      # ``breaker_open`` só cresce enquanto há consulta recusada: sem ele, a fonte
+      # apagada com o disjuntor aberto alertaria até o processo reiniciar.
+      - alert: CentralOpsEnrichmentSourceQuarantined
+        expr: |
+          max by (org_id, source) (
+            label_replace(
+              label_replace(
+                collector_destination_breaker_state{kind="enrich"},
+                "org_id", "$1", "destination_id", "enrich:([^:]*):.*"
+              ),
+              "source", "$1", "destination_id", "enrich:[^:]*:(.*)"
+            )
+          ) > 0
+          and on ()
+          sum(increase(collector_enrich_errors_total{reason="breaker_open"}[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Fonte de enriquecimento {{ $labels.source }} em quarentena (organização {{ $labels.org_id }})"
+          description: >-
+            As últimas consultas falharam e a fonte só é testada de tempos em tempos. Os
+            eventos seguem sem esse contexto, com a tag enrich_degraded. O motivo está na
+            atividade da fonte, na tela de Enriquecimento.
+          runbook: https://docs.segark.com/centralops/runbooks/enrichment
+
+      - alert: CentralOpsEnrichmentCredentialRejected
+        expr: sum by (enricher) (increase(collector_enrich_errors_total{reason="auth"}[1h])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "O provedor {{ $labels.enricher }} recusou a credencial"
+          description: >-
+            A chave venceu, foi revogada ou não tem acesso ao recurso pedido. Nada é
+            enriquecido por essa fonte até trocar a credencial.
+          runbook: https://docs.segark.com/centralops/runbooks/enrichment
+
+      - alert: CentralOpsEnrichmentUnanswered
+        expr: |
+          sum by (enricher) (rate(collector_enrich_lookups_total{outcome=~"degraded|error"}[15m]))
+          /
+          sum by (enricher) (rate(collector_enrich_lookups_total{outcome!="skipped"}[15m]))
+          > 0.5
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mais da metade dos eventos segue sem resposta de {{ $labels.enricher }}"
+          description: >-
+            A regra se aplicou e ninguém respondeu: fonte fora do ar, tabela que não
+            carregou, prazo curto ou cota menor que o volume. Veja a causa em
+            collector_enrich_errors_total e restrinja a condição da regra se for cota.
+          runbook: https://docs.segark.com/centralops/runbooks/enrichment
+
+      # A idade só conta se a renovação também está falhando (fonte com validade longa é
+      # velha por escolha) e se alguém ainda usa a tabela.
+      - alert: CentralOpsEnrichmentTableStale
+        expr: |
+          max by (enricher, org_id) (
+            collector_enrich_table_age_seconds and changes(collector_enrich_table_age_seconds[30m]) > 0
+          ) > 21600
+          and on (enricher)
+          sum by (enricher) (increase(collector_enrich_errors_total[2h])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tabela de {{ $labels.enricher }} sem renovar há mais de 6 h (organização {{ $labels.org_id }})"
+          description: >-
+            O feed não responde e os eventos seguem com a última cópia boa. Passadas 24 h
+            ela deixa de ser usada (ENRICH_TABLE_MAX_STALE_S).
+          runbook: https://docs.segark.com/centralops/runbooks/enrichment
+
+      - alert: CentralOpsEnrichmentCacheUnavailable
+        expr: sum(increase(collector_enrich_l2_errors_total[10m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "O Redis do enriquecimento não está respondendo"
+          description: >-
+            Sem ele cada processo consulta o provedor por conta própria, gasta mais cota,
+            e a quarentena de uma fonte deixa de ser compartilhada.
+          runbook: https://docs.segark.com/centralops/runbooks/redis-capacity

@@ -91,7 +91,7 @@ class AbuseIPDBEnricher:
             async with session.get(f"{_API_BASE}/check", params=params) as resp:
                 if resp.status == 422:
                     return None  # IP inválido/privado para o provedor
-                body = await read_json(resp, name="abuseipdb", key=key)
+                body = await read_json(resp, name="abuseipdb")
             if body is None:
                 return None
             return flatten((body or {}).get("data") or {}, min_score=cfg.min_confidence_score)
@@ -100,12 +100,14 @@ class AbuseIPDBEnricher:
             name="abuseipdb", keys=keys, cfg=cfg, quota_identity=api_key,
             headers={"Key": api_key, "Accept": "application/json"},
             fetch=fetch, only_public_ips=True,
+            on_result=ctx.on_result,
         )
 
 
 register(
     EnricherRegistration(
         name="abuseipdb",
+        only_public_ips=True,
         factory=lambda cfg: AbuseIPDBEnricher(cfg),
         caps=_CAPS,
         config_schema=AbuseIPDBConfig,

@@ -275,7 +275,7 @@ class _FakeSession:
     @classmethod
     def install(cls, monkeypatch, paginas, *, status=200, repetir_ultima=False):
         vistos: list = []
-        import backend.app.collectors.enrich.enrichers.taxii as mod
+        import backend.app.collectors.enrich.http_client as mod
 
         monkeypatch.setattr(
             mod.aiohttp, "ClientSession",

@@ -149,6 +149,31 @@ def _mib(value: object) -> float:
     return float(text[:-1]) * _UNITS[unit]
 
 
+def test_ajustes_do_enriquecimento_chegam_ao_processador() -> None:
+    """O que não está na lista do serviço não chega ao processo, e o padrão escrito
+    aqui não pode divergir do padrão do código."""
+    from backend.app.core.config import Settings
+
+    env = _env(_services(_BASE)["collector-raw-processor"])
+    for name in (
+        "ENRICH_REMOTE_LATE_TIMEOUT_S", "ENRICH_REMOTE_LATE_MAX_TASKS",
+        "ENRICH_REDIS_TIMEOUT_S", "ENRICH_TABLE_MAX_STALE_S",
+        "ENRICH_TABLE_LOAD_TIMEOUT_S", "ENRICH_HTTP_MAX_BYTES",
+    ):
+        m = re.fullmatch(r"\$\{" + name + r":-([\d.]+)\}", env.get(name, ""))
+        assert m, f"{name} não chega ao processador"
+        assert float(m.group(1)) == float(Settings.model_fields[name].default), name
+
+
+def test_bases_geoip_montadas_onde_o_codigo_procura() -> None:
+    from backend.app.core.config import Settings
+
+    alvo = Settings.model_fields["ENRICH_GEOIP_DIR"].default
+    services = _services(_BASE)
+    for name in ("collector-raw-processor", "centralops"):
+        assert any(str(v).endswith(f":{alvo}:ro") for v in services[name]["volumes"]), name
+
+
 def test_limites_padrao_cabem_no_host_recomendado() -> None:
     """Soma dos limites padrão (x réplicas padrão) dos serviços que sempre
     sobem. Serviço novo com limite generoso reprova aqui, não no cliente."""

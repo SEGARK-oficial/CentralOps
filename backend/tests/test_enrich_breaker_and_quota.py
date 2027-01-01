@@ -22,6 +22,7 @@ não sobem Redis: um fake com o subconjunto que ``circuit_breaker`` e
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -120,7 +121,7 @@ class _Resp:
     async def __aexit__(self, *a):
         return False
 
-    async def json(self):
+    async def json(self, content_type=None):
         return self._body
 
     def raise_for_status(self):
@@ -155,7 +156,7 @@ def _vt_env(monkeypatch, responder):
     async def _key(ctx):
         return "chave-de-teste"
 
-    monkeypatch.setattr(vt, "_resolve_api_key", _key)
+    monkeypatch.setattr(vt, "resolve_api_key", _key)
     return vt, session
 
 
@@ -486,3 +487,54 @@ def test_without_l2_there_is_no_breaker_and_no_crash(monkeypatch):
     assert asyncio.run(rt._breaker_is_open(None, "enrich:1:x")) is None
     asyncio.run(rt._breaker_failure(None, "enrich:1:x", "e"))
     asyncio.run(rt._breaker_success(None, "enrich:1:x", "e"))
+
+
+def test_resposta_parcial_registra_quantas_chaves_falharam(monkeypatch):
+    """O lote segue com o que veio, mas a métrica e o log de atividade contam o
+    resto: sem isto, 1 acerto em 25 chaves aparecia como consulta bem-sucedida."""
+    from backend.app.collectors.enrich import runtime as rt_mod
+    from backend.app.collectors.enrich.contract import BulkResult
+
+    def parcial(keys):
+        return BulkResult({keys[0]: {"verdict": "ok"}}, failed={keys[1]: "http", keys[2]: "quota"},
+                          not_applicable=[keys[3]])
+
+    rt, policy, _, _ = _runtime_with_fake_provider(monkeypatch, parcial)
+    erros: Dict[str, int] = {}
+    monkeypatch.setattr(
+        rt_mod, "_count_error", lambda enricher, reason, n=1: erros.update({reason: erros.get(reason, 0) + n})
+    )
+    atividade: List[dict] = []
+
+    async def _grava(org, kind, **kw):
+        atividade.append(kw)
+
+    monkeypatch.setattr(rt_mod, "_activity", _grava)
+    res = _resolve(rt, policy, _batch("1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"))
+    assert res.get("r1", "1.1.1.1") == (True, {"verdict": "ok"})
+    assert erros == {"http": 1, "quota": 1}, "a chave que não se aplica não é erro"
+    assert atividade[-1]["entries"] == 1 and "2 chave(s) sem resposta" in atividade[-1]["detail"]
+
+
+async def test_cota_separa_credenciais_sem_guardar_nada_que_derive_delas():
+    """Mesma credencial divide a cota; outra credencial ou outro provedor, não. O
+    registro em memória não pode ter a credencial nem um digest dela."""
+    from backend.app.collectors.enrich.remote import RemoteBatchConfig, resolve_bulk
+
+    async def _nada(session, key):
+        return None
+
+    async def _consulta(nome, credencial):
+        return await resolve_bulk(
+            name=nome, keys=["k"], cfg=RemoteBatchConfig(requests_per_minute=1),
+            quota_identity=credencial, headers={}, fetch=_nada,
+        )
+
+    ratelimit.reset_registry()
+    assert (await _consulta("a", "chave-1")).failed == {}
+    assert (await _consulta("a", "chave-1")).failed == {"k": "quota"}
+    assert (await _consulta("a", "chave-2")).failed == {}
+    assert (await _consulta("b", "chave-1")).failed == {}
+    registro = " ".join(ratelimit._REGISTRY)
+    assert "chave-1" not in registro
+    assert hashlib.sha256(b"a:chave-1").hexdigest()[:16] not in registro

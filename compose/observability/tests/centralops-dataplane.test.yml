@@ -108,3 +108,126 @@ tests:
               description: "O agente informou perda nos últimos 15 min: rajada UDP maior que o buffer do sistema (suba net.core.rmem_max no equipamento dele) ou fila em disco cheia (veja o uso da fila na tela do agente). Evento perdido na borda não volta."
               runbook: https://docs.segark.com/centralops/runbooks/collection-lag-backlog
       - {eval_time: 40m, alertname: CentralOpsEdgeAgentDroppingEvents, exp_alerts: []}
+
+  - name: fonte em quarentena alerta pelo nome, e não como destino
+    interval: 1m
+    input_series:
+      - series: 'collector_destination_breaker_state{destination_id="enrich:7:feed-a",kind="enrich"}'
+        values: '0x5 1x55'
+      - series: 'collector_enrich_errors_total{enricher="taxii",reason="breaker_open"}'
+        values: '0x5 1+3x55'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: CentralOpsEnrichmentSourceQuarantined, exp_alerts: []}
+      - {eval_time: 40m, alertname: CentralOpsDestinationBreakerOpen, exp_alerts: []}
+      - eval_time: 40m
+        alertname: CentralOpsEnrichmentSourceQuarantined
+        exp_alerts:
+          - exp_labels: {severity: warning, org_id: "7", source: feed-a}
+            exp_annotations:
+              summary: "Fonte de enriquecimento feed-a em quarentena (organização 7)"
+              description: "As últimas consultas falharam e a fonte só é testada de tempos em tempos. Os eventos seguem sem esse contexto, com a tag enrich_degraded. O motivo está na atividade da fonte, na tela de Enriquecimento."
+              runbook: https://docs.segark.com/centralops/runbooks/enrichment
+
+  - name: fonte apagada com o disjuntor aberto para de alertar
+    interval: 1m
+    input_series:
+      - series: 'collector_destination_breaker_state{destination_id="enrich:7:feed-b",kind="enrich"}'
+        values: '1x90'
+      - series: 'collector_enrich_errors_total{enricher="taxii",reason="breaker_open"}'
+        values: '0+3x20 60x70'
+    alert_rule_test:
+      - {eval_time: 60m, alertname: CentralOpsEnrichmentSourceQuarantined, exp_alerts: []}
+
+  - name: destino de entrega continua alertando pelo disjuntor
+    interval: 1m
+    input_series:
+      - series: 'collector_destination_breaker_state{destination_id="9",kind="syslog"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CentralOpsDestinationBreakerOpen
+        exp_alerts:
+          - exp_labels: {severity: warning, destination_id: "9"}
+            exp_annotations:
+              summary: "Breaker aberto para o destino 9"
+              runbook: https://docs.segark.com/centralops/runbooks/destination-down
+
+  - name: credencial recusada alerta, outra causa não
+    interval: 1m
+    input_series:
+      - series: 'collector_enrich_errors_total{enricher="virustotal",reason="auth"}'
+        values: '0x5 1x55'
+      - series: 'collector_enrich_errors_total{enricher="otx",reason="timeout"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CentralOpsEnrichmentCredentialRejected
+        exp_alerts:
+          - exp_labels: {severity: warning, enricher: virustotal}
+            exp_annotations:
+              summary: "O provedor virustotal recusou a credencial"
+              description: "A chave venceu, foi revogada ou não tem acesso ao recurso pedido. Nada é enriquecido por essa fonte até trocar a credencial."
+              runbook: https://docs.segark.com/centralops/runbooks/enrichment
+
+  - name: sem resposta para a maioria alerta, e regra que não se aplica não entra na conta
+    interval: 1m
+    input_series:
+      - series: 'collector_enrich_lookups_total{enricher="taxii",outcome="degraded"}'
+        values: '0+60x90'
+      - series: 'collector_enrich_lookups_total{enricher="taxii",outcome="hit"}'
+        values: '0+20x90'
+      - series: 'collector_enrich_lookups_total{enricher="taxii",outcome="skipped"}'
+        values: '0+900x90'
+      - series: 'collector_enrich_lookups_total{enricher="geoip",outcome="miss"}'
+        values: '0+100x90'
+      - series: 'collector_enrich_lookups_total{enricher="geoip",outcome="degraded"}'
+        values: '0+10x90'
+    alert_rule_test:
+      - {eval_time: 20m, alertname: CentralOpsEnrichmentUnanswered, exp_alerts: []}
+      - eval_time: 60m
+        alertname: CentralOpsEnrichmentUnanswered
+        exp_alerts:
+          - exp_labels: {severity: warning, enricher: taxii}
+            exp_annotations:
+              summary: "Mais da metade dos eventos segue sem resposta de taxii"
+              description: "A regra se aplicou e ninguém respondeu: fonte fora do ar, tabela que não carregou, prazo curto ou cota menor que o volume. Veja a causa em collector_enrich_errors_total e restrinja a condição da regra se for cota."
+              runbook: https://docs.segark.com/centralops/runbooks/enrichment
+
+  - name: tabela velha alerta só com a renovação falhando e a tabela em uso
+    interval: 5m
+    input_series:
+      # 1: renovação falhando. 2: validade longa por escolha, sem erro. 3: ninguém usa.
+      - series: 'collector_enrich_table_age_seconds{enricher="taxii",org_id="1"}'
+        values: '0+300x120'
+      - series: 'collector_enrich_errors_total{enricher="taxii",reason="http"}'
+        values: '0+1x120'
+      - series: 'collector_enrich_table_age_seconds{enricher="opencti",org_id="2"}'
+        values: '0+300x120'
+      - series: 'collector_enrich_table_age_seconds{enricher="taxii",org_id="3"}'
+        values: '40000x120'
+    alert_rule_test:
+      - {eval_time: 5h, alertname: CentralOpsEnrichmentTableStale, exp_alerts: []}
+      - eval_time: 8h
+        alertname: CentralOpsEnrichmentTableStale
+        exp_alerts:
+          - exp_labels: {severity: warning, enricher: taxii, org_id: "1"}
+            exp_annotations:
+              summary: "Tabela de taxii sem renovar há mais de 6 h (organização 1)"
+              description: "O feed não responde e os eventos seguem com a última cópia boa. Passadas 24 h ela deixa de ser usada (ENRICH_TABLE_MAX_STALE_S)."
+              runbook: https://docs.segark.com/centralops/runbooks/enrichment
+
+  - name: Redis do enriquecimento fora alerta, uma falha isolada não
+    interval: 1m
+    input_series:
+      - series: 'collector_enrich_l2_errors_total{op="read"}'
+        values: '0x5 1x40 1+5x40'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: CentralOpsEnrichmentCacheUnavailable, exp_alerts: []}
+      - eval_time: 80m
+        alertname: CentralOpsEnrichmentCacheUnavailable
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "O Redis do enriquecimento não está respondendo"
+              description: "Sem ele cada processo consulta o provedor por conta própria, gasta mais cota, e a quarentena de uma fonte deixa de ser compartilhada."
+              runbook: https://docs.segark.com/centralops/runbooks/redis-capacity

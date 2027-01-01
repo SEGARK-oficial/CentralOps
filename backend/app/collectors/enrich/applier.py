@@ -35,6 +35,10 @@ from .dsl import SOURCES_PATH, TAGS_PATH, CompiledEnrichRule, CompiledWhen
 __all__ = ["ApplyStats", "apply", "evaluate_when", "normalize_key", "extract_key"]
 
 
+#: Evento que a regra alcançou e saiu sem a resposta dela.
+DEGRADED_TAG = "enrich_degraded"
+
+
 @dataclass(slots=True)
 class ApplyStats:
     """Contadores acumulados ao longo do ciclo.
@@ -50,6 +54,8 @@ class ApplyStats:
     misses: Dict[str, int] = field(default_factory=dict)
     skipped: Dict[str, int] = field(default_factory=dict)
     errors: Dict[str, int] = field(default_factory=dict)
+    #: A regra pediu e ninguém respondeu (tabela fora, provedor, prazo, disjuntor).
+    degraded: Dict[str, int] = field(default_factory=dict)
 
     def _bump(self, bucket: Dict[str, int], rule_id: str) -> None:
         bucket[rule_id] = bucket.get(rule_id, 0) + 1
@@ -253,6 +259,19 @@ def _write_outputs(
     return wrote
 
 
+def _was_expected(resolution: Resolution, rule_id: str, key: str) -> bool:
+    """A regra dependia desta resposta e ela não veio, ou só não é deste seam?"""
+    failed = getattr(resolution, "failed", None)
+    return failed is not None and failed(rule_id, key)
+
+
+def _mark_degraded(envelope: MutableMapping[str, Any], rule: CompiledEnrichRule) -> bool:
+    if rule.on_error != "tag":
+        return False
+    _add_tags(envelope, (DEGRADED_TAG,))
+    return True
+
+
 def apply(
     envelope: MutableMapping[str, Any],
     rules: Sequence[CompiledEnrichRule],
@@ -290,9 +309,12 @@ def apply(
         except Exception:  # noqa: BLE001 — Resolution é código nosso, mas o
             # aplicador é a última linha antes do evento: nada aqui derruba.
             stats._bump(stats.errors, rule.rule_id)
-            if rule.on_error == "tag":
-                _add_tags(envelope, ("enrich_degraded",))
-                touched = True
+            touched = _mark_degraded(envelope, rule) or touched
+            continue
+
+        if not answered and _was_expected(resolution, rule.rule_id, key):
+            stats._bump(stats.degraded, rule.rule_id)
+            touched = _mark_degraded(envelope, rule) or touched
             continue
 
         if not answered:

@@ -3,47 +3,87 @@
 Contraparte de ``applier``: aqui mora carga de tabela, resolução em bulk, cache,
 orçamento, guards de runtime e métricas. Nada disto roda por evento.
 
-**Carga integral por ciclo.** As tabelas locais são carregadas INTEIRAS no início do
-ciclo, fora do laço, no mesmo padrão que o pipeline já usa três vezes
-(``_load_routes_for_org`` em ``pipeline.py:889``, ``resolve_enforcement_mode`` em
-``:896``, ``load_inflight_rules_for_org`` em ``:956``). Isso é o que elimina o
-caminho de *miss* do aplicador: a tabela está em memória, então "não achei" é um
-``dict.get``, não uma ida ao Redis.
+**Tabela inteira em memória.** O aplicador consulta um ``dict``, então "não achei" não
+é uma ida ao Redis. No ``processor`` as tabelas vivem entre lotes (:mod:`.tables`), num
+LRU por BYTES do processo; num ciclo isolado, vivem com ele.
 
-Só é viável por uma invariante: **o ciclo de coleta é mono-tenant**
-(``pipeline.py:885``). Uma tabela por org × N orgs residentes seria O(orgs) por fork
-(50k ativos ≈ 10 MB/org × 200 orgs × 8 forks ≈ 16 GB/container, contra `memory: 2g`);
-uma tabela por CICLO é O(1). A invariante é verificada em :func:`assert_mono_tenant`,
-não assumida — hoje ela é só um comentário no pipeline, e comentário não é contrato.
+**O ciclo é mono-tenant** (:func:`assert_mono_tenant`): a tabela, a credencial e a chave
+de cache são de UMA organização por vez. A invariante é verificada, não assumida.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, replace
-from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Awaitable,
+    Container,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    MutableMapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
+from sqlalchemy import case
+
+from .. import config_snapshot
 from ..normalize.dotpath import compile_source  # noqa: F401  (reexport p/ testes)
 from .applier import ApplyStats, apply, evaluate_when, extract_key
-from .cache import CacheState, EnrichCache, L1Cache, build_redis_client, cache_key
-from .contract import EnrichContext, EnricherRegistration, LookupTable
+from .cache import (
+    CacheState,
+    EnrichCache,
+    L1Cache,
+    build_redis_client,
+    cache_key,
+    value_version,
+)
+from .contract import NOT_APPLICABLE, EnrichContext, EnricherRegistration, LookupTable
 from .dsl import CompiledEnrichRule, CompiledPolicy, compile_policy
+from .errors import error_reason, error_text
+from .radix import embedded_ipv4
+from .remote import is_public_ip
+from .shared import SharedState
+from .sizing import measure_table_bytes
+from .tables import Served, TableRequest
 from . import registry
 
 logger = logging.getLogger(__name__)
+
+#: Espera pela carga de uma tabela. A que vem do banco ou do disco é curta e vale
+#: esperar; a de um feed depende de servidor alheio, e segurar o lote por ela atrasa as
+#: outras organizações do processo.
+_LOCAL_LOAD_WAIT_S = 5.0
+_FEED_LOAD_WAIT_S = 1.0
+#: Primeira pausa depois de uma carga que falhou; dobra a cada nova falha.
+_LOCAL_RETRY_S = 5.0
+_FEED_RETRY_S = 30.0
+#: Piso da validade de um feed: ``ttl_s: 0`` numa regra o baixaria a cada lote.
+_MIN_FEED_TTL_S = 60.0
+#: De quanto em quanto uma tabela que só continua em uso volta ao log de atividade:
+#: sem isso, a tela não distingue "carregada ontem e em uso" de "parou".
+_TABLE_NEWS_EVERY_S = 3600.0
 
 __all__ = [
     "BulkResolution",
     "ChainResolution",
     "DictLookupTable",
     "EnrichRuntime",
+    "FailedResolution",
     "TableResolution",
     "assert_mono_tenant",
     "estimate_bytes",
     "load_policy_for_org",
+    "measure_table_bytes",
     "note_unenriched",
     "SKIP_REASONS",
 ]
@@ -70,27 +110,8 @@ def assert_mono_tenant(seen_org_id: Optional[int], ctx_org_id: int) -> None:
 
 
 def estimate_bytes(entries: Mapping[str, Any]) -> int:
-    """Estimativa barata de bytes residentes de uma tabela.
-
-    Deliberadamente APROXIMADA e barata: medir de verdade exigiria varrer o grafo de
-    objetos, e esta função roda 1×/carga sobre tabelas de dezenas de milhares de
-    linhas. Serve ao teto de memória e ao gauge, não à contabilidade.
-    """
-    n = len(entries)
-    if n == 0:
-        return 0
-    # Amostra as 32 primeiras entradas e extrapola — evita O(n) em tabela grande.
-    sample = 0
-    counted = 0
-    for k, v in entries.items():
-        sample += len(k) + (len(repr(v)) if not isinstance(v, str) else len(v))
-        counted += 1
-        if counted >= 32:
-            break
-    per_entry = (sample / counted) if counted else 0
-    # Overhead de dict/str do CPython: ~100 B/entrada é conservador o bastante
-    # para o teto não ser otimista (que é o erro caro aqui).
-    return int(n * (per_entry + 100))
+    """:func:`measure_table_bytes` de uma tabela de chave exata."""
+    return measure_table_bytes(entries)
 
 
 class DictLookupTable:
@@ -98,9 +119,9 @@ class DictLookupTable:
 
     __slots__ = ("_rows", "_bytes")
 
-    def __init__(self, rows: Mapping[str, Any]) -> None:
+    def __init__(self, rows: Mapping[str, Any], *, approx_bytes: Optional[int] = None) -> None:
         self._rows = dict(rows)
-        self._bytes = estimate_bytes(self._rows)
+        self._bytes = estimate_bytes(self._rows) if approx_bytes is None else int(approx_bytes)
 
     def lookup(self, key: str) -> Optional[Mapping[str, Any]]:
         return self._rows.get(key)
@@ -148,6 +169,8 @@ class ExpiringLookupTable(DictLookupTable):
                 if ep is not None:
                     expires[key] = ep
         self._expires = expires
+        # O índice de validade: um float e uma posição de dict por linha com prazo.
+        self._bytes += 80 * len(expires)
 
     def lookup(self, key: str) -> Optional[Mapping[str, Any]]:
         row = self._rows.get(key)
@@ -179,29 +202,54 @@ def _load_stats_of(table: Any) -> Dict[str, int]:
 class TableResolution:
     """:class:`~.contract.Resolution` do seam LOCAL — lê tabelas residentes."""
 
-    __slots__ = ("_tables",)
+    __slots__ = ("_tables", "_failed_rules")
 
-    def __init__(self, tables: Mapping[str, LookupTable]) -> None:
+    def __init__(
+        self, tables: Mapping[str, LookupTable], *, failed_rules: Iterable[str] = ()
+    ) -> None:
         #: rule_id → tabela. Só as regras locais estão aqui.
         self._tables = tables
+        #: Regras locais cuja tabela não está disponível neste ciclo.
+        self._failed_rules = frozenset(failed_rules)
+
+    def failed(self, rule_id: str, key: str) -> bool:
+        return rule_id in self._failed_rules
 
     def get(self, rule_id: str, key: str) -> Tuple[bool, Optional[Mapping[str, Any]]]:
         table = self._tables.get(rule_id)
         if table is None:
             return False, None  # regra remota vista pelo seam local — não é miss
-        return True, table.lookup(key)
+        value = table.lookup(key)
+        if value is None:
+            # Equipamento de pilha dupla registra o IPv4 como IPv6. Só depois da forma
+            # literal: uma linha escrita assim na tabela é escolha de quem a escreveu.
+            ipv4 = embedded_ipv4(key)
+            if ipv4 is not None:
+                value = table.lookup(ipv4)
+        return True, value
 
 
 class BulkResolution:
     """:class:`~.contract.Resolution` do seam REMOTO — lê um mapa já resolvido."""
 
-    __slots__ = ("_rows",)
+    __slots__ = ("_rows", "_failed")
 
-    def __init__(self, rows: Mapping[Tuple[str, str], Optional[Mapping[str, Any]]]) -> None:
+    def __init__(
+        self,
+        rows: Mapping[Tuple[str, str], Optional[Mapping[str, Any]]],
+        *,
+        failed: Container[Tuple[str, str]] = (),
+    ) -> None:
         #: (rule_id, key) → valor. A ausência da CHAVE significa "não resolvida
-        #: neste lote" (orçamento estourado, erro) e é distinta de valor None,
-        #: que é miss confirmado.
+        #: neste lote" (prazo, erro) e é distinta de valor None, que é miss
+        #: confirmado.
         self._rows = rows
+        #: (rule_id, key) que a regra pediu e ninguém respondeu: é o que degrada o
+        #: evento. Chave ausente daqui e de ``rows`` só não se aplica.
+        self._failed = failed
+
+    def failed(self, rule_id: str, key: str) -> bool:
+        return (rule_id, key) in self._failed
 
     def get(self, rule_id: str, key: str) -> Tuple[bool, Optional[Mapping[str, Any]]]:
         probe = (rule_id, key)
@@ -225,21 +273,347 @@ class ChainResolution:
                 return True, value
         return False, None
 
+    def failed(self, rule_id: str, key: str) -> bool:
+        return any(
+            res.failed(rule_id, key) for res in self._chain if hasattr(res, "failed")
+        )
 
-@dataclass(slots=True)
-class _CachedTable:
-    table: LookupTable
-    version: str
+
+class FailedResolution:
+    """Ninguém respondeu: o estágio quebrou, e todo evento que a regra alcança diz isso."""
+
+    def get(self, rule_id: str, key: str) -> Tuple[bool, Optional[Mapping[str, Any]]]:
+        return False, None
+
+    def failed(self, rule_id: str, key: str) -> bool:
+        return True
+
+
+@dataclass(frozen=True, slots=True)
+class _Source:
+    """Uma ``EnrichmentSource`` já lida do banco. ``secret_ref`` é ciphertext."""
+
+    id: str
+    enricher: str
+    config: Mapping[str, Any]
+    secret_ref: Optional[str]
+
+
+#: (estado, valor, razão). ``UNKNOWN`` sem razão = a chave não se aplica ao provedor.
+_Answer = Tuple[CacheState, Optional[Mapping[str, Any]], Optional[str]]
+
+
+class _Answers:
+    """O que se sabe, até agora, das chaves pedidas pelas regras remotas de um lote."""
+
+    def __init__(self) -> None:
+        self._rows: Dict[Tuple[str, str], Optional[Mapping[str, Any]]] = {}
+        self._failed: Dict[Tuple[str, str], str] = {}
+        self._not_applicable: set = set()
+        #: Regras que chegaram a esperar resposta. As outras pararam antes, e isso
+        #: precisa aparecer no log de atividade com o motivo próprio.
+        self.consulted: set = set()
+
+    def take(
+        self,
+        rule: CompiledEnrichRule,
+        key: str,
+        state: CacheState,
+        value: Optional[Mapping[str, Any]],
+        reason: Optional[str] = None,
+    ) -> None:
+        slot = (rule.rule_id, key)
+        if state is not CacheState.UNKNOWN:
+            self._rows[slot] = value if state is CacheState.HIT else None
+        elif reason is None:
+            self._not_applicable.add(slot)
+        else:
+            self._failed[slot] = reason
+
+    def fail(self, rule: CompiledEnrichRule, keys: Iterable[str], reason: str) -> int:
+        """Marca as que ninguém respondeu. Devolve quantas eram."""
+        missing = [
+            slot
+            for slot in ((rule.rule_id, k) for k in keys)
+            if slot not in self._rows
+            and slot not in self._failed
+            and slot not in self._not_applicable
+        ]
+        self._failed.update(dict.fromkeys(missing, reason))
+        return len(missing)
+
+    def resolution(self) -> BulkResolution:
+        return BulkResolution(self._rows, failed=self._failed)
+
+
+#: De quanto em quanto uma consulta em andamento grava no L2 o que já chegou. Menor que
+#: o prazo do lote: outro worker pode estar esperando por essas chaves.
+_SAVE_EVERY_S = 0.05
+
+
+class _RemoteCall:
+    """Uma consulta ao provedor, que pode terminar depois do lote que a abriu.
+
+    O lote espera até o prazo dele; a consulta vai até o dela
+    (``ENRICH_REMOTE_LATE_TIMEOUT_S``) e deixa a resposta no cache. Sem isso, um
+    provedor de 0,35 s por chave nunca enriquece nada com um prazo de 0,3 s: cada
+    lote paga a cota e joga a resposta fora.
+
+    Passar do prazo do LOTE não é falha do provedor. Falhar ou passar do prazo da
+    CONSULTA é, e conta no disjuntor.
+    """
+
+    def __init__(
+        self,
+        runtime: "EnrichRuntime",
+        reg: EnricherRegistration,
+        rule: CompiledEnrichRule,
+        ctx: EnrichContext,
+        cache: EnrichCache,
+        keys: Mapping[str, str],
+        batch_deadline: float,
+    ) -> None:
+        self._runtime = runtime
+        self._inflight = runtime._shared.inflight  # noqa: SLF001
+        self._reg = reg
+        self._rule = rule
+        self._ctx = ctx
+        self._cache = cache
+        #: chave do indicador → chave do cache.
+        self._keys = dict(keys)
+        self._batch_deadline = batch_deadline
+        self._ttl_s = rule.ttl_s if rule.ttl_s is not None else reg.caps.suggested_ttl_s
+        self._negative_ttl_s = (
+            rule.negative_ttl_s
+            if rule.negative_ttl_s is not None
+            else reg.caps.suggested_negative_ttl_s
+        )
+        self._started = time.monotonic()
+        self._answers: Dict[str, "asyncio.Future[_Answer]"] = {}
+        self._unsaved: Dict[str, Optional[Mapping[str, Any]]] = {}
+        self._asking = False
+        #: O provedor respondeu alguma chave: lento não é o mesmo que fora do ar.
+        self._replied = False
+
+    def register(self) -> Dict[str, "asyncio.Future[_Answer]"]:
+        """Anuncia as chaves no processo: outro lote que as queira espera por esta."""
+        loop = asyncio.get_running_loop()
+        for key, ck in self._keys.items():
+            self._answers[key] = self._inflight[ck] = loop.create_future()
+        return dict(self._answers)
+
+    async def run(self) -> None:
+        try:
+            mine, answered = await self._cache.claim(list(self._keys.values()))
+            for key, ck in self._keys.items():
+                if ck in answered:
+                    self._settle(key, *answered[ck])
+            own = [k for k, ck in self._keys.items() if ck in mine]
+            others = [
+                k for k, ck in self._keys.items() if ck not in mine and ck not in answered
+            ]
+            self._asking = bool(own)
+            await asyncio.gather(self._ask(own), self._follow_peers(others))
+        finally:
+            for key, ck in self._keys.items():
+                self._settle(key, CacheState.UNKNOWN, None, "aborted")
+                self._inflight.pop(ck, None)
+            await self._save()
+            await self._cache.release(list(self._keys.values()))
+
+    def _settle(
+        self,
+        key: str,
+        state: CacheState,
+        value: Optional[Mapping[str, Any]] = None,
+        reason: Optional[str] = None,
+    ) -> None:
+        future = self._answers.get(key)
+        if future is not None and not future.done():
+            future.set_result((state, value, reason))
+
+    def _publish(self, key: str, value: Any) -> None:
+        """Uma resposta do provedor, na hora em que chega."""
+        future = self._answers.get(key)
+        if future is None or future.done():
+            return
+        if value is NOT_APPLICABLE:
+            self._settle(key, CacheState.UNKNOWN)
+            return
+        self._replied = True
+        self._unsaved[self._keys[key]] = value
+        self._cache.put_local(
+            self._keys[key], value, ttl_s=self._ttl_s, negative_ttl_s=self._negative_ttl_s
+        )
+        self._settle(key, CacheState.MISS if value is None else CacheState.HIT, value)
+
+    async def _save(self) -> None:
+        unsaved, self._unsaved = self._unsaved, {}
+        if unsaved:
+            await self._cache.put_many(
+                unsaved, ttl_s=self._ttl_s, negative_ttl_s=self._negative_ttl_s
+            )
+
+    async def _follow_peers(self, keys: Sequence[str]) -> None:
+        """Espera quem travou a chave primeiro, com uma leitura por volta para todas."""
+        pending = {self._keys[k]: k for k in keys}
+        patience = min(self._started + self._cache.peer_wait_s, self._batch_deadline)
+        pause = 0.005
+        while pending:
+            # Com a própria consulta no ar, esperar o par não atrasa o lote.
+            left = (self._batch_deadline if self._asking else patience) - time.monotonic()
+            if left <= 0:
+                break
+            await asyncio.sleep(min(pause, left))
+            pause = min(pause * 2, 0.04)
+            answered, gone = await self._cache.poll_peers(list(pending))
+            for ck, (state, value) in answered.items():
+                self._settle(pending.pop(ck), state, value)
+            for ck in gone:
+                self._settle(pending.pop(ck), CacheState.UNKNOWN, None, "peer_failed")
+        for key in pending.values():
+            self._settle(key, CacheState.UNKNOWN, None, "peer_pending")
+
+    async def _ask(self, keys: Sequence[str]) -> None:
+        if not keys:
+            return
+        rt, rule, cache = self._runtime, self._rule, self._cache
+        org_id = self._ctx.organization_id
+        breaker_id = rt._breaker_id(self._ctx, rule)  # noqa: SLF001
+        # ANTES de instanciar: um provedor em quarentena não paga nem a decifragem da
+        # credencial. Compartilhado no L2, então o 2º worker também não bate.
+        open_for = await rt._breaker_is_open(cache, breaker_id)  # noqa: SLF001
+        if open_for is not None:
+            _count_error(rule.enricher, "breaker_open")
+            self._fail(keys, "breaker_open")
+            self._asking = False
+            await rt._note(  # noqa: SLF001
+                self._ctx, rule, "breaker_open", keys=len(keys),
+                detail=(
+                    f"fonte em quarentena após falhas consecutivas; próxima tentativa "
+                    f"em ~{open_for}s (circuit breaker)"
+                ),
+            )
+            return
+
+        from ...core.config import settings
+
+        started = time.monotonic()
+        error: Optional[Exception] = None
+        resolved: Mapping[str, Optional[Mapping[str, Any]]] = {}
+        try:
+            instance = self._reg.factory(dict(self._ctx.config or {}))
+            async with asyncio.timeout(float(settings.ENRICH_REMOTE_LATE_TIMEOUT_S)):
+                resolved = await self._drive(
+                    instance.resolve(keys, replace(self._ctx, on_result=self._publish))
+                )
+        except Exception as exc:  # noqa: BLE001 — provedor fora do ar é normal
+            error = exc
+        finally:
+            self._asking = False
+            _observe_resolve(rule.enricher, time.monotonic() - started)
+
+        for key in keys:
+            if key in resolved:
+                self._publish(key, resolved[key])
+        late = time.monotonic() > self._batch_deadline
+        if error is not None:
+            await self._failed(keys, error, breaker_id, started, late)
+            return
+
+        failed = getattr(resolved, "failed", {})
+        skipped = getattr(resolved, "not_applicable", ())
+        unanswered: "Counter[str]" = Counter()
+        for key in keys:
+            if self._answers[key].done():
+                continue
+            # Omitida pelo provedor é UNKNOWN, nunca miss: gravá-la como ``None``
+            # fabricaria um veredito limpo com proveniência falsa.
+            reason = None if key in skipped else failed.get(key, "unanswered")
+            if reason is not None:
+                unanswered[reason] += 1
+            self._settle(key, CacheState.UNKNOWN, None, reason)
+        for reason, n in unanswered.items():
+            _count_error(rule.enricher, reason, n)
+        entries = sum(1 for k in keys if k in resolved)
+        if entries:
+            # Só resposta de verdade fecha o disjuntor: lote inteiro adiado pela cota
+            # local não diz nada sobre o provedor.
+            await rt._breaker_success(cache, breaker_id, rule.enricher)  # noqa: SLF001
+        if late:
+            _count_late(rule.enricher, "ok")
+        await _activity(
+            org_id, "remote_batch", ok=bool(entries) or not unanswered,
+            rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
+            # ``entries`` conta o que o provedor DE FATO respondeu, não o que foi
+            # perguntado: 0 de 40 é sintoma de filtro errado, e precisa aparecer.
+            keys=len(keys), entries=entries,
+            reason=unanswered.most_common(1)[0][0] if unanswered and not entries else None,
+            latency_ms=(time.monotonic() - started) * 1000.0,
+            detail=_call_detail(unanswered, late),
+        )
+
+    async def _drive(self, coro: Awaitable[Any]) -> Any:
+        """Espera o provedor, gravando no L2 o que já chegou: uma chave lenta não pode
+        deixar as outras 24 só na memória deste worker."""
+        task = asyncio.ensure_future(coro)
+        try:
+            while not task.done():
+                await asyncio.wait({task}, timeout=_SAVE_EVERY_S)
+                await self._save()
+            return task.result()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    def _fail(self, keys: Iterable[str], reason: str) -> None:
+        for key in keys:
+            self._settle(key, CacheState.UNKNOWN, None, reason)
+
+    async def _failed(
+        self, keys: Sequence[str], exc: Exception, breaker_id: str, started: float, late: bool
+    ) -> None:
+        rule = self._rule
+        reason = _error_reason(exc)
+        _count_error(rule.enricher, reason)
+        self._fail(keys, reason)
+        if late:
+            _count_late(rule.enricher, "timeout" if reason == "timeout" else "error")
+        if reason == "timeout" and self._replied:
+            # Não deu tempo de tudo, mas ele responde: pausá-lo jogaria fora as
+            # respostas dos próximos lotes.
+            await self._runtime._breaker_success(  # noqa: SLF001
+                self._cache, breaker_id, rule.enricher
+            )
+        else:
+            # Cota (429 com Retry-After) abre na primeira: o provedor mandou esperar e
+            # insistir só antecipa o próximo 429. Erro comum conta para o limiar.
+            retry_after = getattr(exc, "retry_after_s", None)
+            await self._runtime._breaker_failure(  # noqa: SLF001
+                self._cache, breaker_id, rule.enricher,
+                open_now=retry_after is not None,
+                min_cooldown_s=float(retry_after) if retry_after is not None else 0.0,
+            )
+        logger.warning(
+            "enricher remoto %r falhou: %s", rule.enricher, error_text(exc),
+            extra={"event": "enrich.remote_failed", "enricher": rule.enricher},
+            exc_info=logger.isEnabledFor(logging.DEBUG),
+        )
+        # É AQUI que 401 de token errado e DNS quebrado ficam visíveis para quem
+        # cadastrou a fonte. Sem isto, só no log do worker.
+        await _activity(
+            self._ctx.organization_id, "remote_batch", ok=False,
+            rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
+            reason=reason, detail=error_text(exc), keys=len(keys),
+            latency_ms=(time.monotonic() - started) * 1000.0,
+        )
 
 
 class EnrichRuntime:
-    """Estado por PROCESSO (fork). Um por worker.
+    """Estado de UM ciclo de uma organização: fontes, orçamento e o que foi desligado.
 
-    O LRU é limitado por **BYTES**, não por número de entradas: o Celery é prefork e
-    qualquer fork pega qualquer integração, então um fork vê organizações sortidas ao
-    longo do tempo. Limitar por contagem deixaria 6 tabelas de 10 MB e 6 tabelas de
-    200 MB ocuparem "o mesmo" espaço — que é como se descobre um teto pelo
-    cgroup-OOM, e o HPA escala só por CPU (a memória não gera sinal nenhum).
+    O que custa caro refazer fica em :class:`~.shared.SharedState`.
     """
 
     def __init__(
@@ -248,7 +622,11 @@ class EnrichRuntime:
         max_table_bytes: int,
         lru_bytes: int,
         config: Optional[Any] = None,
+        shared: Optional[SharedState] = None,
     ) -> None:
+        #: O que sobrevive ao ciclo (L1, cliente do L2, consultas no ar). Sem quem o
+        #: forneça, é só deste runtime e fecha em ``aclose``.
+        self._shared = shared if shared is not None else SharedState(private=True)
         #: Snapshot de ``enrich.config_loader``, resolvido 1×/ciclo por quem
         #: constrói o runtime. ``None`` ⇒ todo parâmetro cai em ``settings``,
         #: que é o comportamento anterior a esta configuração viver no banco
@@ -256,21 +634,21 @@ class EnrichRuntime:
         self._config = config
         self._max_table_bytes = int(max_table_bytes)
         self._lru_bytes = int(lru_bytes)
-        self._cache: "OrderedDict[Tuple[str, int, Optional[str]], _CachedTable]" = OrderedDict()
-        self._cache_bytes = 0
         self._disabled_this_cycle: set = set()
         self._seen_org_id: Optional[int] = None
-        #: nome da fonte → (config, secret_ref), resolvido 1×/ciclo. Zerado em
+        #: nome da fonte → linha resolvida, 1×/ciclo. Zerado em
         #: ``begin_cycle``/``end_cycle`` — credencial nunca atravessa ciclo.
-        self._sources_this_cycle: Dict[str, Tuple[Mapping[str, Any], Optional[str]]] = {}
-        #: Cache L1/L2 de VALORES resolvidos (remoto). Distinto de ``_cache``, que
-        #: é o LRU de TABELAS residentes — reusar o mesmo nome apagaria o LRU.
-        self._kv_cache: Optional[EnrichCache] = None
-        #: ``config_version`` com que ``_kv_cache`` foi construído. Trocar host ou
-        #: ROTACIONAR a senha na UI muda a versão; sem comparar aqui, o worker
-        #: seguiria usando o cliente antigo — autenticado com a credencial
-        #: revogada — até o próximo restart do fork.
-        self._kv_cache_version: Optional[str] = None
+        self._sources_this_cycle: Dict[str, _Source] = {}
+        #: regra → o que a última ``_load_one`` dela serviu. Só para ``load_tables``
+        #: saber se há notícia a registrar.
+        self._served: Dict[str, Served] = {}
+        #: Tempo de parede que o estágio remoto já custou neste ciclo.
+        self._remote_spent_s = 0.0
+
+    @property
+    def _cache(self) -> "OrderedDict[Any, Any]":
+        """LRU de TABELAS residentes, do processo inteiro quando o estado é dele."""
+        return self._shared.tables.entries
 
     @property
     def remote_batch_budget_s(self) -> float:
@@ -286,12 +664,20 @@ class EnrichRuntime:
 
         return float(getattr(_s, "ENRICH_REMOTE_BATCH_BUDGET_S", 0.3) or 0.3)
 
+    @property
+    def cycle_budget_s(self) -> float:
+        """Teto da SOMA do tempo remoto de um ciclo, sobre todos os lotes dele."""
+        if self._config is not None:
+            return float(self._config.cycle_budget_s)
+        return float(_settings().ENRICH_CYCLE_BUDGET_S)
+
     # ── ciclo ────────────────────────────────────────────────────────────────
     def begin_cycle(self, organization_id: int) -> None:
         """Marca o início de um ciclo e valida a invariante mono-tenant."""
         assert_mono_tenant(self._seen_org_id, organization_id)
         self._seen_org_id = organization_id
         self._disabled_this_cycle = set()
+        self._remote_spent_s = 0.0
         # Fontes configuradas são por ORG e por CICLO. Zerar aqui (e não só em
         # ``end_cycle``) garante que um ciclo novo nunca enxergue a credencial
         # resolvida do ciclo anterior, mesmo que ``end_cycle`` não tenha rodado
@@ -302,6 +688,11 @@ class EnrichRuntime:
         self._seen_org_id = None
         self._disabled_this_cycle = set()
         self._sources_this_cycle = {}
+
+    async def aclose(self) -> None:
+        """Fecha o que é só deste runtime. O estado do processo, quem criou fecha."""
+        if self._shared.private:
+            await self._shared.aclose()
 
     # ── fontes configuradas (instâncias de enricher escopadas à org) ─────────
     def _resolve_source(
@@ -316,58 +707,20 @@ class EnrichRuntime:
         Aqui o nome só é procurado dentro da org do ciclo — e o ciclo é
         mono-tenant por invariante (``assert_mono_tenant``).
 
-        Cacheado por ciclo: é 1 SELECT por fonte por ciclo, nunca por lote.
+        Cacheado por ciclo e, no processor, pelo snapshot de configuração: a edição
+        da fonte vale em até ``CONFIG_SNAPSHOT_TTL_SECONDS``, como a da política.
         """
-        cached = self._sources_this_cycle.get(source_name)
-        if cached is not None:
-            return cached
-
-        import json as _json
-
-        from ...db import models
-        from ...db.database import SessionLocal
-
-        config: Mapping[str, Any] = {}
-        secret_ref: Optional[str] = None
-        with SessionLocal() as db:
-            # Join pela lista de orgs, NÃO por ``EnrichmentSource.organization_id``:
-            # numa MSP a fonte pertence à matriz e atende as filhas escolhidas. A
-            # dona também está na lista, então este join cobre os dois casos com
-            # uma query só. O filtro por org continua sendo a propriedade de
-            # segurança: sem ele, o nome da fonte viraria um espaço global e um
-            # tenant usaria a credencial do vizinho.
-            row = (
-                db.query(models.EnrichmentSource)
-                .join(
-                    models.EnrichmentSourceOrg,
-                    models.EnrichmentSourceOrg.source_id == models.EnrichmentSource.id,
-                )
-                .filter(
-                    models.EnrichmentSourceOrg.organization_id == organization_id,
-                    models.EnrichmentSource.name == source_name,
-                    models.EnrichmentSource.enabled.is_(True),
-                )
-                .first()
+        found = self._sources_this_cycle.get(source_name)
+        if found is None:
+            # Pelo snapshot do processor: sem ele, cada lote pagaria um SELECT por
+            # fonte só para montar a chave do cache.
+            found = config_snapshot.read(
+                "enrichment_source",
+                (organization_id, source_name),
+                lambda: _load_source(organization_id, source_name),
             )
-            if row is None:
-                # Fail-closed e ALTO: a regra cita uma fonte que não existe nesta
-                # org (apagada, renomeada, ou de outro tenant). Devolver config
-                # vazia faria o enricher levantar um erro genérico bem longe daqui.
-                raise LookupError(
-                    f"fonte de enriquecimento {source_name!r} não existe (ou está "
-                    f"desabilitada) na organização {organization_id}"
-                )
-            try:
-                config = _json.loads(row.config or "{}")
-            except Exception as exc:  # noqa: BLE001
-                raise LookupError(
-                    f"config da fonte {source_name!r} não é JSON válido"
-                ) from exc
-            secret_ref = row.secret_ref
-
-        resolved = (config, secret_ref)
-        self._sources_this_cycle[source_name] = resolved
-        return resolved
+            self._sources_this_cycle[source_name] = found
+        return found.config, found.secret_ref
 
     def _ctx_for_rule(
         self, ctx: EnrichContext, rule: CompiledEnrichRule
@@ -380,130 +733,166 @@ class EnrichRuntime:
         if not rule.source:
             return replace(ctx, table=rule.table)
         config, secret_ref = self._resolve_source(ctx.organization_id, rule.source)
+        source = self._sources_this_cycle.get(rule.source)
+        if source is not None and source.enricher != rule.enricher:
+            # Mandar a credencial de um provedor para outro, ou ler a config de um
+            # com o schema do outro, é pior do que não enriquecer.
+            raise LookupError(
+                f"a fonte {rule.source!r} é do enricher {source.enricher!r}, mas a "
+                f"regra {rule.rule_id!r} usa {rule.enricher!r}"
+            )
         return replace(ctx, table=rule.table, config=config, secret_ref=secret_ref)
+
+    def _source_fingerprint(self, rule: CompiledEnrichRule, rule_ctx: EnrichContext) -> str:
+        """Identidade estável da fonte: id da linha + hash da config.
+
+        A credencial fica de fora: o ciphertext muda a cada gravação (o Fernet usa
+        nonce), e trocar a chave de API não muda a resposta do provedor."""
+        source = self._sources_this_cycle.get(rule.source or "")
+        raw = json.dumps(dict(rule_ctx.config or {}), sort_keys=True, default=str)
+        return f"{source.id if source is not None else rule.source or '-'}.{_digest(raw)}"
 
     # ── carga de tabela ──────────────────────────────────────────────────────
     async def load_tables(
         self, policy: CompiledPolicy, ctx: EnrichContext
     ) -> Dict[str, LookupTable]:
-        """Carrega as tabelas das regras LOCAIS. 1×/ciclo, fora do laço.
+        """Tabelas das regras LOCAIS, 1×/ciclo, fora do laço de eventos.
 
-        Falha de carga NUNCA propaga: a regra correspondente simplesmente não entra
-        no mapa, e o aplicador a trata como "não respondida" (skipped), não como
-        miss. Um feed de threat intel fora do ar não pode parar a coleta.
+        Falha de carga NUNCA propaga: a regra não entra no mapa, e o aplicador marca o
+        evento como degradado (``failed_rules``), não como miss. Um feed de threat
+        intel fora do ar não pode parar a coleta.
         """
-        tables: Dict[str, LookupTable] = {}
-        for rule in policy.local_rules():
-            reg = registry.get(rule.enricher)
-            if reg is None:
-                logger.warning(
-                    "enricher %r da regra %r não está registrado — regra ignorada",
-                    rule.enricher, rule.rule_id,
-                    extra={"event": "enrich.unknown_enricher", "enricher": rule.enricher},
+        rules = list(policy.local_rules())
+        loaded = await asyncio.gather(*(self._table_for(rule, ctx) for rule in rules))
+        return {
+            rule.rule_id: table for rule, table in zip(rules, loaded) if table is not None
+        }
+
+    async def _table_for(
+        self, rule: CompiledEnrichRule, ctx: EnrichContext
+    ) -> Optional[LookupTable]:
+        reg = registry.get(rule.enricher)
+        if reg is None:
+            logger.warning(
+                "enricher %r da regra %r não está registrado — regra ignorada",
+                rule.enricher, rule.rule_id,
+                extra={"event": "enrich.unknown_enricher", "enricher": rule.enricher},
+            )
+            return None
+        started = time.monotonic()
+        table: Optional[LookupTable] = None
+        error: Optional[Exception] = None
+        self._served.pop(rule.rule_id, None)
+        try:
+            table = await self._load_one(reg, rule, ctx)
+        except Exception as exc:  # noqa: BLE001 — carga é best-effort
+            error = exc
+        served = self._served.pop(rule.rule_id, None)
+        load_s = served.load_s if served is not None else time.monotonic() - started
+        if served is not None:
+            error = served.error
+        reason = _error_reason(error) if error is not None else None
+        # A mesma carga, boa ou não, é vista a cada lote: registrar só quando ela muda.
+        token = (served.attempt if served is not None else None, reason)
+        if not self._shared.is_news(
+            (ctx.organization_id, rule.rule_id, "table"), token, every_s=_TABLE_NEWS_EVERY_S
+        ):
+            return table
+
+        if error is not None and reason is not None:
+            _count_error(rule.enricher, reason)
+            detail = error_text(error)
+            if served is not None and served.table is not None:
+                detail = (
+                    f"a renovação falhou e a tabela de {served.age_s / 60:.0f} min atrás "
+                    f"continua em uso. {detail}"
                 )
-                continue
-            started = time.monotonic()
-            try:
-                table = await self._load_one(reg, rule, ctx)
-            except Exception as exc:  # noqa: BLE001 — carga é best-effort
-                _count_error(rule.enricher, _error_reason(exc))
-                logger.warning(
-                    "falha ao carregar tabela do enricher %r (regra %r): %s",
-                    rule.enricher, rule.rule_id, exc,
-                    extra={"event": "enrich.load_failed", "enricher": rule.enricher},
-                    exc_info=True,
-                )
-                # O motivo REAL do provedor (401, DNS, schema) vai para o log de
-                # atividade. Sem isto ele só existe aqui, no log do worker, longe
-                # de quem cadastrou a fonte.
-                await _activity(
-                    ctx.organization_id, "table_load", ok=False,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    reason=_error_reason(exc), detail=f"{type(exc).__name__}: {exc}",
-                    latency_ms=(time.monotonic() - started) * 1000.0,
-                )
-                continue
-            if table is not None:
-                tables[rule.rule_id] = table
-                skipped = _load_stats_of(table)
-                await _activity(
-                    ctx.organization_id, "table_load", ok=True,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    entries=_table_len(table),
-                    latency_ms=(time.monotonic() - started) * 1000.0,
-                    # "carregou 1.200" esconde "descartou 4.800 vencidos": o
-                    # motivo do descarte é o que explica uma tabela pequena.
-                    detail=(
-                        "descartados na carga: "
-                        + ", ".join(f"{k}={v}" for k, v in sorted(skipped.items()))
-                    ) if skipped else None,
-                )
-        return tables
+            logger.warning(
+                "falha ao carregar tabela do enricher %r (regra %r): %s",
+                rule.enricher, rule.rule_id, detail,
+                extra={"event": "enrich.load_failed", "enricher": rule.enricher},
+            )
+            # O motivo REAL do provedor (401, DNS, schema) vai para o log de
+            # atividade. Sem isto ele só existe aqui, no log do worker, longe
+            # de quem cadastrou a fonte.
+            await _activity(
+                ctx.organization_id, "table_load", ok=False,
+                rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
+                reason=reason, detail=detail, latency_ms=load_s * 1000.0,
+            )
+        elif table is not None:
+            skipped = _load_stats_of(table)
+            await _activity(
+                ctx.organization_id, "table_load", ok=True,
+                rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
+                entries=_table_len(table), latency_ms=load_s * 1000.0,
+                # "carregou 1.200" esconde "descartou 4.800 vencidos": o
+                # motivo do descarte é o que explica uma tabela pequena.
+                detail=(
+                    "descartados na carga: "
+                    + ", ".join(f"{k}={v}" for k, v in sorted(skipped.items()))
+                ) if skipped else None,
+            )
+        return table
 
     async def _load_one(
         self, reg: EnricherRegistration, rule: CompiledEnrichRule, ctx: EnrichContext
-    ) -> Optional[LookupTable]:
-        # A FONTE entra na chave: duas fontes do mesmo enricher na mesma org
-        # (GeoLite2-City e GeoLite2-ASN, ou dois servidores TAXII) são tabelas
-        # diferentes. Sem ela a segunda regra lia a tabela da primeira, e o
-        # sintoma era miss de 100% sem erro nenhum.
-        cache_key = (rule.enricher, ctx.organization_id, rule.table, rule.source)
-        cached = self._cache.get(cache_key)
-        if cached is not None:
-            self._cache.move_to_end(cache_key)
-            return cached.table
+    ) -> LookupTable:
+        """A tabela da regra, da memória do processo quando ainda vale.
 
-        # A tabela vem da REGRA; a config e a credencial, da FONTE configurada
-        # desta org. A mesma instância de ``table_cidr`` serve N tabelas numa
-        # mesma política, e o mesmo ``opencti`` serve N instâncias distintas.
-        rule_ctx = self._ctx_for_rule(ctx, rule)
-        instance = reg.factory(dict(rule_ctx.config or {}))
-        started = time.monotonic()
-        table = await instance.load(rule_ctx)
-        elapsed_ms = (time.monotonic() - started) * 1000.0
-        _observe_resolve(rule.enricher, elapsed_ms / 1000.0)
+        A tabela vem da REGRA; a config e a credencial, da FONTE configurada desta org.
+        A mesma instância de ``table_cidr`` serve N tabelas numa política, e o mesmo
+        ``opencti`` serve N instâncias distintas.
+        """
+        if rule.source:
+            rule_ctx = await asyncio.to_thread(self._ctx_for_rule, ctx, rule)
+        else:
+            rule_ctx = self._ctx_for_rule(ctx, rule)
+        version = None
+        if reg.table_version is not None:
+            version = await asyncio.to_thread(reg.table_version, rule_ctx)
+        org_id = ctx.organization_id
 
-        # Guard de RUNTIME contra ``mode="local"`` auto-declarado. O guard de CI
-        # cobre os imports de ``applier.py``, não o corpo do ``load`` de um plugin
-        # — que na edição Enterprise virá de fora deste repo. Aqui a mentira custa
-        # o enricher, não a vazão do ciclo.
-        budget_ms = max(reg.caps.p99_budget_ms * 10.0, 1000.0)
-        if elapsed_ms > budget_ms:
-            logger.warning(
-                "enricher %r estourou 10x o orçamento na carga (%.0f ms > %.0f ms) — "
-                "desabilitado neste ciclo",
-                rule.enricher, elapsed_ms, budget_ms,
-                extra={"event": "enrich.budget_exceeded", "enricher": rule.enricher},
-            )
-            _count_error(rule.enricher, "budget")
-            self._disabled_this_cycle.add(rule.enricher)
-            return None
+        async def _load() -> LookupTable:
+            started = time.monotonic()
+            table = await reg.factory(dict(rule_ctx.config or {})).load(rule_ctx)
+            _observe_resolve(rule.enricher, time.monotonic() - started)
+            _set_table_gauges(rule.enricher, org_id, table)
+            for reason, n in _load_stats_of(table).items():
+                _count_skipped(rule.enricher, reason, n)
+            return table
 
-        if table.approx_bytes > self._max_table_bytes:
-            # Fail-LOUD e não silencioso: descobrir o teto por OOM é o modo de
-            # falha que este número existe para evitar.
-            logger.error(
-                "tabela do enricher %r tem ~%d B (%d entradas), acima do teto de %d B "
-                "por fork — NÃO carregada. Reduza a tabela ou aumente "
-                "ENRICH_MAX_TABLE_BYTES ciente de que o custo é ×concurrency.",
-                rule.enricher, table.approx_bytes, table.entry_count, self._max_table_bytes,
-                extra={"event": "enrich.table_too_big", "enricher": rule.enricher},
-            )
-            _count_error(rule.enricher, "table_too_big")
-            return None
-
-        _set_table_gauges(rule.enricher, ctx.organization_id, table)
-        for reason, n in _load_stats_of(table).items():
-            _count_skipped(rule.enricher, reason, n)
-        self._cache[cache_key] = _CachedTable(table=table, version=str(rule.table or ""))
-        self._cache_bytes += table.approx_bytes
-        self._evict_until_fits()
-        return table
-
-    def _evict_until_fits(self) -> None:
-        while self._cache_bytes > self._lru_bytes and self._cache:
-            _, evicted = self._cache.popitem(last=False)
-            self._cache_bytes -= evicted.table.approx_bytes
+        feed = reg.table_version is None
+        ttl_s = getattr(rule, "ttl_s", None)
+        wait_s = _FEED_LOAD_WAIT_S if feed else _LOCAL_LOAD_WAIT_S
+        served = await self._shared.tables.get(
+            TableRequest(
+                # A FONTE entra na chave: duas do mesmo enricher na mesma org
+                # (GeoLite2-City e GeoLite2-ASN, ou dois servidores TAXII) são tabelas
+                # diferentes. Reprocessamento (``as_of``) também: a tabela de maio não
+                # pode tomar o lugar da vigente.
+                key=(org_id, rule.enricher, rule.table, rule.source,
+                     version if ctx.as_of is not None else None),
+                identity=(self._source_fingerprint(rule, rule_ctx), _digest(rule_ctx.secret_ref or "")),
+                version=version,
+                ttl_s=max(
+                    float(ttl_s if ttl_s is not None else reg.caps.suggested_ttl_s),
+                    _MIN_FEED_TTL_S,
+                ),
+                max_stale_s=float(_settings().ENRICH_TABLE_MAX_STALE_S),
+                # Estado só deste runtime: não há próximo lote para aproveitar a carga.
+                wait_s=None if self._shared.private else wait_s,
+                retry_s=_FEED_RETRY_S if feed else _LOCAL_RETRY_S,
+                load=_load,
+            ),
+            max_table_bytes=self._max_table_bytes, lru_bytes=self._lru_bytes,
+        )
+        self._served[rule.rule_id] = served
+        if served.table is None:
+            raise served.error or LookupError(f"tabela da regra {rule.rule_id!r} indisponível")
+        if feed:
+            _set_table_age(rule.enricher, org_id, served.age_s)
+        return served.table
 
     # ── resolução remota ─────────────────────────────────────────────────────
     async def resolve_remote(
@@ -513,272 +902,196 @@ class EnrichRuntime:
         ctx: EnrichContext,
         *,
         budget_s: float,
+        rules: Optional[Sequence[CompiledEnrichRule]] = None,
     ) -> BulkResolution:
         """Resolve, em BULK, as chaves distintas do lote para as regras remotas.
 
-        **Gate binário.** Se o orçamento não couber, o enriquecimento remoto não roda
-        para NENHUM evento do lote — nunca para um prefixo arbitrário. Enriquecer os
-        primeiros N e não o resto produz roteamento não-determinístico e é
-        irreversível: o dedupe (``pipeline.py:1026``, TTL de 1 dia) grava a chave
-        sobre o RAW antes de qualquer enriquecimento, então o evento não volta.
+        **Um prazo só.** ``budget_s`` cobre tudo o que o lote espera: banco, L2, trava,
+        par, disjuntor e provedor. Chave respondida dentro dele enriquece o evento; a
+        consulta que não terminou segue em segundo plano (:class:`_RemoteCall`), grava
+        no cache e serve os próximos.
+
+        Lote respondido pela metade não torna o roteamento arbitrário: o evento sem
+        resposta é marcado (``on_error``), e quem roteia por tag separa "não
+        consultado" de "consultado e limpo".
+
+        ``rules`` restringe a uma etapa de ``policy.remote_stages()``.
         """
-        rows: Dict[Tuple[str, str], Optional[Mapping[str, Any]]] = {}
-        remote_rules = policy.remote_rules()
-        if not remote_rules or not batch:
-            return BulkResolution(rows)
+        answers = _Answers()
+        asked = [
+            (rule, keys)
+            for rule in (policy.remote_rules() if rules is None else rules)
+            if (keys := _askable(rule, _distinct_keys(batch, rule)))
+        ]
+        if not asked:
+            return answers.resolution()
 
         # FAIL-CLOSED: sem cache L2 dedicado, o enriquecimento REMOTO não roda.
         # Sem cache compartilhado, cada worker repaga cada chave — a 4 req/min do
         # free tier do VirusTotal isso queima a cota do dia em minutos, e o
         # operador descobre pelo 429, não por aqui.
         if self._cache_for(ctx) is None:
-            logger.info(
-                "enrich: ENRICH_REDIS_URL não configurada — enriquecimento REMOTO "
-                "desligado (o local segue funcionando). Configure uma instância "
-                "Redis DEDICADA; reusar a principal coloca chaves com TTL junto do "
-                "dedupe sob volatile-lru.",
-                extra={"event": "enrich.remote_disabled_no_l2"},
-            )
-            # Sem isto a aba de Consultas diz "nenhuma falha, a consulta está de
-            # pé" enquanto NADA remoto roda. É a classe exata de diagnóstico
-            # enterrado no log do worker que este log existe para eliminar.
-            for rule in remote_rules:
-                await _activity(
-                    ctx.organization_id, "remote_batch", ok=False,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    reason="no_l2_cache",
+            for rule, keys in asked:
+                answers.fail(rule, keys, "no_l2_cache")
+                await self._note(
+                    ctx, rule, "no_l2_cache", keys=len(keys),
                     detail=(
                         "ENRICH_REDIS_URL não configurada: o enriquecimento remoto "
                         "fica desligado (o local segue). Aponte para uma instância "
                         "Redis dedicada."
                     ),
                 )
-            return BulkResolution(rows)
+            return answers.resolution()
 
-        deadline = time.monotonic() + budget_s
-        for rule in remote_rules:
-            if rule.enricher in self._disabled_this_cycle:
-                continue
-            reg = registry.get(rule.enricher)
-            if reg is None:
-                continue
+        budget_s = min(budget_s, self.cycle_budget_s - self._remote_spent_s)
+        if budget_s <= 0:
+            _count_budget_exhausted(ctx.organization_id)
+            for rule, keys in asked:
+                answers.fail(rule, keys, "budget_exhausted")
+                await self._note(
+                    ctx, rule, "budget_exhausted", keys=len(keys),
+                    detail=(
+                        "tempo de consulta do lote ou do ciclo esgotado antes desta "
+                        "regra; os eventos seguem sem ela. Ajuste "
+                        "ENRICH_REMOTE_BATCH_BUDGET_S ou ENRICH_CYCLE_BUDGET_S."
+                    ),
+                )
+            return answers.resolution()
 
-            keys = _distinct_keys(batch, rule)
-            if not keys:
-                continue
-
-            # ── Cache L1/L2 ────────────────────────────────────────────────
-            # A chave do cache carrega organization_id (anti cross-tenant) e a
-            # versão da política, para que editar a política invalide o cache sem
-            # precisar de purge manual.
-            ttl = rule.ttl_s if rule.ttl_s is not None else reg.caps.suggested_ttl_s
-            nttl = (
-                rule.negative_ttl_s
-                if rule.negative_ttl_s is not None
-                else reg.caps.suggested_negative_ttl_s
+        started = time.monotonic()
+        tasks = [
+            asyncio.ensure_future(
+                self._resolve_rule(policy, rule, keys, ctx, started + budget_s, answers)
             )
-            cache = self._cache_for(ctx)
-            ck = {
-                k: cache_key(ctx.organization_id, rule.enricher, str(policy.version), k)
-                for k in keys
-            } if cache is not None else {}
+            for rule, keys in asked
+        ]
+        try:
+            await asyncio.wait(tasks, timeout=budget_s)
+        finally:
+            for task in tasks:
+                task.cancel()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            self._remote_spent_s += time.monotonic() - started
 
-            to_resolve = list(keys)
-            if cache is not None:
-                cached_values, cached_states, missing_ck = await cache.get_many(
-                    [ck[k] for k in keys]
+        timed_out = False
+        for (rule, keys), result in zip(asked, results):
+            if isinstance(result, Exception):
+                logger.error(
+                    "enrich: falha inesperada na regra remota %r", rule.rule_id,
+                    exc_info=result,
+                    extra={"event": "enrich.remote_rule_failed", "rule_id": rule.rule_id},
                 )
-                inv = {v: k for k, v in ck.items()}
-                for cache_k, state in cached_states.items():
-                    key = inv[cache_k]
-                    if state is CacheState.HIT:
-                        rows[(rule.rule_id, key)] = cached_values[cache_k]
-                    else:  # MISS confirmado — não repergunta, não queima cota
-                        rows[(rule.rule_id, key)] = None
-                _count_cache(rule.enricher, "l1_l2", "hit", len(keys) - len(missing_ck))
-                _count_cache(rule.enricher, "l1_l2", "miss", len(missing_ck))
-                to_resolve = [inv[c] for c in missing_ck]
-
-            if not to_resolve:
-                continue
-
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                _count_budget_exhausted(ctx.organization_id)
-                logger.info(
-                    "orçamento de enriquecimento remoto esgotado antes da regra %r — "
-                    "o LOTE inteiro segue sem enriquecimento remoto (gate binário)",
-                    rule.rule_id,
-                    extra={"event": "enrich.budget_exhausted", "rule_id": rule.rule_id},
-                )
-                await _activity(
-                    ctx.organization_id, "remote_batch", ok=False,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    reason="budget_exhausted", keys=len(keys),
-                    detail=(
-                        f"orçamento de {budget_s:.1f}s do lote esgotado antes desta "
-                        "regra; o lote inteiro segue sem enriquecimento remoto "
-                        "(gate binário). Ajuste ENRICH_REMOTE_BATCH_BUDGET_S."
-                    ),
-                )
-                break
-
-            # Single-flight POR CHAVE: quem não pega o lock espera um pouco pelo
-            # resultado do par em vez de repagar a chamada. Travar por lote não
-            # preveniria stampede nenhum (basta um evento diferir e o hash muda).
-            owned = list(to_resolve)
-            if cache is not None and len(to_resolve) > 0:
-                owned = []
-                for key in to_resolve:
-                    if await cache.acquire_single_flight(ck[key]):
-                        owned.append(key)
-                        continue
-                    state, value = await cache.wait_for_peer(ck[key])
-                    if state is CacheState.HIT:
-                        rows[(rule.rule_id, key)] = value
-                    elif state is CacheState.MISS:
-                        rows[(rule.rule_id, key)] = None
-                    else:
-                        # O par não terminou a tempo. Resolve mesmo assim: perder o
-                        # enriquecimento é pior que uma chamada duplicada ocasional.
-                        owned.append(key)
-            if not owned:
-                continue
-
-            # ── Circuit breaker por (org, fonte) — W4.1 ────────────────────
-            # ANTES de resolver credencial e instanciar: um provedor que caiu
-            # há 2 minutos não paga nem o SELECT da fonte. Compartilhado no
-            # L2, então o 2º worker também não bate. Aberto ⇒ o enricher sai
-            # do ciclo inteiro (não só deste lote) e o motivo vai ao ring.
-            breaker_id = self._breaker_id(ctx, rule)
-            open_for = await self._breaker_is_open(cache, breaker_id)
-            if open_for is not None:
-                _count_error(rule.enricher, "breaker_open")
-                self._disabled_this_cycle.add(rule.enricher)
-                if cache is not None:
-                    for key in owned:
-                        await cache.release_single_flight(ck[key])
-                await _activity(
-                    ctx.organization_id, "remote_batch", ok=False,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    reason="breaker_open", keys=len(owned),
-                    detail=(
-                        f"fonte em quarentena após falhas consecutivas; próxima "
-                        f"tentativa em ~{open_for}s (circuit breaker)"
-                    ),
-                )
-                continue
-
-            try:
-                rule_ctx = self._ctx_for_rule(ctx, rule)
-            except LookupError as exc:
-                # Fonte inexistente/desabilitada nesta org. Desabilita o enricher
-                # no ciclo em vez de tentar a cada lote — e o lote SEGUE, sem
-                # enriquecimento, porque enriquecimento é observador.
-                _count_error(rule.enricher, "config")
-                self._disabled_this_cycle.add(rule.enricher)
-                logger.warning(
-                    "enrich: %s — regra %r desabilitada neste ciclo",
-                    exc, rule.rule_id,
-                    extra={"event": "enrich.source_unresolved"},
-                )
-                await _activity(
-                    ctx.organization_id, "remote_batch", ok=False,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    reason="config", detail=str(exc), keys=len(owned),
-                )
-                continue
-            instance = reg.factory(dict(rule_ctx.config or {}))
-            started = time.monotonic()
-            try:
-                resolved = await asyncio.wait_for(
-                    instance.resolve(owned, rule_ctx), timeout=remaining
-                )
-            except asyncio.TimeoutError:
+                answers.fail(rule, keys, "unknown")
+            waiting = answers.fail(rule, keys, "deadline")
+            timed_out = timed_out or waiting > 0
+            if waiting and rule.rule_id not in answers.consulted:
                 _count_error(rule.enricher, "timeout")
-                self._disabled_this_cycle.add(rule.enricher)
-                await self._breaker_failure(cache, breaker_id, rule.enricher)
-                logger.warning(
-                    "enricher remoto %r estourou o orçamento (%.1fs) — desabilitado "
-                    "neste ciclo; o lote segue sem ele",
-                    rule.enricher, remaining,
-                    extra={"event": "enrich.remote_timeout", "enricher": rule.enricher},
+                await self._note(
+                    ctx, rule, "timeout", keys=waiting,
+                    detail="o prazo do lote acabou antes da consulta: cache L2 ou banco lento",
                 )
-                await _activity(
-                    ctx.organization_id, "remote_batch", ok=False,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    reason="timeout", keys=len(owned),
-                    detail=f"orçamento de {remaining:.1f}s esgotado",
-                    latency_ms=(time.monotonic() - started) * 1000.0,
-                )
-                continue
-            except Exception as exc:  # noqa: BLE001 — provedor fora do ar é normal
-                _count_error(rule.enricher, _error_reason(exc))
-                # Cota (429 com Retry-After) abre na primeira: o provedor mandou
-                # esperar e insistir só antecipa o próximo 429. Erro comum conta
-                # para o limiar.
-                retry_after = getattr(exc, "retry_after_s", None)
-                await self._breaker_failure(
-                    cache, breaker_id, rule.enricher,
-                    open_now=retry_after is not None,
-                    min_cooldown_s=float(retry_after) if retry_after is not None else 0.0,
-                )
-                logger.warning(
-                    "enricher remoto %r falhou: %s", rule.enricher, exc,
-                    extra={"event": "enrich.remote_failed", "enricher": rule.enricher},
-                    exc_info=True,
-                )
-                # É AQUI que 401 de token errado e DNS quebrado ficam visíveis para
-                # quem cadastrou a fonte. Sem isto, só no log do worker.
-                await _activity(
-                    ctx.organization_id, "remote_batch", ok=False,
-                    rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                    reason=_error_reason(exc), detail=f"{type(exc).__name__}: {exc}",
-                    keys=len(owned),
-                    latency_ms=(time.monotonic() - started) * 1000.0,
-                )
-                continue
-            finally:
-                _observe_resolve(rule.enricher, time.monotonic() - started)
-                if cache is not None:
-                    for key in owned:
-                        await cache.release_single_flight(ck[key])
+        if timed_out:
+            _count_budget_exhausted(ctx.organization_id)
+        return answers.resolution()
 
-            await self._breaker_success(cache, breaker_id, rule.enricher)
+    async def _resolve_rule(
+        self,
+        policy: CompiledPolicy,
+        rule: CompiledEnrichRule,
+        keys: Sequence[str],
+        ctx: EnrichContext,
+        deadline: float,
+        answers: "_Answers",
+    ) -> None:
+        """Uma regra remota: cache, o que já está a caminho e, se sobrar, o provedor.
 
-            for key in owned:
-                # `in`, não `.get()`: chave que o provedor OMITIU do retorno é
-                # UNKNOWN (cota 429, erro por chave, corte por max_keys_per_batch),
-                # e gravá-la como None aqui a transformaria em miss CONFIRMADO —
-                # o applier aplicaria `on_miss` e fabricaria veredito limpo com
-                # proveniência falsa. Ausente do mapa ⇒ BulkResolution.get devolve
-                # (False, None) ⇒ o applier pula sem contar miss. Mesmo predicado
-                # da escrita do cache logo abaixo, pelo mesmo motivo.
-                if key in resolved:
-                    rows[(rule.rule_id, key)] = resolved[key]
-
-            if cache is not None:
-                # Só o que o provedor DE FATO respondeu. Chave ausente do retorno é
-                # UNKNOWN (cota/timeout) e não pode virar MISS cacheado — seria
-                # transformar indisponibilidade em "indicador limpo" por horas.
-                await cache.put_many(
-                    {ck[k]: resolved.get(k) for k in owned if k in resolved},
-                    ttl_s=ttl,
-                    negative_ttl_s=nttl,
-                )
-
-            # `entries` conta o que o provedor DE FATO respondeu, não o que foi
-            # perguntado: consulta que volta com 0 de 40 chaves é sucesso de
-            # transporte e sintoma de coleção/filtro errado, e o operador precisa
-            # ver essa diferença.
-            await _activity(
-                ctx.organization_id, "remote_batch", ok=True,
-                rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-                keys=len(owned), entries=sum(1 for k in owned if k in resolved),
-                latency_ms=(time.monotonic() - started) * 1000.0,
+        É cancelada no fim do prazo do lote; a consulta aberta aqui, não."""
+        reg = registry.get(rule.enricher)
+        scope = (rule.enricher, rule.source)
+        if reg is None or scope in self._disabled_this_cycle:
+            answers.fail(rule, keys, "config")
+            return
+        try:
+            rule_ctx = await asyncio.to_thread(self._ctx_for_rule, ctx, rule)
+        except Exception as exc:  # noqa: BLE001 — o lote segue sem esta regra
+            reason = _error_reason(exc)
+            if reason == "config":
+                self._disabled_this_cycle.add(scope)
+            _count_error(rule.enricher, reason)
+            logger.warning(
+                "enrich: regra %r sem fonte utilizável neste ciclo: %s",
+                rule.rule_id, error_text(exc),
+                extra={"event": "enrich.source_unresolved"},
             )
+            answers.fail(rule, keys, reason)
+            await self._note(ctx, rule, reason, keys=len(keys), detail=error_text(exc))
+            return
 
-        return BulkResolution(rows)
+        cache = self._cache_for(ctx)
+        if cache is None:  # a configuração mudou no meio do lote
+            return
+        version = value_version(
+            self._source_fingerprint(rule, rule_ctx),
+            policy.version_id or str(policy.version),
+        )
+        by_cache_key = {
+            cache_key(ctx.organization_id, rule.enricher, version, k): k for k in keys
+        }
+        values, states, missing = await cache.get_many(list(by_cache_key))
+        for ck, state in states.items():
+            answers.take(rule, by_cache_key[ck], state, values.get(ck))
+        _count_cache(rule.enricher, "l1_l2", "hit", len(states))
+        _count_cache(rule.enricher, "l1_l2", "miss", len(missing))
+
+        waiting: Dict[str, "asyncio.Future[_Answer]"] = {}
+        fresh: Dict[str, str] = {}
+        for ck in missing:
+            coming = self._shared.inflight.get(ck)
+            if coming is not None:
+                waiting[by_cache_key[ck]] = coming
+            else:
+                fresh[by_cache_key[ck]] = ck
+
+        task = None
+        if fresh:
+            call = _RemoteCall(self, reg, rule, rule_ctx, cache, fresh, deadline)
+            task = self._shared.start(self._breaker_id(ctx, rule), call.run())
+            if task is None:
+                _count_error(rule.enricher, "busy")
+                answers.fail(rule, list(fresh), "busy")
+                await self._note(
+                    ctx, rule, "busy", keys=len(fresh),
+                    detail=(
+                        "consultas anteriores desta fonte ainda não terminaram: o "
+                        "provedor está mais lento que a chegada de eventos"
+                    ),
+                )
+            else:
+                waiting.update(call.register())
+        answers.consulted.add(rule.rule_id)
+        pending: set = set(waiting.values())
+        if task is not None and self._shared.private:
+            # Estado só deste runtime: o laço pode acabar logo depois do lote, e o que
+            # a consulta grava no L2 e no disjuntor se perderia.
+            pending.add(task)
+        try:
+            if pending:
+                await asyncio.wait(pending)
+        finally:
+            for key, future in waiting.items():
+                if future.done() and not future.cancelled():
+                    answers.take(rule, key, *future.result())
+
+    async def _note(
+        self, ctx: EnrichContext, rule: CompiledEnrichRule, reason: str, *, keys: int, detail: str
+    ) -> None:
+        """Log de atividade para estado que se repete a cada lote: no máximo 1×/min."""
+        if self._shared.is_news((ctx.organization_id, rule.rule_id, reason), every_s=60.0):
+            await _activity(
+                ctx.organization_id, "remote_batch", ok=False,
+                rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
+                reason=reason, keys=keys, detail=detail,
+            )
 
     def _cache_for(self, ctx: EnrichContext):
         """Cache do ciclo, ou ``None`` quando o L2 não está configurado.
@@ -789,31 +1102,22 @@ class EnrichRuntime:
         ``volatile-lru`` junto do dedupe, cuja evicção é silenciosa e volta como
         reentrega no SIEM.
         """
+        shared = self._shared
         version = self._config.config_version if self._config is not None else None
-        if self._kv_cache is not None and self._kv_cache_version == version:
-            return self._kv_cache
-        if self._kv_cache is not None:
-            # A config mudou sob os pés deste fork (host novo, ou senha
-            # rotacionada). Descartar o cliente é o que faz a rotação valer sem
-            # redeploy — mantê-lo seguiria falando com a credencial revogada.
+        if shared.cache is not None:
+            # A versão muda com host novo ou senha ROTACIONADA. Sem comparar, o
+            # processo seguiria autenticado com a credencial revogada até reiniciar.
+            if shared.cache_version == version:
+                return shared.cache
             logger.info(
                 "enrich: configuração do cache L2 mudou — reconstruindo o cliente",
                 extra={"event": "enrich.l2_client_rebuilt"},
             )
-            # O cliente é ``redis.asyncio``: fechar exige o laço de eventos, e
-            # este método é síncrono. Agendar o fechamento quando há laço
-            # rodando evita deixar a conexão anterior pendurada num worker que
-            # vive por semanas; sem laço (testes chamando direto), o GC resolve.
-            _antigo = getattr(self._kv_cache, "_redis", None)
-            if _antigo is not None:
-                try:
-                    import asyncio as _asyncio
-
-                    _asyncio.get_running_loop().create_task(_antigo.aclose())
-                except Exception:  # noqa: BLE001 — melhor esforço, nunca fatal
-                    pass
-            self._kv_cache = None
-            self._kv_cache_version = None
+            antigo, shared.cache = shared.cache, None
+            try:
+                shared.start("l2-close", antigo.aclose())
+            except RuntimeError:  # sem laço rodando: o coletor de lixo fecha
+                pass
 
         from ...core.config import settings as _s
 
@@ -826,20 +1130,23 @@ class EnrichRuntime:
             # qualquer chamador anterior a esta feature): comportamento antigo.
             url = getattr(_s, "ENRICH_REDIS_URL", "") or ""
             l1_max = int(getattr(_s, "ENRICH_L1_MAX_ENTRIES", 10_000))
-            wait_ms = int(getattr(_s, "ENRICH_SINGLEFLIGHT_WAIT_MS", 50))
+            wait_ms = int(getattr(_s, "ENRICH_SINGLEFLIGHT_WAIT_MS", 300))
 
         if not url:
             return None
         client = build_redis_client(url)
         if client is None:
             return None
-        self._kv_cache = EnrichCache(
+        shared.cache = EnrichCache(
             client,
             l1=L1Cache(l1_max),
             singleflight_wait_ms=wait_ms,
+            # A trava precisa durar mais que a consulta mais longa; se o dono cair,
+            # é ela que libera a chave para outro worker.
+            lock_ttl_ms=int((float(_s.ENRICH_REMOTE_LATE_TIMEOUT_S) + 5.0) * 1000),
         )
-        self._kv_cache_version = version
-        return self._kv_cache
+        shared.cache_version = version
+        return shared.cache
 
     # ── circuit breaker por fonte (W4.1) ─────────────────────────────────────
     #
@@ -878,11 +1185,11 @@ class EnrichRuntime:
     async def _breaker_is_open(self, cache: Any, breaker_id: str) -> Optional[int]:
         """``None`` = pode chamar (fechado, ou meio-aberto e ESTA é a sonda);
         inteiro = segundos até a próxima sonda. Sem L2 não há breaker."""
-        if cache is None:
+        redis = cache.l2 if cache is not None else None
+        if redis is None:
             return None
         from .. import circuit_breaker as cb
 
-        redis = cache._redis  # noqa: SLF001 — mesmo pacote de coleta
         _, _, base_cd, _ = self._breaker_settings()
         # A sonda meio-aberta vale pelo cooldown VIGENTE (o TTL da chave aberta),
         # não por um número fixo: é o que garante UMA tentativa por cooldown.
@@ -912,11 +1219,11 @@ class EnrichRuntime:
         guarda quantas vezes já abriu, com TTL de 2× o teto para que um
         provedor que se recuperou de vez volte ao cooldown base.
         """
-        if cache is None:
+        redis = cache.l2 if cache is not None else None
+        if redis is None:
             return
         from .. import circuit_breaker as cb
 
-        redis = cache._redis  # noqa: SLF001
         threshold, window_s, base_cd, max_cd = self._breaker_settings()
         trips_key = f"{cb._key_open(breaker_id)}:trips"  # noqa: SLF001
         try:
@@ -957,11 +1264,12 @@ class EnrichRuntime:
             pass
 
     async def _breaker_success(self, cache: Any, breaker_id: str, enricher: str) -> None:
-        if cache is None:
+        redis = cache.l2 if cache is not None else None
+        if redis is None:
             return
         from .. import circuit_breaker as cb
 
-        await cb.record_success(cache._redis, breaker_id, kind="enrich")  # noqa: SLF001
+        await cb.record_success(redis, breaker_id, kind="enrich")
 
 
 #: Razões pelas quais um lote pode sair SEM enriquecimento. Vocabulário FECHADO
@@ -1010,6 +1318,58 @@ def note_unenriched(batch: Sequence[MutableMapping[str, Any]], reason: str) -> i
         except Exception:  # noqa: BLE001 — marcação é best-effort; nunca derruba o despacho
             continue
     return marked
+
+
+def _load_source(organization_id: int, source_name: str) -> _Source:
+    """Lê a fonte no banco. Síncrona. ``LookupError`` se a org não a enxerga."""
+    from ...db import models
+    from ...db.database import SessionLocal
+
+    with SessionLocal() as db:
+        # Join pela lista de orgs, NÃO por ``EnrichmentSource.organization_id``:
+        # numa MSP a fonte pertence à matriz e atende as filhas escolhidas. A
+        # dona também está na lista, então este join cobre os dois casos com
+        # uma query só. O filtro por org continua sendo a propriedade de
+        # segurança: sem ele, o nome da fonte viraria um espaço global e um
+        # tenant usaria a credencial do vizinho.
+        row = (
+            db.query(models.EnrichmentSource)
+            .join(
+                models.EnrichmentSourceOrg,
+                models.EnrichmentSourceOrg.source_id == models.EnrichmentSource.id,
+            )
+            .filter(
+                models.EnrichmentSourceOrg.organization_id == organization_id,
+                models.EnrichmentSource.name == source_name,
+                models.EnrichmentSource.enabled.is_(True),
+            )
+            # Homônimas: a própria vence a herdada da matriz. O id desempata, para
+            # dois processos nunca escolherem fontes diferentes.
+            .order_by(
+                case(
+                    (models.EnrichmentSource.organization_id == organization_id, 0),
+                    else_=1,
+                ),
+                models.EnrichmentSource.id,
+            )
+            .first()
+        )
+        if row is None:
+            # Fail-closed e ALTO: a regra cita uma fonte que não existe nesta
+            # org (apagada, renomeada, ou de outro tenant). Devolver config
+            # vazia faria o enricher levantar um erro genérico bem longe daqui.
+            raise LookupError(
+                f"fonte de enriquecimento {source_name!r} não existe (ou está "
+                f"desabilitada) na organização {organization_id}"
+            )
+        try:
+            config = json.loads(row.config or "{}")
+        except ValueError as exc:
+            raise LookupError(f"config da fonte {source_name!r} não é JSON válido") from exc
+        return _Source(
+            id=str(row.id), enricher=str(row.enricher), config=config,
+            secret_ref=row.secret_ref,
+        )
 
 
 def load_policy_for_org(
@@ -1121,7 +1481,9 @@ def load_policy_for_org(
         return None
 
     try:
-        return compile_policy(_json.loads(raw_rules))
+        return replace(
+            compile_policy(_json.loads(raw_rules)), version_id=str(version_row.id)
+        )
     except Exception:  # noqa: BLE001
         # A política foi validada no commit; chegar aqui significa que ela foi
         # gravada por um caminho que não valida, ou que o vocabulário mudou entre
@@ -1134,10 +1496,22 @@ def load_policy_for_org(
         return None
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:12]
+
+
 def _settings():
     from ...core.config import settings
 
     return settings
+
+
+def _askable(rule: CompiledEnrichRule, keys: List[str]) -> List[str]:
+    """Só o que o provedor pode conhecer. O resto não é falha nem "nada consta"."""
+    reg = registry.get(rule.enricher)
+    if reg is None or not reg.only_public_ips or rule.key_kind != "ip":
+        return keys
+    return [k for k in keys if is_public_ip(k)]
 
 
 def _distinct_keys(
@@ -1184,11 +1558,11 @@ def _count_cache(enricher: str, layer: str, result: str, n: int) -> None:
         logger.debug("enrich: falha ao emitir ENRICH_CACHE", exc_info=True)
 
 
-def _count_error(enricher: str, reason: str) -> None:
+def _count_error(enricher: str, reason: str, n: int = 1) -> None:
     try:
         from .. import metrics
 
-        metrics.ENRICH_ERRORS.labels(enricher=enricher, reason=reason).inc()
+        metrics.ENRICH_ERRORS.labels(enricher=enricher, reason=reason).inc(n)
     except Exception:  # noqa: BLE001 — métrica nunca quebra a coleta
         logger.debug("enrich: falha ao emitir ENRICH_ERRORS", exc_info=True)
 
@@ -1202,6 +1576,15 @@ def _count_budget_exhausted(org_id: int) -> None:
         logger.debug("enrich: falha ao emitir ENRICH_BUDGET_EXHAUSTED", exc_info=True)
 
 
+def _count_late(enricher: str, outcome: str) -> None:
+    try:
+        from .. import metrics
+
+        metrics.ENRICH_LATE.labels(enricher=enricher, outcome=outcome).inc()
+    except Exception:  # noqa: BLE001
+        logger.debug("enrich: falha ao emitir ENRICH_LATE", exc_info=True)
+
+
 def _observe_resolve(enricher: str, seconds: float) -> None:
     try:
         from .. import metrics
@@ -1209,6 +1592,15 @@ def _observe_resolve(enricher: str, seconds: float) -> None:
         metrics.ENRICH_RESOLVE_LATENCY.labels(enricher=enricher).observe(seconds)
     except Exception:  # noqa: BLE001
         logger.debug("enrich: falha ao emitir ENRICH_RESOLVE_LATENCY", exc_info=True)
+
+
+def _set_table_age(enricher: str, org_id: int, age_s: float) -> None:
+    try:
+        from .. import metrics
+
+        metrics.ENRICH_TABLE_AGE.labels(enricher=enricher, org_id=str(org_id)).set(age_s)
+    except Exception:  # noqa: BLE001
+        logger.debug("enrich: falha ao emitir ENRICH_TABLE_AGE", exc_info=True)
 
 
 def _set_table_gauges(enricher: str, org_id: int, table: LookupTable) -> None:
@@ -1225,24 +1617,7 @@ def _set_table_gauges(enricher: str, org_id: int, table: LookupTable) -> None:
         logger.debug("enrich: falha ao emitir gauges de tabela", exc_info=True)
 
 
-def _error_reason(exc: BaseException) -> str:
-    """Classifica a exceção numa causa de cardinalidade FECHADA.
-
-    String livre virando label de métrica é explosão de cardinalidade no OTLP, que
-    não tem TTL — o mesmo raciocínio de ``SAVING_REASONS``.
-    """
-    name = type(exc).__name__.lower()
-    if "timeout" in name:
-        return "timeout"
-    if "auth" in name or "unauthor" in name or "forbidden" in name:
-        return "auth"
-    if "ratelimit" in name or "toomany" in name or "quota" in name:
-        return "rate_limit"
-    if "json" in name or "decode" in name or "parse" in name or "value" in name:
-        return "parse"
-    if "http" in name or "connect" in name or "network" in name:
-        return "http"
-    return "unknown"
+_error_reason = error_reason
 
 
 async def _activity(org_id, kind, **kw) -> None:
@@ -1263,6 +1638,17 @@ async def _activity(org_id, kind, **kw) -> None:
         logger.debug("enrich: falha ao registrar atividade", exc_info=True)
 
 
+def _call_detail(unanswered: Mapping[str, int], late: bool) -> Optional[str]:
+    """O que uma consulta com resposta ainda tem a contar: o que faltou, e se demorou."""
+    parts = []
+    if unanswered:
+        por_razao = ", ".join(f"{k}={v}" for k, v in sorted(unanswered.items()))
+        parts.append(f"{sum(unanswered.values())} chave(s) sem resposta: {por_razao}")
+    if late:
+        parts.append("terminou depois do prazo do lote: a resposta vale para os próximos eventos")
+    return "; ".join(parts) or None
+
+
 def _table_len(table) -> Optional[int]:
     """Quantas entradas a tabela carregou.
 
@@ -1277,8 +1663,13 @@ def _table_len(table) -> Optional[int]:
         return None
 
 
-def emit_apply_stats(stats: ApplyStats, org_id: int) -> None:
+def emit_apply_stats(
+    stats: ApplyStats, org_id: int, *, policy: Optional[CompiledPolicy] = None
+) -> None:
     """Traduz o que o aplicador acumulou em métricas. Chamado 1×/ciclo.
+
+    ``policy`` diz qual enricher cada regra usa: é ele o rótulo da métrica, e não o id
+    da regra, que cada organização inventa.
 
     **Dois destinos, de propósito.** OTel serve painel (Grafana), mas é NO-OP com
     ``OTEL_ENABLED`` desligado, que é o default: numa instalação típica esses
@@ -1293,6 +1684,7 @@ def emit_apply_stats(stats: ApplyStats, org_id: int) -> None:
     try:
         from .. import metrics
 
+        enricher_of = {r.rule_id: r.enricher for r in policy.rules} if policy else {}
         for rule_id, n in stats.hits.items():
             metrics.ENRICH_EVENTS.labels(org_id=str(org_id), rule_id=rule_id).inc(n)
         for bucket, outcome in (
@@ -1300,9 +1692,12 @@ def emit_apply_stats(stats: ApplyStats, org_id: int) -> None:
             (stats.misses, "miss"),
             (stats.skipped, "skipped"),
             (stats.errors, "error"),
+            (stats.degraded, "degraded"),
         ):
             for rule_id, n in bucket.items():
-                metrics.ENRICH_LOOKUPS.labels(enricher=rule_id, outcome=outcome).inc(n)
+                metrics.ENRICH_LOOKUPS.labels(
+                    enricher=enricher_of.get(rule_id, "unknown"), outcome=outcome
+                ).inc(n)
     except Exception:  # noqa: BLE001
         logger.debug("enrich: falha ao emitir stats de aplicação", exc_info=True)
 
@@ -1314,6 +1709,7 @@ def emit_apply_stats(stats: ApplyStats, org_id: int) -> None:
             (stats.misses, "miss"),
             (stats.skipped, "skipped"),
             (stats.errors, "error"),
+            (stats.degraded, "degraded"),
         ):
             for rule_id, n in bucket.items():
                 # `oid` = org:regra. Agregar por org perderia justamente o que o

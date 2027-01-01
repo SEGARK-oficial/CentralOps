@@ -18,11 +18,13 @@ from typing import (
     Awaitable,
     Callable,
     Dict,
+    Hashable,
     Iterable,
     Mapping,
     Optional,
     Protocol,
     Sequence,
+    Set,
     Tuple,
     runtime_checkable,
 )
@@ -69,8 +71,8 @@ class EnricherCapabilities:
 
     Vários destes campos são **contratos de segurança verificados no registro**, não
     metadados de catálogo: ``emits_pii`` recusa o registro, ``redistributable``
-    impede embarcar base de terceiro em imagem, e ``mode``/``p99_budget_ms`` são o
-    que o runtime usa para decidir se o enricher pode rodar no seam puro.
+    impede embarcar base de terceiro em imagem, e ``mode`` é o que o runtime usa para
+    decidir se o enricher roda no seam puro.
     """
 
     #: Tipos de chave que este enricher sabe resolver. Uma regra cujo ``key.kind``
@@ -78,10 +80,8 @@ class EnricherCapabilities:
     key_kinds: frozenset[str]
     mode: str  # ∈ ENRICHER_MODES
     supports_bulk: bool = True
-    #: Orçamento declarado de latência p99 da RESOLUÇÃO. Para ``mode="local"`` é
-    #: também o teto que o wrapper de runtime usa para desabilitar o enricher que
-    #: mentiu sobre não fazer I/O (ver runtime._guarded_load) — ``is_local``
-    #: auto-declarado não pode ser a única defesa.
+    #: Latência p99 esperada da resolução (remoto) ou da carga (local). Informativa: a
+    #: tela mostra, e o motor usa prazos próprios em vez de confiar no que se declara.
     p99_budget_ms: float = 10.0
     suggested_ttl_s: int = 3600
     suggested_negative_ttl_s: int = 300
@@ -142,6 +142,10 @@ class EnrichContext:
     #: runtime 1×/ciclo, jamais por evento.
     secret_ref: Optional[str] = None
     config: Mapping[str, Any] = field(default_factory=dict)
+    #: ``(chave, linha | None | NOT_APPLICABLE)``: enricher remoto que chama isto a
+    #: cada resposta deixa o lote aproveitar as que chegaram no prazo sem esperar a
+    #: mais lenta. Opcional: o mapa devolvido no fim continua valendo por inteiro.
+    on_result: Optional[Callable[[str, Any], None]] = None
 
 
 @runtime_checkable
@@ -188,14 +192,40 @@ class LocalEnricher(Protocol):
         ...
 
 
+#: Para ``on_result``: a chave não se consulta neste provedor. Não é miss nem falha.
+NOT_APPLICABLE: Any = object()
+
+
+class BulkResult(dict):
+    """Retorno de ``resolve``: ``{chave: linha | None}`` mais o porquê do que falta.
+
+    É um ``dict`` comum (quem devolve ``{}`` puro continua valendo); o que ele
+    acrescenta é a diferença entre "falhou", que degrada o evento, e "não se
+    aplica" (IP interno que não sai para terceiro), que não é falha nenhuma.
+    """
+
+    def __init__(
+        self,
+        rows: Mapping[str, Optional[Mapping[str, Any]]] = {},
+        *,
+        failed: Optional[Mapping[str, str]] = None,
+        not_applicable: Iterable[str] = (),
+    ) -> None:
+        super().__init__(rows)
+        #: chave → razão (vocabulário fechado de ``remote.error_reason``, mais
+        #: ``quota`` e ``capped`` para o que ficou fora da cota ou do teto).
+        self.failed: Dict[str, str] = dict(failed or {})
+        self.not_applicable: Set[str] = set(not_applicable)
+
+
 class RemoteEnricher(Protocol):
     """Enricher que exige I/O por chave desconhecida.
 
-    ``resolve`` recebe as chaves DISTINTAS do lote e devolve um mapa. Uma chave
-    ausente do retorno é *miss confirmado*; uma chave mapeada para ``None`` também.
-    A distinção entre "miss confirmado" e "não consegui resolver" é feita levantando
-    exceção (não resolvido ⇒ o runtime registra ``error`` e o applier degrada por
-    ``on_error``), nunca omitindo silenciosamente.
+    ``resolve`` recebe as chaves DISTINTAS do lote e devolve um mapa. Chave com
+    ``None`` é *miss confirmado*: o provedor respondeu e não conhece o indicador.
+    Chave AUSENTE é *não resolvida* (cota, erro daquela chave): não vira miss nem
+    entra no cache. Quando nenhuma chave consultada teve resposta, levanta: é o que
+    leva a falha ao disjuntor, à métrica e ao log de atividade.
     """
 
     caps: EnricherCapabilities
@@ -246,6 +276,13 @@ class EnricherRegistration:
     #: Campos que o enricher devolve, para a UI montar o editor de `outputs`
     #: sem o usuário adivinhar. Chave → descrição curta.
     output_fields: Mapping[str, str] = field(default_factory=dict)
+    #: Só para enricher local: ``ctx -> versão`` do conteúdo, síncrona e barata (roda
+    #: por lote). A tabela só recarrega quando ela muda. ``None`` = não há como saber,
+    #: e a tabela vale por ``suggested_ttl_s``, como num feed.
+    table_version: Optional[Callable[[EnrichContext], Hashable]] = None
+    #: Só para enricher remoto: o provedor só conhece endereço público. O motor nem abre
+    #: consulta para os outros, que aparecem em quase todo lote.
+    only_public_ips: bool = False
 
     def describe(self) -> Dict[str, Any]:
         """Forma serializável para o endpoint de catálogo (a UI lê isto)."""
