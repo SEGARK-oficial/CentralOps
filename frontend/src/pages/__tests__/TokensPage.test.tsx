@@ -55,7 +55,8 @@ const mockToken = (overrides: Partial<ApiToken> = {}): ApiToken => ({
   token_prefix: "copsk_aB3xK7",
   user_id: 42,
   service_account_id: null,
-  expires_at: "2027-01-01T00:00:00Z",
+  // Relativa a hoje: com data fixa, o token "ativo" venceu e o teste passou a falhar.
+  expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
   is_eternal: false,
   scopes: null,
   last_used_at: null,

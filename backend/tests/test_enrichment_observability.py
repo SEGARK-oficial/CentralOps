@@ -494,12 +494,12 @@ def test_remoto_desligado_por_falta_de_l2_aparece_no_log(fake_redis, monkeypatch
     res = asyncio.run(
         runtime.resolve_remote(
             _remote_policy(),
-            [{"normalized": {"src_endpoint": {"ip": "10.0.0.1"}}}],
+            [{"normalized": {"src_endpoint": {"ip": "8.8.8.8"}}}],
             ctx,
             budget_s=5.0,
         )
     )
-    assert res.get("ti-remota", "10.0.0.1") == (False, None), "nada foi resolvido"
+    assert res.get("ti-remota", "8.8.8.8") == (False, None), "nada foi resolvido"
 
     entries = enrich_activity.read_recent(51)
     assert len(entries) == 1, "o desligamento do remoto tem que aparecer"
@@ -524,7 +524,7 @@ def test_orcamento_esgotado_aparece_no_log(fake_redis, monkeypatch) -> None:
     asyncio.run(
         runtime.resolve_remote(
             _remote_policy(),
-            [{"normalized": {"src_endpoint": {"ip": "10.0.0.2"}}}],
+            [{"normalized": {"src_endpoint": {"ip": "8.8.4.4"}}}],
             ctx,
             budget_s=0.0,  # já estourado ao entrar no laço
         )

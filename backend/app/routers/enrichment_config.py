@@ -34,6 +34,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..collectors.enrich.config_loader import (
+    begin_edit,
     EnrichmentConfigSnapshot,
     invalidate_enrichment_config,
     load_from_db_session,
@@ -331,6 +332,7 @@ def _get_or_create_row(db: Session) -> models.EnrichmentConfig:
     """
     row = db.query(models.EnrichmentConfig).filter_by(id=1).first()
     if row is not None:
+        begin_edit(row)
         return row
     from ..collectors.enrich.config_loader import _snapshot_from_env
 

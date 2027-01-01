@@ -225,6 +225,24 @@ def test_two_simultaneous_requests_create_one_integration(racing, collected, mon
     assert len(collected) == 1
 
 
+def test_twin_committed_after_the_second_key_lookup_is_replayed(
+    racing, collected, monkeypatch
+) -> None:
+    """Sem trava de linha a gêmea pode gravar depois da segunda busca da chave. Quem
+    a encontra é a leitura das fontes da organização, e a resposta ainda é a dela."""
+    client, body = racing["clients"][0], okta_body(racing["org"])
+    first = _post(client, body, "k1")
+    monkeypatch.setattr(
+        repository.IntegrationRepository, "find_by_idempotency_key", lambda *_: None
+    )
+    again = _post(client, body, "k1")
+
+    assert again.status_code == 200, again.text
+    assert again.json()["id"] == first.json()["id"]
+    assert "Idempotency-Replayed" in again.headers
+    assert len(collected) == 1
+
+
 def test_simultaneous_same_source_without_key(racing, collected, monkeypatch) -> None:
     """Sem chave quem serializa é a trava da organização, que só existe no Postgres."""
     if not racing["pg"]:

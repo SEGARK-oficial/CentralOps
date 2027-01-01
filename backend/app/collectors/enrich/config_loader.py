@@ -36,6 +36,7 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Dict, Optional
 from urllib.parse import quote, urlparse
 
@@ -67,13 +68,25 @@ DEFAULTS: Dict[str, Any] = {
     "remote_batch_budget_ms": 300,
     "cycle_budget_ms": 30_000,
     "l1_max_entries": 10_000,
-    "singleflight_wait_ms": 50,
+    "singleflight_wait_ms": 300,
     "breaker_failure_threshold": 3,
     "breaker_window_s": 600,
     "breaker_cooldown_s": 120,
     "breaker_max_cooldown_s": 1920,
+    "max_table_bytes": 128 * 1024 * 1024,
+    "lru_bytes": 192 * 1024 * 1024,
+}
+
+#: Defaults antigos que mudaram de sentido. A instalação os gravou na linha ao subir,
+#: então numa linha que ninguém editou eles valem como o default atual.
+_OLD_DEFAULTS = {
+    # A conta de memória errava em 2,5 vezes para menos. Com a certa, estes dois
+    # recusariam tabelas que hoje carregam.
     "max_table_bytes": 32 * 1024 * 1024,
     "lru_bytes": 64 * 1024 * 1024,
+    # Era por chave, uma depois da outra. Hoje é uma espera só para todas, e curta
+    # assim nenhum provedor responde a tempo para o segundo worker.
+    "singleflight_wait_ms": 50,
 }
 
 #: Campos que entram no ``config_version``. O ciphertext ENTRA: rotacionar a
@@ -318,6 +331,23 @@ def parse_redis_url(url: str):
     return host, port, db_index, parsed.scheme == "rediss", (parsed.password or "")
 
 
+def _current(row: "models.EnrichmentConfig", name: str) -> int:
+    """O valor que vale: o gravado, ou o default atual se ninguém escolheu o antigo."""
+    stored = _int(getattr(row, name), DEFAULTS[name])
+    never_edited = row.updated_at == row.created_at
+    return DEFAULTS[name] if never_edited and stored == _OLD_DEFAULTS[name] else stored
+
+
+def begin_edit(row: "models.EnrichmentConfig") -> None:
+    """Prepara a linha para uma edição: daqui em diante, gravado é escolhido.
+
+    Grava antes o que está valendo. Sem isso, salvar só o endereço do Redis traria de
+    volta os limites antigos, que ninguém pediu."""
+    for name in _OLD_DEFAULTS:
+        setattr(row, name, _current(row, name))
+    row.updated_at = datetime.utcnow()
+
+
 def _snapshot_from_row(row: "models.EnrichmentConfig") -> EnrichmentConfigSnapshot:
     return EnrichmentConfigSnapshot(
         enabled=bool(row.enabled),
@@ -331,9 +361,7 @@ def _snapshot_from_row(row: "models.EnrichmentConfig") -> EnrichmentConfigSnapsh
         ),
         cycle_budget_ms=_int(row.cycle_budget_ms, DEFAULTS["cycle_budget_ms"]),
         l1_max_entries=_int(row.l1_max_entries, DEFAULTS["l1_max_entries"]),
-        singleflight_wait_ms=_int(
-            row.singleflight_wait_ms, DEFAULTS["singleflight_wait_ms"]
-        ),
+        singleflight_wait_ms=_current(row, "singleflight_wait_ms"),
         breaker_failure_threshold=_int(
             row.breaker_failure_threshold, DEFAULTS["breaker_failure_threshold"]
         ),
@@ -342,8 +370,8 @@ def _snapshot_from_row(row: "models.EnrichmentConfig") -> EnrichmentConfigSnapsh
         breaker_max_cooldown_s=_int(
             row.breaker_max_cooldown_s, DEFAULTS["breaker_max_cooldown_s"]
         ),
-        max_table_bytes=_int(row.max_table_bytes, DEFAULTS["max_table_bytes"]),
-        lru_bytes=_int(row.lru_bytes, DEFAULTS["lru_bytes"]),
+        max_table_bytes=_current(row, "max_table_bytes"),
+        lru_bytes=_current(row, "lru_bytes"),
         is_persisted=True,
     )
 

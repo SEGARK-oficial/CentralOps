@@ -2825,7 +2825,7 @@ class EnrichmentConfig(Base):
     remote_batch_budget_ms = Column(Integer, nullable=False, default=300)
     cycle_budget_ms = Column(Integer, nullable=False, default=30_000)
     l1_max_entries = Column(Integer, nullable=False, default=10_000)
-    singleflight_wait_ms = Column(Integer, nullable=False, default=50)
+    singleflight_wait_ms = Column(Integer, nullable=False, default=300)
 
     # ── Circuit breaker por (org, fonte) ─────────────────────────────────────
     breaker_failure_threshold = Column(Integer, nullable=False, default=3)
@@ -2833,9 +2833,9 @@ class EnrichmentConfig(Base):
     breaker_cooldown_s = Column(Integer, nullable=False, default=120)
     breaker_max_cooldown_s = Column(Integer, nullable=False, default=1920)
 
-    # ── Tabelas do cliente (memória por FORK) ────────────────────────────────
-    max_table_bytes = Column(Integer, nullable=False, default=32 * 1024 * 1024)
-    lru_bytes = Column(Integer, nullable=False, default=64 * 1024 * 1024)
+    # ── Tabelas do cliente (memória por processo) ────────────────────────────
+    max_table_bytes = Column(Integer, nullable=False, default=128 * 1024 * 1024)
+    lru_bytes = Column(Integer, nullable=False, default=192 * 1024 * 1024)
 
     #: ``auth.persistable_user_id()`` — nunca o id cru de service account, que é
     #: negativo e inexistente em ``app_users`` (FK violation + audit perdido).

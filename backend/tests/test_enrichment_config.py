@@ -377,6 +377,36 @@ def test_flag_desligada_continua_sem_abrir_sessao_de_banco(monkeypatch) -> None:
     assert chamadas == [], "abriu sessão de banco com o enriquecimento desligado"
 
 
+def test_salvar_outro_campo_nao_traz_de_volta_o_limite_antigo(client_factory) -> None:
+    """Instalação antiga, linha nunca editada: a API mostra e mantém os limites
+    atuais. Depois disso, o número que alguém digitar é o que vale."""
+    from datetime import datetime
+
+    from backend.app.db import models
+
+    factory, session = client_factory
+    client = factory()
+    _bootstrap_admin(client)
+    subiu = datetime(2026, 9, 10)
+    with session() as db:
+        db.add(models.EnrichmentConfig(
+            id=1, max_table_bytes=32 << 20, lru_bytes=64 << 20, singleflight_wait_ms=50,
+            created_at=subiu, updated_at=subiu,
+        ))
+        db.commit()
+    atuais = {k: config_loader.DEFAULTS[k] for k in ("max_table_bytes", "lru_bytes", "singleflight_wait_ms")}
+
+    def _vale() -> dict:
+        corpo = client.get(_BASE).json()
+        return {k: corpo[k] for k in atuais}
+
+    assert _vale() == atuais
+    assert client.put(_BASE, json={"redis_host": "redis-enrich", "redis_password": _SENHA}).status_code == 200
+    assert _vale() == atuais
+    assert client.put(_BASE, json={"singleflight_wait_ms": 50, "max_table_bytes": 32 << 20}).status_code == 200
+    assert _vale() == {**atuais, "singleflight_wait_ms": 50, "max_table_bytes": 32 << 20}
+
+
 def test_enabled_none_cai_em_settings_preservando_chamadores_antigos(
     monkeypatch,
 ) -> None:

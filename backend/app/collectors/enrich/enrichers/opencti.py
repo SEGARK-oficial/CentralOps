@@ -35,11 +35,12 @@ import asyncio
 import logging
 from typing import Any, Dict, Literal, Mapping, Optional
 
-import aiohttp
 from pydantic import BaseModel, Field, field_validator
 
 from ..contract import EnrichContext, EnricherCapabilities, EnricherRegistration
+from ..http_client import client_session
 from ..registry import register
+from ..remote import resolve_api_key
 from ..runtime import ExpiringLookupTable, DictLookupTable
 from ..stix import _bump, extract_observable_from_pattern, is_expired
 
@@ -200,8 +201,7 @@ _CAPS = EnricherCapabilities(
     key_kinds=frozenset({"ip", "domain", "url", "file_hash", "mac"}),
     mode="local",
     supports_bulk=True,
-    # Orçamento da CARGA (I/O), não da aplicação. O wrapper de runtime desabilita
-    # o enricher acima de 10× este valor.
+    # Da CARGA (I/O), não da aplicação por evento.
     p99_budget_ms=5_000.0,
     suggested_ttl_s=900,
     suggested_negative_ttl_s=300,
@@ -221,7 +221,7 @@ class OpenCTIEnricher:
         self._cfg = OpenCTIConfig(**dict(config or {}))
 
     async def load(self, ctx: EnrichContext) -> DictLookupTable:
-        token = await _resolve_token(ctx)
+        token = await resolve_api_key(ctx)
         rows: Dict[str, Dict[str, Any]] = {}
         stats: Dict[str, int] = {}
         headers = {"Content-Type": "application/json"}
@@ -236,10 +236,10 @@ class OpenCTIEnricher:
         )
         types = list(_PRESETS.get(self._cfg.preset, ()))
         endpoint = self._cfg.url.rstrip("/") + "/graphql"
-        timeout = aiohttp.ClientTimeout(total=self._cfg.timeout_s)
-        connector = aiohttp.TCPConnector(ssl=None if self._cfg.verify_tls else False)
 
-        async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+        async with client_session(
+            timeout_s=self._cfg.timeout_s, verify_tls=self._cfg.verify_tls
+        ) as session:
             cursor: Optional[str] = None
             for page in range(self._cfg.max_pages):
                 variables: Dict[str, Any] = {
@@ -259,16 +259,21 @@ class OpenCTIEnricher:
 
                 # GraphQL devolve 200 com `errors` — tratar como sucesso é o erro
                 # clássico de integração GraphQL e produziria tabela vazia silenciosa.
+                if not isinstance(body, Mapping):
+                    raise ValueError("OpenCTI respondeu sem um objeto JSON")
                 if body.get("errors"):
-                    raise ValueError(
-                        f"OpenCTI GraphQL devolveu erros: {body['errors'][:2]}"
-                    )
+                    messages = [
+                        str(e.get("message") if isinstance(e, Mapping) else e)[:200]
+                        for e in list(body["errors"])[:2]
+                    ]
+                    raise ValueError(f"OpenCTI GraphQL devolveu erros: {'; '.join(messages)}")
 
-                data = body.get("data") or {}
-                container = (
-                    data.get("indicators") if is_indicators
-                    else data.get("stixCyberObservables")
-                ) or {}
+                wanted = "indicators" if is_indicators else "stixCyberObservables"
+                container = (body.get("data") or {}).get(wanted)
+                if not isinstance(container, Mapping):
+                    # Um proxy no caminho responde 200 sem nada. Aceitar trocaria a
+                    # tabela boa por uma vazia, e todo indicador viraria "nada consta".
+                    raise ValueError(f"a resposta do OpenCTI não trouxe {wanted!r}")
                 edges = container.get("edges") or []
                 for edge in edges:
                     node = (edge or {}).get("node") or {}
@@ -300,7 +305,10 @@ class OpenCTIEnricher:
                 len(rows), dict(sorted(stats.items())),
                 extra={"event": "enrich.opencti.loaded", "skipped": stats},
             )
-        return ExpiringLookupTable(rows, enricher="opencti", load_stats=stats)
+        # Em thread: indexar centenas de milhares de linhas pararia o laço de todos.
+        return await asyncio.to_thread(
+            ExpiringLookupTable, rows, enricher="opencti", load_stats=stats
+        )
 
 
 def _parse_node(
@@ -417,30 +425,6 @@ def _parse_indicator(
         "labels": [lb for lb in labels if lb],
         "source": "opencti",
     }
-
-
-async def _resolve_token(ctx: EnrichContext) -> Optional[str]:
-    """Resolve a credencial no cofre. 1×/carga, JAMAIS por evento.
-
-    **A referência vem SÓ do servidor** (``ctx.secret_ref``, preenchido a partir da
-    ``EnrichmentSource`` escopada à org). Antes havia um campo ``*_secret_ref`` na
-    config, e a config é escrita por um admin de organização via API — como
-    ``core.secrets`` decifra qualquer ciphertext sem noção de org
-    (``backend.decrypt(ciphertext)``), aceitar a referência pela config deixaria
-    colar o blob da Org B e USAR a credencial dela. O campo foi removido do schema
-    e ``_validate_source_config`` recusa qualquer chave com "secret".
-    """
-    ref = ctx.secret_ref
-    if not ref:
-        return None
-    try:
-        from ....core import secrets as secrets_mod
-
-        backend = secrets_mod.get_default_backend()
-        # O backend é síncrono; ``to_thread`` para não bloquear o event loop do ciclo.
-        return await asyncio.to_thread(backend.decrypt, ref)
-    except Exception as exc:  # noqa: BLE001
-        raise PermissionError(f"não foi possível resolver o segredo {ref!r}: {exc}") from exc
 
 
 register(

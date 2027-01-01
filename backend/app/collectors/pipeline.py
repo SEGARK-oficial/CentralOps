@@ -556,6 +556,11 @@ def _account_enrichment_bytes(
         logger.debug("enrich: falha ao contabilizar bytes acrescentados", exc_info=True)
 
 
+#: O que uma etapa remota deixa para cada uma das seguintes: dá para ler o cache e abrir
+#: a consulta, que termina em segundo plano.
+_ENRICH_STAGE_RESERVE_S = 0.05
+
+
 async def _enrich_remote_batch(
     runtime: Any,
     policy: Any,
@@ -583,23 +588,36 @@ async def _enrich_remote_batch(
     try:
         if policy.has_remote:
             from .enrich.contract import EnrichContext
+            from .enrich.runtime import FailedResolution
 
-            resolution = await runtime.resolve_remote(
-                policy,
-                batch,
-                EnrichContext(
-                    organization_id=int(organization_id),
-                    integration_id=integration_id,
-                ),
-                budget_s=runtime.remote_batch_budget_s,
+            ctx = EnrichContext(
+                organization_id=int(organization_id), integration_id=integration_id
             )
-            remote_rules = policy.remote_rules()
-            for env in batch:
-                apply_fn(env, remote_rules, resolution, stats)
+            # O prazo é do LOTE. Cada etapa deixa um pouco para as seguintes: uma
+            # primeira sempre lenta não pode impedir que a segunda chegue a consultar.
+            deadline = time.monotonic() + runtime.remote_batch_budget_s
+            stages = policy.remote_stages()
+            for i, rules in enumerate(stages):
+                left = max(deadline - time.monotonic(), 0.0)
+                after = len(stages) - i - 1
+                share = left - min(_ENRICH_STAGE_RESERVE_S * after, left * after / (after + 1))
+                try:
+                    resolution = await runtime.resolve_remote(
+                        policy, batch, ctx, rules=rules, budget_s=share
+                    )
+                except Exception:  # noqa: BLE001 — fail-open, mas o evento diz isso
+                    logger.warning(
+                        "enrich: falha na resolução remota do lote — seguindo sem ela",
+                        extra={"event": "enrich.remote_batch_failed"},
+                        exc_info=True,
+                    )
+                    resolution = FailedResolution()
+                for env in batch:
+                    apply_fn(env, rules, resolution, stats)
     except Exception:  # noqa: BLE001 — fail-open: o lote segue sem enriquecimento
         logger.warning(
-            "enrich: falha na resolução remota do lote — seguindo sem ela",
-            extra={"event": "enrich.remote_batch_failed"},
+            "enrich: falha no enriquecimento remoto do lote — seguindo sem ele",
+            extra={"event": "enrich.remote_apply_failed"},
             exc_info=True,
         )
     finally:
@@ -1527,6 +1545,7 @@ class StreamProcessor:
             from .enrich.applier import ApplyStats as _ApplyStats
             from .enrich.applier import apply as _enrich_apply
             from .enrich.contract import EnrichContext as _EnrichContext
+            from .enrich.shared import ACTIVE as _enrich_shared
             from .enrich.runtime import (
                 EnrichRuntime as _EnrichRuntime,
                 TableResolution as _TableResolution,
@@ -1546,6 +1565,7 @@ class StreamProcessor:
                     max_table_bytes=_enrich_cfg.max_table_bytes,
                     lru_bytes=_enrich_cfg.lru_bytes,
                     config=_enrich_cfg,
+                    shared=_enrich_shared.get(),
                 )
                 # Mecaniza a invariante mono-tenant — toda a conta de memória do
                 # enriquecimento local depende dela.
@@ -1557,7 +1577,14 @@ class StreamProcessor:
                 _enrich_tables = await self._enrich_runtime.load_tables(
                     self._enrich_policy, _enrich_ctx
                 )
-                self._enrich_local_res = _TableResolution(_enrich_tables)
+                self._enrich_local_res = _TableResolution(
+                    _enrich_tables,
+                    failed_rules=[
+                        r.rule_id
+                        for r in self._enrich_policy.local_rules()
+                        if r.rule_id not in _enrich_tables
+                    ],
+                )
                 self._enrich_stats = _ApplyStats()
             else:
                 self._enrich_policy = None
@@ -2274,11 +2301,14 @@ class StreamProcessor:
         # 500 tasks (celery_app.py:239) e vê organizações sortidas.
         if self._enrich_stats is not None and self._emit_enrich_stats is not None:
             try:
-                self._emit_enrich_stats(self._enrich_stats, self.organization_id)
+                self._emit_enrich_stats(
+                    self._enrich_stats, self.organization_id, policy=self._enrich_policy
+                )
             except Exception:  # noqa: BLE001 — métrica nunca mascara o erro em voo
                 logger.debug("enrich: falha ao emitir stats", exc_info=True)
         if self._enrich_runtime is not None:
             self._enrich_runtime.end_cycle()
+            await self._enrich_runtime.aclose()
         # Flush ÚNICO da classificação em voo — cobre o caminho feliz E o de
         # exceção. Obrigatório, não zelo: sem flush aqui os matches de um ciclo
         # interrompido morreriam em memória, sem Detection, sem log e sem métrica.

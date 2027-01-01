@@ -54,3 +54,7 @@ kubernetes/helm/**/rendered.yaml
 **/ds-anon/
 **/dataset-local/
 !backend/app/collectors/tests/fixtures/curated/*.ndjson
+
+# Bases GeoIP de quem opera: a licença não permite distribuí-las.
+*.mmdb
+compose/geoip/
