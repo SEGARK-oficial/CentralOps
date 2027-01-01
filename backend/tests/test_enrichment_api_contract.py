@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import sys
-import types
 from typing import Any
 
 import pytest
@@ -140,17 +138,6 @@ def test_medida_da_tabela_e_a_do_motor_quando_existe(api, monkeypatch) -> None:
     table = api.table(org, "ativos", {"alice": {"dono": "ti"}})
     assert seen == [(1, "exact", "user")]
     assert table["approx_bytes"] == 123
-
-
-def test_medida_do_motor_vale_tambem_no_modulo_de_tamanho(api, monkeypatch) -> None:
-    """O motor guarda a conta em ``collectors.enrich.sizing``."""
-    package = router.enrich_runtime.__package__
-    sizing = types.ModuleType(f"{package}.sizing")
-    sizing.measure_table_bytes = lambda rows, match_mode, key_kind: 321
-    monkeypatch.setitem(sys.modules, f"{package}.sizing", sizing)
-    monkeypatch.delattr(router.enrich_runtime, "measure_table_bytes", raising=False)
-    table = api.table(api.org("ClienteA"), "ativos", {"alice": {"dono": "ti"}})
-    assert table["approx_bytes"] == 321
 
 
 @pytest.mark.parametrize(

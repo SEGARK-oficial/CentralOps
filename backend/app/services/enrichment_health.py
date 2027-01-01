@@ -18,7 +18,13 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
-OUTCOMES = ("hit", "miss", "skipped", "error")
+#: ``degraded``: a consulta devia ter respondido e não respondeu. ``skipped``: a
+#: chave não se aplica à fonte (IP interno numa lista pública), e não é falha.
+OUTCOMES = ("hit", "miss", "skipped", "degraded", "error")
+UNANSWERED = ("degraded", "error")
+
+#: Ainda não é resultado: a carga terminará sozinha em segundo plano.
+_PENDING_REASON = "loading"
 
 #: Janela dos sinais recentes: a retenção dos contadores. Além disso o contador
 #: já expirou, e uma tentativa de ontem não descreve o estado de agora.
@@ -61,7 +67,7 @@ def read_attempts(org_id: int, limit: int = 200) -> Optional[List[Dict[str, Any]
 def read_rule_totals(
     org_id: int, rule_ids: Iterable[str], minutes: int
 ) -> Optional[Dict[str, Dict[str, float]]]:
-    """``{regra: {hit, miss, skipped, error}}``; ``None`` se não deu para ler."""
+    """``{regra: {desfecho: total}}``; ``None`` se não deu para ler."""
     from ..collectors import observability_store as obs
 
     totals = {
@@ -117,7 +123,7 @@ def lookup_states(
     grouped: Dict[str, List[Dict[str, Any]]] = {key: [] for key in wanted}
     for entry in entries:
         key = str(entry.get("source") or entry.get("rule_id") or "")
-        if key not in grouped:
+        if key not in grouped or entry.get("reason") == _PENDING_REASON:
             continue
         ts = float(entry.get("ts") or 0.0)
         if ts < moment - RECENT_WINDOW_S or ts <= fixed.get(key, 0.0):

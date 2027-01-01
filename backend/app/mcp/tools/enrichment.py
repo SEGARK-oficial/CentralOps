@@ -386,7 +386,8 @@ def specs(ack_cache: AckCache) -> list[ToolSpec]:
             name="get_enrichment_metrics",
             description=(
                 "Per-rule counters of the ACTIVE policy over a window: hit, miss, "
-                "skipped (no answer: credential, network, budget, missing cache), "
+                "degraded (no answer: credential, network, deadline, missing cache), "
+                "skipped (the key does not apply to the source, not a failure), "
                 "error, plus `state` and, when a cause can be proven from the "
                 "configuration, `diagnosis`. Answers \"does this rule still "
                 "match?\". Only the policy the worker applies is reported. "

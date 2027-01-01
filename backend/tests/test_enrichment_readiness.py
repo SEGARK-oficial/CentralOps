@@ -200,7 +200,7 @@ def test_tabela_citada_sem_versao_publicada_bloqueia_com_o_nome(client_factory) 
     assert st["_ready"] is False
     assert st["tables"]["status"] == "blocked"
     assert "rede" in st["tables"]["detail"]
-    assert "sem versão publicada" in st["tables"]["detail"]
+    assert "sem versão publicada" in st["tables"]["detail"].lower()
 
 
 def test_segunda_politica_habilitada_vira_aviso_com_o_nome_da_ignorada(
@@ -353,7 +353,7 @@ def test_fonte_nunca_testada_e_aviso_e_fonte_que_falhou_traz_a_mensagem(
 
     st = _steps(client, org)
     assert st["sources"]["status"] == "warning"
-    assert "nunca testada" in st["sources"]["detail"]
+    assert "nunca testada" in st["sources"]["detail"].lower()
 
     from backend.app.db import models
     from datetime import datetime
@@ -415,7 +415,7 @@ def test_fonte_citada_mas_nao_cadastrada_bloqueia(client_factory) -> None:
 
     st = _steps(client, org)
     assert st["sources"]["status"] == "blocked"
-    assert "não cadastrada" in st["sources"]["detail"]
+    assert "não cadastrada" in st["sources"]["detail"].lower()
     assert "cti" in st["sources"]["detail"]
 
 

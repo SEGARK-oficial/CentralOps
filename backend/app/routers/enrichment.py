@@ -34,7 +34,6 @@ import json
 import logging
 from dataclasses import asdict
 from datetime import datetime
-from importlib import import_module
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -604,12 +603,6 @@ def _max_table_bytes(db: Session) -> int:
 def _measure_table_bytes(rows: Dict[str, Any], match_mode: str, key_kind: str) -> int:
     """Tamanho pela MESMA conta do motor, para o aceite aqui valer lá."""
     measure = getattr(enrich_runtime, "measure_table_bytes", None)
-    if measure is None:
-        try:
-            sizing = import_module("..collectors.enrich.sizing", __package__)
-            measure = getattr(sizing, "measure_table_bytes", None)
-        except ImportError:
-            measure = None
     if measure is None:
         return int(estimate_bytes(rows))
     return int(measure(rows, match_mode, key_kind))
@@ -2597,7 +2590,7 @@ async def get_sample_event(
 #
 # Duas superfícies, com origens e cardinalidades diferentes de propósito:
 #
-# - ``/metrics``  = contadores agregados POR REGRA (hit/miss/skipped/error),
+# - ``/metrics``  = contadores agregados POR REGRA (hit/miss/skipped/degraded/error),
 #   escritos 1×/ciclo por ``runtime.emit_apply_stats``. Responde "a regra ainda
 #   casa?" — regra que passa de 90% de hit para 0% mudou de schema na origem.
 # - ``/activity`` = ring das últimas TENTATIVAS DE CONSULTA, escrito por
@@ -2616,10 +2609,13 @@ class RuleMetrics(BaseModel):
     source: Optional[str] = None
     hit: float = 0.0
     miss: float = 0.0
+    #: A chave não se aplica à fonte. Não é falha.
     skipped: float = 0.0
+    #: A consulta devia ter respondido e não respondeu.
+    degraded: float = 0.0
     error: float = 0.0
     table: Optional[str] = None
-    #: "hit" | "no_hit" | "no_answer" | "idle": o que aconteceu na janela.
+    #: "hit" | "no_hit" | "no_answer" | "not_applicable" | "idle".
     state: str = "idle"
     #: Causa VERIFICADA de não acertar. Nunca traz valor consultado: a amostra
     #: de uma chave é dado do cliente.
@@ -2647,6 +2643,9 @@ class ActivityEntry(BaseModel):
     enricher: Optional[str] = None
     source: Optional[str] = None
     reason: Optional[str] = None
+    #: ``reason`` em linguagem de operador, no idioma da requisição.
+    message: Optional[str] = None
+    #: O que o provedor ou a biblioteca disse, sem tradução.
     detail: Optional[str] = None
     keys: Optional[int] = None
     entries: Optional[int] = None
@@ -2771,9 +2770,97 @@ def _rule_state(row: RuleMetrics) -> str:
         return "hit"
     if row.miss:
         return "no_hit"
-    if row.skipped or row.error:
+    if row.degraded or row.error:
         return "no_answer"
+    if row.skipped:
+        return "not_applicable"
     return "idle"
+
+
+#: Por que uma consulta não respondeu. Vocabulário fechado do motor.
+_REASON_TEXTS: Dict[str, Tuple[str, str, str]] = {
+    "auth": (
+        "O provedor recusou a credencial.",
+        "The provider rejected the credential.",
+        "El proveedor rechazó la credencial.",
+    ),
+    "rate_limit": (
+        "O provedor recusou por excesso de consultas: o limite do plano foi atingido.",
+        "The provider refused because of too many lookups: the plan limit was reached.",
+        "El proveedor rechazó por exceso de consultas: se alcanzó el límite del plan.",
+    ),
+    "http": (
+        "Não foi possível falar com o provedor, ou ele respondeu com erro.",
+        "The provider could not be reached, or it answered with an error.",
+        "No se pudo contactar con el proveedor, o respondió con un error.",
+    ),
+    "timeout": (
+        "O provedor não respondeu dentro do prazo.",
+        "The provider did not answer in time.",
+        "El proveedor no respondió a tiempo.",
+    ),
+    "deadline": (
+        "O prazo do lote acabou antes da resposta. O que chegar depois vale para os próximos eventos.",
+        "The batch ran out of time before the answer. What arrives later is used for the next events.",
+        "El plazo del lote terminó antes de la respuesta. Lo que llegue después sirve para los próximos eventos.",
+    ),
+    "budget_exhausted": (
+        "O tempo reservado para consultas externas neste ciclo acabou. O próximo ciclo tenta de novo.",
+        "The time set aside for external lookups in this cycle ran out. The next cycle tries again.",
+        "El tiempo reservado para consultas externas en este ciclo se agotó. El próximo ciclo lo intenta de nuevo.",
+    ),
+    "busy": (
+        "Há consultas externas demais em andamento. O próximo lote tenta de novo.",
+        "Too many external lookups are in progress. The next batch tries again.",
+        "Hay demasiadas consultas externas en curso. El próximo lote lo intenta de nuevo.",
+    ),
+    "breaker_open": (
+        "As consultas a esta fonte estão em pausa depois de falhas seguidas. Elas voltam sozinhas.",
+        "Lookups to this source are paused after repeated failures. They resume on their own.",
+        "Las consultas a esta fuente están en pausa tras fallos seguidos. Se reanudan solas.",
+    ),
+    "no_l2_cache": (
+        "Falta o cache dedicado (Redis). Sem ele, nenhuma consulta externa roda.",
+        "The dedicated cache (Redis) is missing. Without it, no external lookup runs.",
+        "Falta la caché dedicada (Redis). Sin ella, no se ejecuta ninguna consulta externa.",
+    ),
+    "loading": (
+        "A tabela ainda está sendo carregada. Os próximos ciclos já devem usá-la.",
+        "The table is still loading. The next cycles should already use it.",
+        "La tabla todavía se está cargando. Los próximos ciclos ya deberían usarla.",
+    ),
+    "table_too_big": (
+        "A tabela passa do limite de memória por tabela e não foi carregada.",
+        "The table is over the memory limit per table and was not loaded.",
+        "La tabla supera el límite de memoria por tabla y no se cargó.",
+    ),
+    "config": (
+        "O cadastro da fonte está incompleto ou aponta para algo que não existe.",
+        "The source is incomplete or points to something that does not exist.",
+        "La fuente está incompleta o apunta a algo que no existe.",
+    ),
+    "parse": (
+        "A resposta veio em um formato inesperado.",
+        "The answer came in an unexpected format.",
+        "La respuesta llegó en un formato inesperado.",
+    ),
+}
+_REASON_UNKNOWN = (
+    "A consulta não foi concluída.",
+    "The lookup did not complete.",
+    "La consulta no se completó.",
+)
+
+
+def _reason_text(reason: Optional[str]) -> str:
+    return _tr(*_REASON_TEXTS.get(str(reason or ""), _REASON_UNKNOWN))
+
+
+def _why(state: health.LookupState) -> str:
+    """Causa em linguagem de operador e, junto, o que o provedor disse."""
+    text = _reason_text(state.last_reason).rstrip(".")
+    detail = (state.last_detail or "")[:160].rstrip(". ")
+    return f"{text}: {detail}" if detail else text
 
 
 _DIAGNOSIS_TEXTS: Dict[str, Tuple[str, str, str]] = {
@@ -2902,7 +2989,10 @@ async def enrichment_activity(
         if not isinstance(e, dict):
             continue
         try:
-            parsed.append(ActivityEntry(**e))
+            entry = ActivityEntry(**e)
+            if not entry.ok:
+                entry.message = _reason_text(entry.reason)
+            parsed.append(entry)
         except Exception:  # noqa: BLE001
             logger.debug("enrichment.activity: entrada ilegível descartada", exc_info=True)
 
@@ -3065,6 +3155,12 @@ class ReadinessResponse(BaseModel):
     #: Nome da política que o worker DE FATO aplica, ou ``None``.
     active_policy_name: Optional[str] = None
     active_policy_id: Optional[str] = None
+
+
+def _sentence(parts: List[str]) -> str:
+    """Junta os problemas de um passo numa frase com maiúscula e ponto final."""
+    text = "; ".join(parts)
+    return f"{text[:1].upper()}{text[1:]}."
 
 
 def _overall_state(steps: List[ReadinessStep]) -> str:
@@ -3409,7 +3505,7 @@ def enrichment_readiness(
                 key="sources",
                 status="blocked",
                 title=_tr("Fontes configuradas", "Configured sources", "Fuentes configuradas"),
-                detail="; ".join(problemas) + ".",
+                detail=_sentence(problemas),
                 blocking=True,
                 action=(
                     ReadinessAction(label=_tr("Abrir editor", "Open editor", "Abrir editor"), route=editor_route)
@@ -3434,7 +3530,7 @@ def enrichment_readiness(
                 key="sources",
                 status="warning",
                 title=_tr("Fontes configuradas", "Configured sources", "Fuentes configuradas"),
-                detail="; ".join(problemas) + ".",
+                detail=_sentence(problemas),
                 action=ReadinessAction(label=_tr("Abrir fontes", "Open sources", "Abrir fuentes"), route="/enrichment/sources"),
             )
         )
@@ -3511,7 +3607,7 @@ def enrichment_readiness(
                 key="tables",
                 status="blocked",
                 title=_tr("Tabelas do cliente", "Customer tables", "Tablas del cliente"),
-                detail="; ".join(problemas) + ".",
+                detail=_sentence(problemas),
                 blocking=True,
                 action=(
                     ReadinessAction(label=_tr("Abrir editor", "Open editor", "Abrir editor"), route=editor_route)
@@ -3598,7 +3694,7 @@ def _lookups_step(
         meta["rule_id"]
         for meta in rules
         if not answered[meta["rule_id"]]
-        and totals[meta["rule_id"]]["skipped"] + totals[meta["rule_id"]]["error"] > 0
+        and sum(totals[meta["rule_id"]][outcome] for outcome in health.UNANSWERED) > 0
         # A causa já aparece pela fonte; repetir a regra só alonga a frase. E uma
         # fonte consertada agora há pouco ainda tem os contadores de antes.
         and str(meta.get("source") or meta["rule_id"]) not in failing
@@ -3612,7 +3708,7 @@ def _lookups_step(
                 "{name}: todas las últimas {n} consultas fallaron ({why})",
                 name=name,
                 n=state.attempts,
-                why=(state.last_detail or state.last_reason or "?")[:160].rstrip(". "),
+                why=_why(state),
             )
             for name, state in sorted(failing.items())
         ]

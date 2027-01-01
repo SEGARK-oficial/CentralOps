@@ -156,7 +156,7 @@ def test_teste_aprovado_depois_da_falha_encerra_o_alarme_antigo(api, monkeypatch
     source_id = _tested_source(api, org)
     api.policy(org, [source_rule()])
     activity.record(org, "remote_batch", ok=False, rule_id="rep", source="vt", reason="http_401")
-    _count(org, "rep", "skipped", 4)
+    _count(org, "rep", "degraded", 4)
     assert _readiness(api, org)["by"]["lookups"]["status"] == "warning"
 
     with api.Session() as db:
@@ -173,11 +173,75 @@ def test_regra_que_so_pula_e_atencao_mesmo_sem_tentativa_registrada(api, monkeyp
     org = api.org("ClienteA")
     api.table(org, "ativos", {"alice": {"dono": "ti"}})
     api.policy(org, [table_rule()])
-    _count(org, "dono", "skipped", 12)
+    _count(org, "dono", "degraded", 12)
 
     step = _readiness(api, org)["by"]["lookups"]
     assert step["status"] == "warning"
     assert "dono" in step["detail"]
+
+
+def test_chave_que_nao_se_aplica_a_fonte_nao_e_falha(api, monkeypatch) -> None:
+    """IP interno numa lista pública não é consultado, e isso é o certo."""
+    signals(monkeypatch)
+    org = api.org("ClienteA")
+    api.table(org, "ativos", {"alice": {"dono": "ti"}})
+    api.policy(org, [table_rule()])
+    _count(org, "dono", "skipped", 12)
+
+    assert _readiness(api, org)["by"]["lookups"]["status"] == "no_data"
+    row = _rule_metrics(api, org)["dono"]
+    assert row["state"] == "not_applicable"
+    assert (row["skipped"], row["degraded"]) == (12, 0)
+
+
+def test_sem_resposta_e_contada_separada_de_nao_achou_e_de_erro(api, monkeypatch) -> None:
+    signals(monkeypatch)
+    org = api.org("ClienteA")
+    api.table(org, "ativos", {"alice": {"dono": "ti"}})
+    api.policy(org, [table_rule()])
+    _count(org, "dono", "degraded", 5)
+
+    row = _rule_metrics(api, org)["dono"]
+    assert row["state"] == "no_answer"
+    assert (row["miss"], row["degraded"], row["error"]) == (0, 5, 0)
+
+
+def test_tabela_ainda_carregando_nao_e_falha(api, monkeypatch) -> None:
+    signals(monkeypatch)
+    org = api.org("ClienteA")
+    api.table(org, "ativos", {"alice": {"dono": "ti"}})
+    api.policy(org, [table_rule()])
+    activity.record(org, "table_load", ok=False, rule_id="dono", reason="loading")
+
+    assert _readiness(api, org)["by"]["lookups"]["status"] == "no_data"
+
+
+_REASONS = (
+    "busy", "timeout", "deadline", "budget_exhausted", "breaker_open", "no_l2_cache",
+    "loading", "table_too_big", "config", "auth", "rate_limit", "http", "parse",
+)
+
+
+@pytest.mark.parametrize("locale", ["pt", "en", "es"])
+def test_cada_motivo_tem_texto_proprio_no_idioma_do_pedido(api, monkeypatch, locale) -> None:
+    signals(monkeypatch)
+    org = api.org("ClienteA")
+    for reason in (*_REASONS, "motivo_de_uma_versao_futura", None):
+        activity.record(
+            org, "remote_batch", ok=False, rule_id="rep", reason=reason, detail="HTTP 503"
+        )
+    activity.record(org, "remote_batch", ok=True, rule_id="rep")
+
+    entries = api.get(
+        "/activity", params={"organization_id": org}, headers={"Accept-Language": locale}
+    ).json()["entries"]
+    texts = {e["reason"]: e["message"] for e in entries if not e["ok"]}
+    assert all(texts.values())
+    assert all(e["detail"] == "HTTP 503" for e in entries if not e["ok"])
+    assert texts.pop("motivo_de_uma_versao_futura") == texts[None], "desconhecido cai no genérico"
+    assert len(set(texts.values())) == len(_REASONS) + 1
+    assert all("_" not in text for text in texts.values()), "código interno não vai para a tela"
+    assert [e["message"] for e in entries if e["ok"]] == [None]
 
 
 def test_sinal_ilegivel_nao_vira_zero(api, monkeypatch) -> None:
