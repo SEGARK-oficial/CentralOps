@@ -31,7 +31,7 @@ from ..collectors.enrich.dsl import CompiledEnrichRule, CompiledPolicy
 from ..collectors.enrich.runtime import DictLookupTable, TableResolution
 from ..db import models
 from . import enrichment_inheritance as inheritance
-from .enrichment_policy_check import uses_table
+from .enrichment_policy_check import needs_source, uses_table
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +81,8 @@ def _load_local(
         gap = _table_gap(db, org_id, rule)
         if gap:
             return None, gap
+    if not rule.source and needs_source(rule.enricher):
+        return None, "source_required"
     config: Dict[str, Any] = {}
     if rule.source:
         source = inheritance.resolve_sources(db, org_id, [rule.source]).get(rule.source)

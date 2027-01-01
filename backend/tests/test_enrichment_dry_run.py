@@ -102,6 +102,12 @@ def test_motivo_de_cada_regra(api) -> None:
         table_rule("tabela-nova", table="vazia"),
         table_rule("tabela-apagada", table="sumiu"),
         source_rule("externa"),
+        source_rule(
+            "geo",
+            source=None,
+            enricher="geoip",
+            outputs=[{"from": "country_iso", "target": "_centralops.enrichment.pais"}],
+        ),
         table_rule(
             "coluna-errada",
             outputs=[{"from": "criticidad", "target": "_centralops.enrichment.crit"}],
@@ -119,6 +125,7 @@ def test_motivo_de_cada_regra(api) -> None:
         "tabela-nova": ("not_tested", "table_unpublished"),
         "tabela-apagada": ("not_tested", "table_missing"),
         "externa": ("not_tested", "external"),
+        "geo": ("not_tested", "source_required"),
         "coluna-errada": ("hit", "field_missing"),
     }
     assert rows["coluna-errada"]["missing_fields"] == ["criticidad"]

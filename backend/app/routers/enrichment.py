@@ -2415,6 +2415,11 @@ _DRY_RUN_TEXTS: Dict[str, Tuple[str, str, str]] = {
         "Not tested: the database file is not on this server. The collector may have its own copy.",
         "No probada: el archivo de la base no está en este servidor. El recolector puede tener su propia copia.",
     ),
+    "source_required": (
+        "Não testada: escolha a fonte que esta regra usa.",
+        "Not tested: choose the source this rule uses.",
+        "No probada: elige la fuente que usa esta regla.",
+    ),
     "no_table_content": (
         "Não testada: nenhuma tabela foi informada para esta regra.",
         "Not tested: no table was provided for this rule.",
@@ -3157,6 +3162,12 @@ class ReadinessResponse(BaseModel):
     active_policy_id: Optional[str] = None
 
 
+def _grouped(value: int) -> str:
+    """Milhar separado como se escreve no idioma da requisição."""
+    text = f"{value:,}"
+    return text if get_locale() == "en" else text.replace(",", ".")
+
+
 def _sentence(parts: List[str]) -> str:
     """Junta os problemas de um passo numa frase com maiúscula e ponto final."""
     text = "; ".join(parts)
@@ -3703,9 +3714,9 @@ def _lookups_step(
     if failing or silent:
         parts = [
             _tr(
-                "{name}: todas as últimas {n} consultas falharam ({why})",
-                "{name}: all of the last {n} lookups failed ({why})",
-                "{name}: todas las últimas {n} consultas fallaron ({why})",
+                "{name}: todas as últimas {n} consultas falharam. {why}",
+                "{name}: all of the last {n} lookups failed. {why}",
+                "{name}: todas las últimas {n} consultas fallaron. {why}",
                 name=name,
                 n=state.attempts,
                 why=_why(state),
@@ -3758,10 +3769,10 @@ def _lookups_step(
         title=title,
         detail=(
             _tr(
-                "{n} consulta(s) respondida(s) na última hora.",
-                "{n} lookup(s) answered in the last hour.",
-                "{n} consulta(s) respondida(s) en la última hora.",
-                n=total,
+                "Consultas respondidas na última hora: {n}.",
+                "Lookups answered in the last hour: {n}.",
+                "Consultas respondidas en la última hora: {n}.",
+                n=_grouped(total),
             )
             if total
             else _tr(
