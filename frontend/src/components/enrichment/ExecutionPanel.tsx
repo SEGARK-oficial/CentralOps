@@ -1,17 +1,30 @@
 import type React from "react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { Link } from "react-router-dom"
 import { AlertTriangleIcon, CheckCircleIcon, RefreshCcwIcon, XCircleIcon } from "lucide-react"
 import { Badge } from "@/components/ui/Badge/Badge"
 import { Button } from "@/components/ui/Button/Button"
 import { Card } from "@/components/ui/Card/Card"
 import { EmptyState } from "@/components/ui/EmptyState/EmptyState"
-import { ErrorState } from "@/components/ui/ErrorState"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { Select } from "@/components/ui/Select/Select"
-import { SkeletonCard } from "@/components/ui/Skeleton"
+import { useAsyncResource } from "@/hooks/useAsyncResource"
+import { DOCS } from "@/lib/docs"
+import { formatNumber } from "@/lib/intl"
 import * as api from "@/services/api"
-import type { EnrichmentActivityEntry, EnrichmentRuleMetrics } from "@/services/api"
+import { Ago } from "./Ago"
+import { LoadFailure } from "./LoadFailure"
+import { OrgScopePicker } from "./OrgScopePicker"
+import { useRefetchOn, useScopedOrg, type OrgOption } from "./orgScope"
+import {
+  FailureReason,
+  RuleDiagnosis,
+  RuleOutcomes,
+  RuleStateBadge,
+  ruleStateOf,
+  unansweredOf,
+} from "./ruleMetrics"
 
 interface ExecutionPanelProps {
   /**
@@ -19,27 +32,16 @@ interface ExecutionPanelProps {
    * aí a escolha é obrigatória: não existe enriquecimento global, então a API
    * responde 422 sem `organization_id` (`_resolve_target_org`).
    */
-  organizations?: Array<{ id: number; name: string }>
+  organizations?: OrgOption[]
   /** Org do filtro global do topo. Num MSP é ela que o operador está olhando. */
   selectedOrgId?: number | null
+  pickedOrgId?: number | null
+  onPickOrg?: (id: number) => void
+  /** Muda a cada "Atualizar" do cabeçalho da página. */
+  refreshToken?: number
 }
 
 const RANGE_OPTIONS = [15, 60, 180]
-
-function pct(n: number, total: number): string {
-  if (total <= 0) return "0%"
-  return `${Math.round((n / total) * 100)}%`
-}
-
-function useAgo(): (ts: number) => string {
-  const { t } = useTranslation("enrichment")
-  return (ts: number) => {
-    const secs = Math.max(0, Math.floor(Date.now() / 1000 - ts))
-    if (secs < 60) return t("execution.agoSeconds", { count: secs })
-    if (secs < 3600) return t("execution.agoMinutes", { count: Math.floor(secs / 60) })
-    return t("execution.agoHours", { count: Math.floor(secs / 3600) })
-  }
-}
 
 /**
  * Responde "esse enriquecimento está funcionando?" com duas leituras distintas.
@@ -48,119 +50,107 @@ function useAgo(): (ts: number) => string {
  * por ciclo) e consulta remota (uma por lote). É aqui que aparecem 401 de token
  * errado, DNS quebrado e coleção TAXII vazia, com a mensagem do provedor.
  *
- * **Aproveitamento** mostra, por regra, quanto casou. Uma regra que vinha em
- * 90% de acerto e foi a zero mudou de schema na origem: a consulta continua
+ * **Resultado por regra** mostra quanto casou. Uma regra que vinha achando
+ * quase tudo e foi a zero mudou de schema na origem: a consulta continua
  * respondendo 200, e só este número denuncia.
  *
- * A separação é o ponto. Consulta OK com acerto em queda é problema de DADO;
- * consulta falhando é credencial ou rede. A ação do operador é diferente, e
- * um número só não distingue os dois casos.
+ * As duas carregam e falham em separado. Consulta OK com acerto em queda é
+ * problema de DADO; consulta falhando é credencial ou rede; não ter conseguido
+ * ler é um terceiro caso, e mostrá-lo como zero faria o operador mexer na regra.
  */
 export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
   organizations = [],
   selectedOrgId = null,
+  pickedOrgId,
+  onPickOrg,
+  refreshToken = 0,
 }) => {
   const { t } = useTranslation("enrichment")
-  const ago = useAgo()
-
-  // Uma org só: escolher seria pergunta com uma resposta. Várias: começa pela
-  // do filtro global do topo, não por `organizations[0]`. Num MSP as duas
-  // divergem, e o painel reportaria a saúde de um tenant enquanto o resto da
-  // tela fala de outro.
-  const [orgId, setOrgId] = useState<number | null>(
-    selectedOrgId ?? organizations[0]?.id ?? null,
-  )
-
-  // As organizações chegam por fetch (`PlatformContext`), então podem estar
-  // vazias na montagem. Sem reconciliar, `orgId` ficava `null` para sempre e um
-  // admin global tomava 422 permanente — e com uma org só o seletor nem
-  // aparece, então não sobrava controle na tela para corrigir.
-  useEffect(() => {
-    if (orgId != null) return
-    const fallback = selectedOrgId ?? organizations[0]?.id ?? null
-    if (fallback != null) setOrgId(fallback)
-  }, [orgId, selectedOrgId, organizations])
+  const { orgId, pick, canPick } = useScopedOrg({
+    organizations,
+    selectedOrgId,
+    pickedOrgId,
+    onPickOrg,
+  })
   const [rangeMinutes, setRangeMinutes] = useState(60)
   const [onlyFailures, setOnlyFailures] = useState(false)
-  const [metrics, setMetrics] = useState<EnrichmentRuleMetrics[]>([])
-  const [policyName, setPolicyName] = useState<string | null>(null)
-  const [entries, setEntries] = useState<EnrichmentActivityEntry[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const scope = orgId != null ? { organization_id: orgId } : {}
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const orgParam = orgId != null ? { organization_id: orgId } : {}
-      const [m, a] = await Promise.all([
-        api.getEnrichmentMetrics({ ...orgParam, range_minutes: rangeMinutes }),
-        api.getEnrichmentActivity({ ...orgParam, limit: 100, only_failures: onlyFailures }),
-      ])
-      setMetrics(m.rules)
-      setPolicyName(m.policy_name ?? null)
-      setEntries(a.entries)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, rangeMinutes, onlyFailures])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  const failures = useMemo(() => entries.filter((e) => !e.ok).length, [entries])
-
-  if (error) {
-    return <ErrorState title={t("errorTitle")} message={error} onRetry={() => void load()} />
+  const metrics = useAsyncResource(
+    () => api.getEnrichmentMetrics({ ...scope, range_minutes: rangeMinutes }),
+    [orgId, rangeMinutes],
+    { resetOnDepsChange: true },
+  )
+  const activity = useAsyncResource(
+    () => api.getEnrichmentActivity({ ...scope, limit: 100, only_failures: onlyFailures }),
+    [orgId, onlyFailures],
+    { resetOnDepsChange: true },
+  )
+  function refresh() {
+    void metrics.refetch()
+    void activity.refetch()
   }
+  useRefetchOn(refreshToken, refresh)
 
-  if (loading) return <SkeletonCard />
+  const m = metrics.currentData
+  const a = activity.currentData
+  const metricsUnread = metrics.error != null || m?.available === false
+  const activityUnread = activity.error != null || a?.available === false
+  const rules = m?.rules ?? []
+  const entries = useMemo(() => a?.entries ?? [], [a])
+  const failures = useMemo(() => entries.filter((e) => !e.ok).length, [entries])
+  const loading =
+    metrics.isInitialLoading || activity.isInitialLoading || metrics.isRefreshing || activity.isRefreshing
 
-  const nothingYet = metrics.length === 0 && entries.length === 0
+  const nothingYet =
+    m != null &&
+    a != null &&
+    !metricsUnread &&
+    !activityUnread &&
+    !onlyFailures &&
+    rules.length === 0 &&
+    entries.length === 0
 
   return (
-    <div className="space-y-4" data-testid="execution-panel">
+    <div className="space-y-4" data-testid="execution-panel" aria-busy={loading || undefined}>
+      {/* Os controles ficam montados durante a recarga: trocar a janela ou a
+          organização não pode tirar o foco de quem está usando o seletor. */}
       <div className="flex flex-wrap items-end justify-between gap-3">
-        {organizations.length > 1 && (
-          <div className="w-56">
-            <Select
-              label={t("execution.organization")}
-              value={orgId != null ? String(orgId) : ""}
-              onValueChange={(v) => setOrgId(Number(v))}
-              options={organizations.map((o) => ({ value: String(o.id), label: o.name }))}
-              size="sm"
-            />
-          </div>
-        )}
+        <OrgScopePicker
+          organizations={organizations}
+          orgId={orgId}
+          canPick={canPick}
+          onPick={pick}
+        />
         <div className="w-40">
           <Select
             label={t("execution.range")}
             value={String(rangeMinutes)}
             onValueChange={(v) => setRangeMinutes(Number(v))}
-            options={RANGE_OPTIONS.map((m) => ({
-              value: String(m),
-              label: t("execution.rangeOption", { count: m }),
+            options={RANGE_OPTIONS.map((minutes) => ({
+              value: String(minutes),
+              label: t("execution.rangeOption", { count: minutes }),
             }))}
             size="sm"
           />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant={onlyFailures ? "primary" : "outline"}
             size="sm"
+            aria-pressed={onlyFailures}
             onClick={() => setOnlyFailures((v) => !v)}
             data-testid="toggle-only-failures"
             leftIcon={<AlertTriangleIcon size={14} />}
           >
-            {t("execution.onlyFailures", { count: failures })}
+            {activityUnread || !a
+              ? t("execution.onlyFailuresLabel")
+              : t("execution.onlyFailures", { count: failures })}
           </Button>
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => void load()}
+            onClick={refresh}
             leftIcon={<RefreshCcwIcon size={14} />}
           >
             {t("actions.refresh")}
@@ -169,96 +159,88 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
       </div>
 
       {nothingYet ? (
-        <EmptyState
-          title={t("execution.emptyTitle")}
-          description={t("execution.emptyBody")}
-        />
+        <EmptyState title={t("execution.emptyTitle")} description={t("execution.emptyBody")} />
       ) : (
         <>
-          {/* Aproveitamento por regra */}
           <Card>
-            <div className="space-y-3 p-4">
+            <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold">{t("execution.hitRate")}</h3>
+                <h2 className="text-sm font-semibold">{t("execution.hitRate")}</h2>
                 {/* Qual política está valendo não é detalhe: o worker aplica
                     UMA por organização, a mais antiga habilitada. Sem dizer
                     qual, editar a política errada parece não ter efeito. */}
-                {policyName && (
+                {m?.policy_name && !metricsUnread && (
                   <Badge variant="default" data-testid="active-policy">
-                    {t("execution.activePolicy", { name: policyName })}
+                    {t("execution.activePolicy", { name: m.policy_name })}
                   </Badge>
                 )}
               </div>
-              {metrics.length === 0 ? (
+              {metricsUnread ? (
+                <LoadFailure
+                  title={t("readiness.value.unread")}
+                  onRetry={() => void metrics.refetch()}
+                  busy={metrics.isInitialLoading || metrics.isRefreshing}
+                />
+              ) : !m ? (
+                <p className="text-sm text-text-tertiary">{t("loading")}</p>
+              ) : rules.length === 0 ? (
                 <p className="text-sm text-text-tertiary">{t("execution.noRules")}</p>
               ) : (
-                <ul className="divide-y divide-border">
-                  {metrics.map((m) => {
-                    const total = m.hit + m.miss + m.skipped + m.error
-                    // Regra que não roda há uma hora não é "0% de acerto": é
-                    // muda. Confundir as duas manda o operador mexer na tabela
-                    // quando o problema é a política estar desligada.
-                    const silent = total === 0
-                    // `skipped` é "a consulta não respondeu por esta regra":
-                    // timeout, provedor fora do ar, fonte não resolvida,
-                    // orçamento estourado, cache L2 ausente (applier.py:302).
-                    // Estava no denominador e fora da tela, então falha de
-                    // INFRAESTRUTURA aparecia como queda de acerto e a dica ao
-                    // lado mandava procurar mudança de formato no dado.
-                    const unanswered = m.skipped > 0
-                    return (
+                <>
+                  <ul className="divide-y divide-border">
+                    {rules.map((rule) => (
                       <li
-                        key={m.rule_id}
-                        className="flex flex-wrap items-center justify-between gap-2 py-2"
-                        data-testid={`metric-${m.rule_id}`}
+                        key={rule.rule_id}
+                        className="space-y-1 py-3"
+                        data-testid={`metric-${rule.rule_id}`}
                       >
-                        <div className="min-w-0">
-                          <span className="font-mono text-sm">{m.rule_id}</span>
-                          <span className="ml-2 text-xs text-text-tertiary">
-                            {m.enricher}
-                            {m.source ? ` · ${m.source}` : ""}
-                          </span>
-                        </div>
-                        {silent ? (
-                          <Badge variant="default">{t("execution.silent")}</Badge>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            <Badge variant="success">
-                              {t("execution.hit")} {pct(m.hit, total)}
-                            </Badge>
-                            <Badge variant="warning">
-                              {t("execution.miss")} {pct(m.miss, total)}
-                            </Badge>
-                            {unanswered && (
-                              <Badge variant="danger">
-                                {t("execution.unanswered")} {pct(m.skipped, total)}
-                              </Badge>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            {m.policy_id ? (
+                              <Link
+                                to={`/enrichment/policies/${m.policy_id}?rule=${encodeURIComponent(rule.rule_id)}`}
+                                className="break-all rounded font-mono text-sm underline decoration-border-strong underline-offset-4 hover:decoration-current focus-ring"
+                                aria-label={t("readiness.value.openRule", { rule: rule.rule_id })}
+                              >
+                                {rule.rule_id}
+                              </Link>
+                            ) : (
+                              <span className="break-all font-mono text-sm">{rule.rule_id}</span>
                             )}
-                            {m.error > 0 && (
-                              <Badge variant="danger">
-                                {t("execution.error")} {m.error}
-                              </Badge>
-                            )}
+                            <span className="ml-2 text-xs text-text-tertiary">
+                              {rule.enricher}
+                              {rule.source || rule.table ? ` · ${rule.source || rule.table}` : ""}
+                            </span>
                           </div>
-                        )}
+                          <RuleStateBadge state={ruleStateOf(rule)} />
+                        </div>
+                        <RuleOutcomes metrics={rule} />
+                        <RuleDiagnosis metrics={rule} />
                       </li>
-                    )
-                  })}
-                </ul>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-text-tertiary">
+                    {rules.some((rule) => unansweredOf(rule) > 0)
+                      ? t("execution.hitRateHintUnanswered")
+                      : t("execution.hitRateHint")}
+                  </p>
+                </>
               )}
-              <p className="text-xs text-text-tertiary">
-                {metrics.some((m) => m.skipped > 0)
-                  ? t("execution.hitRateHintUnanswered")
-                  : t("execution.hitRateHint")}
-              </p>
             </div>
           </Card>
 
-          {/* Consultas */}
           <Card>
-            <div className="space-y-3 p-4">
-              <h3 className="text-sm font-semibold">{t("execution.queries")}</h3>
-              {entries.length === 0 ? (
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold">{t("execution.queries")}</h2>
+              {activityUnread ? (
+                <LoadFailure
+                  title={t("readiness.failuresUnread")}
+                  onRetry={() => void activity.refetch()}
+                  busy={activity.isInitialLoading || activity.isRefreshing}
+                />
+              ) : !a ? (
+                <p className="text-sm text-text-tertiary">{t("loading")}</p>
+              ) : entries.length === 0 ? (
                 <p className="text-sm text-text-tertiary">
                   {onlyFailures ? t("execution.noFailures") : t("execution.noQueries")}
                 </p>
@@ -277,23 +259,22 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-sm">{e.rule_id ?? "-"}</span>
-                          <Badge variant="default">{t(`execution.kind.${e.kind}`)}</Badge>
+                          <span className="sr-only">
+                            {t(e.ok ? "execution.answered" : "execution.failed")}
+                          </span>
+                          <span className="break-all font-mono text-sm">{e.rule_id ?? "-"}</span>
+                          <Badge variant="default">
+                            {t(`execution.kind.${e.kind}`, { defaultValue: e.kind })}
+                          </Badge>
                           {e.enricher && <span className="text-xs text-text-tertiary">{e.enricher}</span>}
                           {e.source && <span className="text-xs text-text-tertiary">· {e.source}</span>}
                         </div>
-                        {/* A mensagem do provedor é o que permite agir sem
-                            abrir log de worker. Fica em destaque, não escondida. */}
-                        {!e.ok && (e.detail || e.reason) && (
-                          <p className="mt-0.5 break-words font-mono text-xs text-danger-500">
-                            {e.detail || e.reason}
-                          </p>
-                        )}
+                        {!e.ok && <FailureReason entry={e} />}
                         <p className="mt-0.5 text-xs text-text-tertiary">
-                          {ago(e.ts)}
+                          <Ago value={e.ts * 1000} />
                           {e.entries != null && ` · ${t("execution.entries", { count: e.entries })}`}
                           {e.keys != null && ` · ${t("execution.keys", { count: e.keys })}`}
-                          {e.latency_ms != null && ` · ${Math.round(e.latency_ms)} ms`}
+                          {e.latency_ms != null && ` · ${formatNumber(Math.round(e.latency_ms))} ms`}
                         </p>
                       </div>
                     </li>
@@ -309,7 +290,15 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
       {/* Não é ruído: o log vive em Redis com janela curta, e alguém vai abrir
           esta aba na segunda-feira procurando o erro de sexta. */}
       <Notice variant="info" title={t("execution.retentionTitle")}>
-        {t("execution.retentionBody")}
+        {t("execution.retentionBody")}{" "}
+        <a
+          href={DOCS.enrichment}
+          className="rounded underline hover:no-underline focus-ring"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t("execution.guide")}
+        </a>
       </Notice>
     </div>
   )
