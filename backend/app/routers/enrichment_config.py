@@ -434,6 +434,23 @@ def _config_conflict(db: Session, current: str) -> ApiError:
     )
 
 
+def _require_password_for_new_host(saved: str, wanted: str) -> None:
+    """A senha guardada só vai para o host com que foi cadastrada.
+
+    Trocar só a porta continua preservando a senha: é a mesma máquina, e quem
+    edita a porta não deveria precisar conhecer o segredo.
+    """
+    if not wanted or saved.strip().lower() == wanted.strip().lower():
+        return
+    raise _bad_request(
+        "enrichment.secret_required_for_new_address",
+        "O endereço do Redis mudou. Informe a senha de novo para usá-la nele.",
+        "The Redis address changed. Enter the password again to use it there.",
+        "La dirección del Redis cambió. Introduce la contraseña de nuevo para usarla allí.",
+        field="redis_password",
+    )
+
+
 @router.put("", response_model=EnrichmentConfigRead)
 async def update_config(
     payload: EnrichmentConfigUpdate,
@@ -449,6 +466,7 @@ async def update_config(
         if base != current:
             raise _config_conflict(db, current)
     row = _get_or_create_row(db)
+    host_before = (row.redis_host or "").strip()
 
     password = data.pop("redis_password", None)
 
@@ -496,6 +514,8 @@ async def update_config(
             },
         )
 
+    if password is None and row.redis_secret_ref:
+        _require_password_for_new_host(host_before, host_final)
     if password is not None:
         if password == "":
             row.redis_secret_ref = None
@@ -572,6 +592,7 @@ async def test_redis(
         row = db.query(models.EnrichmentConfig).filter_by(id=1).first()
         ref = getattr(row, "redis_secret_ref", None)
         if ref:
+            _require_password_for_new_host(row.redis_host or "", host)
             try:
                 from ..core import secrets as secrets_mod
 

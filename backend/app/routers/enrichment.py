@@ -35,6 +35,7 @@ import logging
 from dataclasses import asdict
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field, ValidationError
@@ -947,6 +948,60 @@ def _validate_source_config(enricher: str, cfg: Dict[str, Any]) -> Dict[str, Any
         ) from exc
 
 
+def _config_origins(enricher: str, cfg: Dict[str, Any]) -> frozenset:
+    """Endereços (esquema, host e porta) para onde esta config manda a credencial.
+
+    Passa pelo esquema do enricher para os valores padrão contarem: trocar "sem
+    endereço" (o do provedor) por um endereço próprio também é trocar o destino.
+    """
+    reg = enrich_registry.get(enricher)
+    schema = getattr(reg, "config_schema", None)
+    values = dict(cfg)
+    if schema is not None:
+        try:
+            values = schema(**cfg).model_dump(mode="json")
+        except Exception:  # noqa: BLE001 — quem valida é o salvamento
+            values = dict(cfg)
+    origins = set()
+    for value in values.values():
+        if not isinstance(value, str) or "://" not in value:
+            continue
+        try:
+            parts = urlsplit(value.strip())
+            port = parts.port or {"http": 80, "https": 443}.get(parts.scheme.lower())
+        except ValueError:
+            origins.add((value, None, None))
+            continue
+        origins.add((parts.scheme.lower(), (parts.hostname or "").lower(), port))
+    return frozenset(origins)
+
+
+def _require_secret_for_new_address(
+    row: models.EnrichmentSource, cfg: Dict[str, Any], *, enricher: Optional[str] = None
+) -> None:
+    """A credencial guardada só vai para o endereço com que foi cadastrada.
+
+    Endereço novo (ou outro provedor) exige digitá-la de novo: quem edita a
+    fonte pode não ser quem conhece o segredo.
+    """
+    try:
+        saved = json.loads(row.config or "{}")
+    except json.JSONDecodeError:
+        saved = {}
+    same_provider = enricher is None or enricher == str(row.enricher)
+    if same_provider and _config_origins(str(row.enricher), cfg) == _config_origins(
+        str(row.enricher), saved
+    ):
+        return
+    raise _invalid(
+        "enrichment.secret_required_for_new_address",
+        "O endereço da fonte mudou. Informe a credencial de novo para usá-la nele.",
+        "The source address changed. Enter the credential again to use it there.",
+        "La dirección de la fuente cambió. Introduce la credencial de nuevo para usarla allí.",
+        field="secret",
+    )
+
+
 @router.get("/sources", response_model=List[SourceRead])
 def list_sources(
     user: models.AppUser = Depends(app_auth.require_admin_user),
@@ -1059,6 +1114,8 @@ def update_source(
         row.description = payload.description
     if payload.config is not None:
         cfg = _validate_source_config(row.enricher, payload.config)
+        if payload.secret is None and row.secret_ref:
+            _require_secret_for_new_address(row, cfg)
         if json.dumps(cfg, sort_keys=True) != json.dumps(
             _json_object(row.config), sort_keys=True
         ):
@@ -1290,6 +1347,10 @@ def test_source_draft(
             db.get(models.EnrichmentSource, payload.source_id), user, "source"
         )
         secret_ref = row.secret_ref
+        if secret_ref:
+            _require_secret_for_new_address(
+                row, dict(payload.config or {}), enricher=payload.enricher
+            )
 
     reg = enrich_registry.get(payload.enricher)
     if reg is not None and getattr(reg, "required_secrets", ()) and not secret_ref:
@@ -1316,6 +1377,12 @@ def delete_source(
     # regra em silêncio a cada ciclo, e o operador só descobriria pelo evento sem
     # contexto no destino.
     users = _policies_referencing_source(db, row.organization_id, row.name)
+    uses = usage.source_uses(db, row)
+    elsewhere = [u for u in uses if u["organization_id"] != int(row.organization_id)]
+    if elsewhere:
+        # A fonte compartilhada some de TODAS as organizações de uma vez, e quem
+        # apaga pode nem saber que a filha depende dela.
+        raise _source_used_by_children(db, row, user, elsewhere)
     if users:
         raise _invalid(
             "enrichment.source_in_use",
@@ -1327,6 +1394,43 @@ def delete_source(
         )
     db.delete(row)
     db.commit()
+
+
+def _source_used_by_children(
+    db: Session, row: models.EnrichmentSource, user: models.AppUser, uses: List[Dict[str, Any]]
+) -> ApiError:
+    """409 com quem usa. Organização fora do alcance entra só como "outra"."""
+    visible = _only_visible(uses, tenant.accessible_org_ids(user, db))
+    names = {
+        int(o.id): str(o.name)
+        for o in db.query(models.Organization)
+        .filter(models.Organization.id.in_([u["organization_id"] for u in visible] or [0]))
+        .all()
+    }
+    listed = ", ".join(
+        f"{names.get(u['organization_id'], u['organization_id'])} ({u['policy_name']})"
+        for u in visible
+    )
+    hidden = len(visible) < len(uses)
+    extra = {
+        "pt": "uma organização fora do seu acesso",
+        "en": "an organization outside your access",
+        "es": "una organización fuera de tu acceso",
+    }
+    who = {
+        loc: " + ".join(x for x in (listed, text if hidden else "") if x)
+        for loc, text in extra.items()
+    }
+    return ApiError(
+        "enrichment.source_in_use_by_children",
+        status.HTTP_409_CONFLICT,
+        messages={
+            "pt": f"Não dá para apagar: a fonte compartilhada ainda é usada por {_braces(who['pt'])}.",
+            "en": f"Cannot delete: the shared source is still used by {_braces(who['en'])}.",
+            "es": f"No se puede eliminar: la fuente compartida todavía la usa {_braces(who['es'])}.",
+        },
+        params={"used_by": visible, "used_elsewhere": hidden},
+    )
 
 
 @router.get("/tables", response_model=List[TableRead])
