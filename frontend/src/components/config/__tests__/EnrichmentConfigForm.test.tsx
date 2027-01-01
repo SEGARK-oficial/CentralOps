@@ -11,12 +11,13 @@
  *    ninguém; "VirusTotal e AbuseIPDB não rodam" move.
  */
 
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest"
 import { EnrichmentConfigForm } from "@/components/config/EnrichmentConfigForm"
 import * as api from "@/services/api"
 import type { EnrichmentConfig } from "@/services/api"
 import i18n from "@/i18n"
+import { apiError } from "@/test/apiError"
 
 beforeAll(async () => {
   await i18n.changeLanguage("pt")
@@ -220,5 +221,78 @@ describe("EnrichmentConfigForm", () => {
     await waitFor(() => expect(perTableInput).toHaveAttribute("aria-invalid", "true"))
     expect(perTableInput).toHaveFocus()
     expect(mockedApi.updateEnrichmentConfig).not.toHaveBeenCalled()
+  })
+})
+
+describe("EnrichmentConfigForm: outra pessoa, segredo e desligar tudo", () => {
+  it("salva com a versão que abriu, e no conflito mostra o que mudou sem perder o rascunho", async () => {
+    mount()
+    await screen.findByLabelText(/Endereço/i)
+    mockedApi.updateEnrichmentConfig.mockRejectedValueOnce(
+      apiError(409, "enrichment.stale_base", "A configuração mudou.", {
+        current_config_version: "def456",
+        author: "Ana",
+        created_at: "2026-10-01T12:00:00Z",
+      }),
+    )
+    mockedApi.getEnrichmentConfig.mockResolvedValue({
+      ...base,
+      config_version: "def456",
+      redis_db: 4,
+    })
+    fireEvent.change(screen.getByLabelText(/^Porta/i), { target: { value: "6380" } })
+    fireEvent.click(screen.getByRole("button", { name: /^Salvar/i }))
+
+    const aviso = await screen.findByTestId("stale-base")
+    expect(mockedApi.updateEnrichmentConfig.mock.calls[0][0]).toMatchObject({
+      base_config_version: "abc123",
+    })
+    expect(aviso).toHaveTextContent(/Ana/)
+    await waitFor(() => expect(within(aviso).getAllByRole("listitem")).toHaveLength(1))
+    expect(screen.getByLabelText(/^Porta/i)).toHaveValue("6380")
+
+    fireEvent.click(within(aviso).getByRole("button", { name: "Salvar por cima" }))
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Salvar por cima" }),
+    )
+    await waitFor(() =>
+      expect(mockedApi.updateEnrichmentConfig.mock.calls[1][0]).toMatchObject({
+        base_config_version: "def456",
+        redis_port: 6380,
+      }),
+    )
+  })
+
+  it("desligar tudo pergunta com o efeito, e o que estava digitado continua", async () => {
+    mount()
+    await screen.findByLabelText(/Endereço/i)
+    fireEvent.change(screen.getByLabelText(/^Porta/i), { target: { value: "6380" } })
+    fireEvent.click(screen.getByRole("button", { name: "Desligar" }))
+
+    const dialogo = await screen.findByRole("alertdialog")
+    expect(dialogo).toHaveTextContent(/todas as organizações/)
+    expect(mockedApi.updateEnrichmentConfig).not.toHaveBeenCalled()
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Desligar" }))
+
+    await waitFor(() =>
+      expect(mockedApi.updateEnrichmentConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ enabled: false }),
+      ),
+    )
+    expect(screen.getByLabelText(/^Porta/i)).toHaveValue("6380")
+  })
+
+  it("endereço novo sem a senha dele marca o campo da senha", async () => {
+    mount()
+    await screen.findByLabelText(/Endereço/i)
+    mockedApi.updateEnrichmentConfig.mockRejectedValueOnce(
+      apiError(422, "enrichment.secret_required_for_new_address", "Digite a senha do novo endereço.", {
+        field: "redis_password",
+      }),
+    )
+    fireEvent.change(screen.getByLabelText(/Endereço/i), { target: { value: "outro.example.com" } })
+    fireEvent.click(screen.getByRole("button", { name: /^Salvar/i }))
+    await waitFor(() => expect(screen.getByLabelText(/^Senha/i)).toHaveFocus())
+    expect(screen.getByLabelText(/^Senha/i)).toHaveAttribute("aria-invalid", "true")
   })
 })

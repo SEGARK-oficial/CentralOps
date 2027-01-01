@@ -1,7 +1,7 @@
 "use client"
 
 import type React from "react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
   DatabaseIcon,
@@ -13,10 +13,20 @@ import {
 } from "lucide-react"
 import { Badge } from "@/components/ui/Badge/Badge"
 import { Button } from "@/components/ui/Button/Button"
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog/ConfirmDialog"
 import { Input } from "@/components/ui/Input/Input"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { SkeletonCard } from "@/components/ui/Skeleton"
+import { LoadFailure } from "@/components/enrichment/LoadFailure"
+import { StaleBaseNotice } from "@/components/enrichment/StaleBaseNotice"
+import {
+  describeError,
+  errorField as errorFieldOf,
+  staleBaseOf,
+  type StaleBase,
+} from "@/components/enrichment/enrichmentErrors"
 import { useFirstInvalidFocus } from "@/hooks/useFirstInvalidFocus"
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard"
 import * as api from "@/services/api"
 import type {
   EnrichmentConfig,
@@ -102,6 +112,31 @@ const NUMERIC_LIMITS = {
 } as const satisfies Record<string, readonly [number, number]>
 
 type NumericField = keyof typeof NUMERIC_LIMITS
+type FormField = NumericField | "redis_host" | "redis_password"
+
+/** Campo da API → campo do formulário, onde os nomes diferem (bytes × MiB). */
+const API_FIELD: Record<string, FormField> = {
+  max_table_bytes: "max_table_bytes_mib",
+  lru_bytes: "lru_bytes_mib",
+}
+
+/** Rótulo de cada campo do rascunho, para dizer o que outra pessoa mudou. */
+const FIELD_LABEL: Record<Exclude<keyof Draft, "redis_password">, string> = {
+  redis_host: "cache.host",
+  redis_port: "cache.port",
+  redis_db: "cache.db",
+  redis_use_tls: "cache.tls",
+  remote_batch_budget_ms: "budgets.batch",
+  cycle_budget_ms: "budgets.cycle",
+  l1_max_entries: "budgets.l1",
+  singleflight_wait_ms: "budgets.singleflight",
+  breaker_failure_threshold: "breaker.threshold",
+  breaker_window_s: "breaker.window",
+  breaker_cooldown_s: "breaker.cooldown",
+  breaker_max_cooldown_s: "breaker.maxCooldown",
+  max_table_bytes_mib: "tables.perTable",
+  lru_bytes_mib: "tables.lru",
+}
 
 const BYTE_FIELDS = new Set<NumericField>(["max_table_bytes_mib", "lru_bytes_mib"])
 
@@ -164,7 +199,7 @@ function fmtBytes(n: number): string {
 }
 
 export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
-  const { t } = useTranslation("config")
+  const { t } = useTranslation(["config", "enrichment"])
   const [config, setConfig] = useState<EnrichmentConfig | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [loading, setLoading] = useState(true)
@@ -172,22 +207,40 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
   const [feedback, setFeedback] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<EnrichmentRedisTestResult | null>(null)
+  const [askDisable, setAskDisable] = useState(false)
+  const [conflict, setConflict] = useState<{
+    stale: StaleBase
+    /** O que está salvo agora. `null` = não deu para ler. */
+    server: EnrichmentConfig | null
+    retry: (baseVersion: string) => Promise<void>
+  } | null>(null)
   const errorId = "enrichment-config-error"
   // R4-8.4: `error` cobre TANTO falha de API (load/toggle/save, sem campo
   // específico — `failGeneral`) QUANTO validação de campo (`failField`),
   // mesmo padrão já usado em outros forms da posse.
   const { error, errorField, registerField, failField, failGeneral, clearError } =
-    useFirstInvalidFocus<NumericField>()
+    useFirstInvalidFocus<FormField>()
+
+  const dirty = useMemo(
+    () => config != null && draft != null && JSON.stringify(draft) !== JSON.stringify(draftFrom(config)),
+    [config, draft],
+  )
+  const guard = useUnsavedChangesGuard({ when: dirty })
+
+  function adopt(cfg: EnrichmentConfig) {
+    setConfig(cfg)
+    setDraft(draftFrom(cfg))
+    setConflict(null)
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
     clearError()
     try {
       const cfg = await api.getEnrichmentConfig()
-      setConfig(cfg)
-      setDraft(draftFrom(cfg))
+      adopt(cfg)
     } catch (err) {
-      failGeneral(err instanceof Error ? err.message : String(err))
+      failGeneral(describeError(err, t))
     } finally {
       setLoading(false)
     }
@@ -206,19 +259,39 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
     setFeedback(null)
   }
 
-  async function handleToggleEnabled() {
-    if (!config) return
+  /** Recusa do servidor: conflito, campo culpado ou falha geral. */
+  async function fail(err: unknown, retry: (baseVersion: string) => Promise<void>) {
+    const stale = staleBaseOf(err)
+    if (stale) {
+      const server = await api.getEnrichmentConfig().catch(() => null)
+      setConflict({ stale, server, retry })
+      return
+    }
+    const field = errorFieldOf(err)
+    const target = field ? (API_FIELD[field] ?? field) : null
+    if (target && (target in NUMERIC_LIMITS || target === "redis_host" || target === "redis_password")) {
+      failField(target as FormField, describeError(err, t))
+    } else {
+      failGeneral(describeError(err, t))
+    }
+  }
+
+  async function toggleEnabled(enabled: boolean, baseVersion = config?.config_version) {
     setSaving(true)
     clearError()
+    setConflict(null)
+    setFeedback(null)
     try {
-      const next = await api.updateEnrichmentConfig({ enabled: !config.enabled })
+      const next = await api.updateEnrichmentConfig({ enabled, base_config_version: baseVersion })
+      // Só o liga/desliga foi salvo: o que está digitado nos outros campos fica.
       setConfig(next)
-      setDraft(draftFrom(next))
+      setFeedback(t(enabled ? "page.enrichment.subsystem.enabledDone" : "page.enrichment.subsystem.disabledDone"))
       onSaved?.(next)
     } catch (err) {
-      failGeneral(err instanceof Error ? err.message : String(err))
+      await fail(err, (version) => toggleEnabled(enabled, version))
     } finally {
       setSaving(false)
+      setAskDisable(false)
     }
   }
 
@@ -226,6 +299,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
     if (!draft) return
     setTesting(true)
     setTestResult(null)
+    clearError()
     try {
       setTestResult(
         await api.testEnrichmentRedis({
@@ -239,18 +313,16 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
         }),
       )
     } catch (err) {
-      setTestResult({
-        ok: false,
-        message: err instanceof Error ? err.message : String(err),
-        warnings: [],
-      })
+      const message = describeError(err, t)
+      // Endereço novo sem a senha dele: o campo a preencher é o da senha.
+      if (errorFieldOf(err) === "redis_password") failField("redis_password", message)
+      else setTestResult({ ok: false, message, warnings: [] })
     } finally {
       setTesting(false)
     }
   }
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault()
+  async function save(baseVersion = config?.config_version) {
     if (!draft) return
 
     // R4-8.4: valida os 12 campos numéricos contra os limites REAIS do
@@ -267,6 +339,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
 
     setSaving(true)
     clearError()
+    setConflict(null)
     setFeedback(null)
     try {
       const payload: EnrichmentConfigUpdateRequest = {
@@ -284,18 +357,18 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
         breaker_max_cooldown_s: Number(draft.breaker_max_cooldown_s),
         max_table_bytes: Number(draft.max_table_bytes_mib) * MIB,
         lru_bytes: Number(draft.lru_bytes_mib) * MIB,
+        base_config_version: baseVersion,
       }
       // Só inclui a senha quando foi digitada: mandar "" REMOVERIA a gravada,
       // e o campo vem vazio em toda abertura da tela.
       if (draft.redis_password) payload.redis_password = draft.redis_password
 
       const next = await api.updateEnrichmentConfig(payload)
-      setConfig(next)
-      setDraft(draftFrom(next))
+      adopt(next)
       setFeedback(t("page.enrichment.saved", { seconds: next.propagation_worst_case_s }))
       onSaved?.(next)
     } catch (err) {
-      failGeneral(err instanceof Error ? err.message : String(err))
+      await fail(err, save)
     } finally {
       setSaving(false)
     }
@@ -304,10 +377,41 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
   if (loading) return <SkeletonCard />
   if (!config || !draft) {
     return (
-      <Notice variant="danger" title={t("page.enrichment.loadError")}>
-        {error}
-      </Notice>
+      <LoadFailure
+        title={error ? `${t("page.enrichment.loadError")} ${error}` : t("page.enrichment.loadError")}
+        onRetry={() => void load()}
+      />
     )
+  }
+
+  /** Campos salvos por outra pessoa desde que a tela abriu. */
+  function changedByOthers(server: EnrichmentConfig): string[] {
+    if (!config) return []
+    const before = draftFrom(config)
+    const after = draftFrom(server)
+    const show = (value: string | boolean) =>
+      typeof value === "boolean"
+        ? t(value ? "page.enrichment.subsystem.on" : "page.enrichment.subsystem.off")
+        : value || t("enrichment:policies.page.diffEmpty")
+    const out = (Object.keys(FIELD_LABEL) as Array<keyof typeof FIELD_LABEL>)
+      .filter((key) => before[key] !== after[key])
+      .map((key) =>
+        t("enrichment:policies.page.diffField", {
+          field: t(`page.enrichment.${FIELD_LABEL[key]}`),
+          before: show(before[key]),
+          after: show(after[key]),
+        }),
+      )
+    if (config.enabled !== server.enabled) {
+      out.unshift(
+        t("enrichment:policies.page.diffField", {
+          field: t("page.enrichment.subsystem.title"),
+          before: show(config.enabled),
+          after: show(server.enabled),
+        }),
+      )
+    }
+    return out
   }
 
   const remoteNames = config.remote_enrichers.join(", ")
@@ -317,12 +421,45 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
   })
 
   return (
-    <form onSubmit={handleSave} className="space-y-6" noValidate>
+    <>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+      className="space-y-6"
+      noValidate
+    >
       {/* R2-8.3/R2-8.2: reação direta ao clique em "Salvar"/"Habilitar" —
           mantém assertive explícito (o padrão do Notice virou polite).
           R4-8.4: agora também cobre erro POR CAMPO (`failField`). */}
       {error && <Notice id={errorId} variant="danger" title={error} live="assertive" />}
       {feedback && <Notice variant="success" title={feedback} />}
+      {conflict && (
+        <StaleBaseNotice
+          title={t("enrichment:conflict.configTitle")}
+          author={conflict.stale.author}
+          createdAt={conflict.stale.createdAt}
+          changes={
+            conflict.server ? (
+              <ul className="list-disc space-y-0.5 pl-4">
+                {changedByOthers(conflict.server).map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            ) : null
+          }
+          reloadLabel={t("enrichment:conflict.configReload")}
+          reloadConfirm={dirty ? t("enrichment:conflict.configReloadConfirm") : null}
+          onReload={() => (conflict.server ? adopt(conflict.server) : void load())}
+          overwriteLabel={t("enrichment:conflict.configOverwrite")}
+          overwriteConfirm={t("enrichment:conflict.configOverwriteConfirm", {
+            author: conflict.stale.author ?? t("enrichment:conflict.someone"),
+          })}
+          onOverwrite={() => conflict.retry(conflict.stale.configVersion ?? config.config_version)}
+          busy={saving}
+        />
+      )}
 
       {/* ── Subsistema ──────────────────────────────────────────────── */}
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4">
@@ -347,7 +484,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
             type="button"
             variant={config.enabled ? "outline" : "primary"}
             loading={saving}
-            onClick={handleToggleEnabled}
+            onClick={() => (config.enabled ? setAskDisable(true) : void toggleEnabled(true))}
           >
             {config.enabled
               ? t("page.enrichment.subsystem.disable")
@@ -380,8 +517,10 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
           </Notice>
         )}
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Input
+            ref={registerField("redis_host")}
+            error={errorField === "redis_host" ? error ?? undefined : undefined}
             label={t("page.enrichment.cache.host")}
             value={draft.redis_host}
             onChange={(e) => set("redis_host", e.target.value)}
@@ -407,6 +546,8 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
             error={errorField === "redis_db" ? error ?? undefined : undefined}
           />
           <Input
+            ref={registerField("redis_password")}
+            error={errorField === "redis_password" ? error ?? undefined : undefined}
             label={t("page.enrichment.cache.password")}
             type="password"
             value={draft.redis_password}
@@ -507,7 +648,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
           <h3 className="text-sm font-semibold">{t("page.enrichment.budgets.title")}</h3>
           <p className="text-xs text-text-tertiary">{t("page.enrichment.budgets.description")}</p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Input
             ref={registerField("remote_batch_budget_ms")}
             label={t("page.enrichment.budgets.batch")}
@@ -541,7 +682,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
             value={draft.singleflight_wait_ms}
             onChange={(e) => set("singleflight_wait_ms", e.target.value)}
             inputMode="numeric"
-            helperText={t("page.enrichment.default", { value: "50 ms" })}
+            helperText={t("page.enrichment.default", { value: "300 ms" })}
             error={errorField === "singleflight_wait_ms" ? error ?? undefined : undefined}
           />
         </div>
@@ -558,7 +699,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
             </p>
           </div>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Input
             ref={registerField("breaker_failure_threshold")}
             label={t("page.enrichment.breaker.threshold")}
@@ -607,7 +748,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
             <p className="text-xs text-text-tertiary">{t("page.enrichment.tables.description")}</p>
           </div>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input
             ref={registerField("max_table_bytes_mib")}
             label={t("page.enrichment.tables.perTable")}
@@ -615,7 +756,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
             onChange={(e) => set("max_table_bytes_mib", e.target.value)}
             inputMode="numeric"
             // O teto é por FORK e o serviço roda 8 — mostrar a conta evita que
-            // "32" pareça o consumo total do container.
+            // "128" pareça o consumo total do container.
             helperText={forksHint}
             error={errorField === "max_table_bytes_mib" ? error ?? undefined : undefined}
           />
@@ -625,7 +766,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
             value={draft.lru_bytes_mib}
             onChange={(e) => set("lru_bytes_mib", e.target.value)}
             inputMode="numeric"
-            helperText={t("page.enrichment.default", { value: "64 MiB" })}
+            helperText={t("page.enrichment.default", { value: "192 MiB" })}
             error={errorField === "lru_bytes_mib" ? error ?? undefined : undefined}
           />
         </div>
@@ -658,7 +799,7 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
         )}
       </section>
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-text-tertiary">
           {t("page.enrichment.propagation", { seconds: config.propagation_worst_case_s })}
         </p>
@@ -681,6 +822,17 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
         </div>
       </div>
     </form>
+    <ConfirmDialog
+      open={askDisable}
+      title={t("page.enrichment.subsystem.disableTitle")}
+      description={t("page.enrichment.subsystem.disableBody")}
+      confirmLabel={t("page.enrichment.subsystem.disable")}
+      loading={saving}
+      onConfirm={() => toggleEnabled(false)}
+      onClose={() => setAskDisable(false)}
+    />
+    {guard.dialog}
+    </>
   )
 }
 
