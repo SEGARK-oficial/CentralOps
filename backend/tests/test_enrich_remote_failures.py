@@ -161,3 +161,20 @@ def test_cada_resposta_e_entregue_ao_lote_na_hora(monkeypatch, provedor):
     asyncio.run(PROVEDORES[provedor]({}).resolve(["10.0.0.1", *IPS], ctx))
     assert entregues[0] == ("10.0.0.1", NOT_APPLICABLE)
     assert sorted(entregues[1:]) == [(ip, None) for ip in IPS]
+
+
+@todos
+def test_pedido_de_parada_do_processo_nao_vira_falha_de_chave(monkeypatch, provedor):
+    """O SIGTERM do worker vira ``SystemExit`` em qualquer ponto, inclusive aqui dentro."""
+
+    pedidos = []
+
+    def _para_no_segundo(url):
+        pedidos.append(url)
+        if len(pedidos) == 2:
+            raise SystemExit(15)
+        return _Resp(404)
+
+    _, vai = _consulta(monkeypatch, provedor, _para_no_segundo, IPS, concurrency=1)
+    with pytest.raises(SystemExit):
+        asyncio.run(vai())

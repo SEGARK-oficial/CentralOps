@@ -556,6 +556,11 @@ def _account_enrichment_bytes(
         logger.debug("enrich: falha ao contabilizar bytes acrescentados", exc_info=True)
 
 
+#: O que uma etapa remota deixa para cada uma das seguintes: dá para ler o cache e abrir
+#: a consulta, que termina em segundo plano.
+_ENRICH_STAGE_RESERVE_S = 0.05
+
+
 async def _enrich_remote_batch(
     runtime: Any,
     policy: Any,
@@ -588,15 +593,17 @@ async def _enrich_remote_batch(
             ctx = EnrichContext(
                 organization_id=int(organization_id), integration_id=integration_id
             )
-            # O prazo é do LOTE, e as etapas o dividem: uma primeira etapa lenta não
-            # pode impedir para sempre que a segunda chegue a consultar.
+            # O prazo é do LOTE. Cada etapa deixa um pouco para as seguintes: uma
+            # primeira sempre lenta não pode impedir que a segunda chegue a consultar.
             deadline = time.monotonic() + runtime.remote_batch_budget_s
             stages = policy.remote_stages()
             for i, rules in enumerate(stages):
                 left = max(deadline - time.monotonic(), 0.0)
+                after = len(stages) - i - 1
+                share = left - min(_ENRICH_STAGE_RESERVE_S * after, left * after / (after + 1))
                 try:
                     resolution = await runtime.resolve_remote(
-                        policy, batch, ctx, rules=rules, budget_s=left / (len(stages) - i)
+                        policy, batch, ctx, rules=rules, budget_s=share
                     )
                 except Exception:  # noqa: BLE001 — fail-open, mas o evento diz isso
                     logger.warning(

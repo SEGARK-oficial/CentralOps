@@ -459,8 +459,9 @@ async def test_dois_processos_fazem_uma_consulta_e_o_segundo_espera(redis, monke
     um = asyncio.ensure_future(_resolve(a, politica, _lote("x"), budget_s=FOLGA_S))
     await asyncio.wait_for(p.chamado.wait(), FOLGA_S)
     dois = asyncio.ensure_future(_resolve(b, politica, _lote("x"), budget_s=FOLGA_S))
-    while not redis.leituras >= 3:  # leitura de A, leitura de B e a primeira volta de espera
-        await asyncio.sleep(0.001)
+    async with asyncio.timeout(FOLGA_S):
+        while redis.leituras < 3:  # a de A, a de B e a primeira volta de espera
+            await asyncio.sleep(0.001)
     p.solta("x")
     for res in await asyncio.gather(um, dois):
         assert res.get("r", "x") == (True, {"v": "x"})
@@ -647,6 +648,27 @@ async def test_primeira_etapa_lenta_nao_impede_a_segunda_de_consultar(redis, mon
     await _flush(shared, politica, _lote("x"))
     assert ATUAL[B].chamadas == [["x"]]
     await shared.aclose()
+
+
+async def test_primeira_etapa_fica_com_quase_todo_o_prazo():
+    """Dividir por igual faria um provedor que responde em 60% do prazo nunca servir."""
+    prazos = []
+
+    class _Runtime:
+        remote_batch_budget_s = 0.3
+
+        async def resolve_remote(self, policy, batch, ctx, *, rules, budget_s):
+            prazos.append(budget_s)
+            return rt_mod.FailedResolution()
+
+    politica = compile_policy([
+        _regra("um", A, tags=["t"]),
+        _regra("dois", B, when={"has_tag": "t"}, tags=["u"]),
+        _regra("tres", A, when={"has_tag": "u"}),
+    ])
+    await _enrich_remote_batch(_Runtime(), politica, _lote("x"), 1, None, apply, ApplyStats())
+    assert len(prazos) == 3
+    assert 0.18 < prazos[0] <= 0.2 and prazos[0] < prazos[1] < prazos[2] <= 0.3
 
 
 # ── evento degradado ─────────────────────────────────────────────────────────
