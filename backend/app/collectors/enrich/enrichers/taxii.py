@@ -32,12 +32,14 @@ import asyncio
 import base64
 import logging
 from typing import Any, Dict, Literal, Mapping, Optional
+from urllib.parse import quote
 
-import aiohttp
 from pydantic import BaseModel, Field, field_validator
 
 from ..contract import EnrichContext, EnricherCapabilities, EnricherRegistration
+from ..http_client import client_session
 from ..registry import register
+from ..remote import resolve_api_key
 from ..runtime import ExpiringLookupTable, DictLookupTable
 from ..stix import parse_indicator
 
@@ -162,17 +164,16 @@ class TaxiiEnricher:
         explícitos evitam. Quem sabe qual api-root quer é o operador.
         """
         base = self._cfg.url.rstrip("/")
-        return f"{base}{self._cfg.api_root}collections/{self._cfg.collection}/objects/"
+        collection = quote(self._cfg.collection, safe="")
+        return f"{base}{self._cfg.api_root}collections/{collection}/objects/"
 
     async def load(self, ctx: EnrichContext) -> DictLookupTable:
-        secret = await _resolve_secret(ctx)
+        secret = await resolve_api_key(ctx)
         headers = {"Accept": _MEDIA_TYPE, **self._auth_header(secret)}
         rows: Dict[str, Dict[str, Any]] = {}
         stats: Dict[str, int] = {}
         endpoint = self._objects_url()
 
-        timeout = aiohttp.ClientTimeout(total=self._cfg.timeout_s)
-        connector = aiohttp.TCPConnector(ssl=None if self._cfg.verify_tls else False)
         # `match[type]=indicator` filtra NO SERVIDOR. Sem isso a coleção inteira
         # (malware, campaigns, relationships) viria pela rede para ser descartada
         # aqui, e o custo é do cliente E do servidor do feed.
@@ -182,7 +183,9 @@ class TaxiiEnricher:
         }
         truncated = False
 
-        async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+        async with client_session(
+            timeout_s=self._cfg.timeout_s, verify_tls=self._cfg.verify_tls
+        ) as session:
             for page in range(self._cfg.max_pages):
                 async with session.get(endpoint, headers=headers, params=params) as resp:
                     if resp.status in (401, 403):
@@ -199,7 +202,11 @@ class TaxiiEnricher:
                     resp.raise_for_status()
                     body = await resp.json(content_type=None)
 
-                objects = (body or {}).get("objects") or []
+                # Coleção vazia é ``{}``. Corpo vazio é um proxy no caminho, e aceitá-lo
+                # trocaria a tabela boa por uma sem nada.
+                if not isinstance(body, Mapping):
+                    raise ValueError("o servidor TAXII respondeu sem um objeto JSON")
+                objects = body.get("objects") or []
                 for obj in objects:
                     if not isinstance(obj, Mapping):
                         continue
@@ -211,9 +218,9 @@ class TaxiiEnricher:
                         key, value = parsed
                         rows[key] = value
 
-                if not (body or {}).get("more"):
+                if not body.get("more"):
                     break
-                cursor = (body or {}).get("next")
+                cursor = body.get("next")
                 if not cursor:
                     # `more: true` sem `next` é servidor fora do padrão. Parar é
                     # o certo: continuar pediria a mesma página para sempre.
@@ -240,27 +247,10 @@ class TaxiiEnricher:
                 len(rows), dict(sorted(stats.items())),
                 extra={"event": "enrich.taxii.loaded", "skipped": stats},
             )
-        return ExpiringLookupTable(rows, enricher="taxii", load_stats=stats)
-
-
-async def _resolve_secret(ctx: EnrichContext) -> Optional[str]:
-    """Resolve a credencial no cofre. 1×/carga, JAMAIS por evento.
-
-    A referência vem SÓ do servidor (``ctx.secret_ref``, preenchido a partir da
-    ``EnrichmentSource`` escopada à org). Config não carrega segredo: como o
-    cofre decifra qualquer ciphertext sem olhar organização, aceitar a referência
-    pela config deixaria um admin usar a credencial de outra org.
-    """
-    ref = ctx.secret_ref
-    if not ref:
-        return None
-    try:
-        from ....core import secrets as secrets_mod
-
-        backend = secrets_mod.get_default_backend()
-        return await asyncio.to_thread(backend.decrypt, ref)
-    except Exception as exc:  # noqa: BLE001
-        raise PermissionError(f"não foi possível resolver o segredo: {exc}") from exc
+        # Em thread: indexar centenas de milhares de linhas pararia o laço de todos.
+        return await asyncio.to_thread(
+            ExpiringLookupTable, rows, enricher="taxii", load_stats=stats
+        )
 
 
 register(

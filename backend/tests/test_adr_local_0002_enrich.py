@@ -683,6 +683,26 @@ def test_radix_default_route_and_ipv6_are_separate_trees():
     assert tree.search("2001:dead::1") is None
 
 
+@pytest.mark.parametrize("escrito", ["::ffff:10.0.5.7", "::FFFF:10.0.5.7", "0:0:0:0:0:ffff:a00:507"])
+def test_ipv4_escrito_como_ipv6_casa_com_a_tabela_ipv4(escrito):
+    """Firewall e proxy de pilha dupla registram assim o mesmo host."""
+    from backend.app.collectors.enrich.radix import RadixTree
+
+    arvore, _ = RadixTree.from_rows({"10.0.5.0/24": {"site": "filial-sp"}})
+
+    class _Cidr:
+        lookup = staticmethod(arvore.search)
+
+    exata = DictLookupTable({"10.0.5.7": {"dono": "ti"}})
+    literal = DictLookupTable({escrito: {"dono": "literal"}, "10.0.5.7": {"dono": "ti"}})
+    res = TableResolution({"cidr": _Cidr(), "exata": exata, "literal": literal})
+    assert res.get("cidr", escrito) == (True, {"site": "filial-sp"})
+    assert res.get("exata", escrito) == (True, {"dono": "ti"})
+    assert res.get("literal", escrito) == (True, {"dono": "literal"}), "a linha escrita assim vence"
+    assert res.get("exata", "host:ffff:x") == (True, None)
+    assert res.get("exata", "2001:db8::ffff:1") == (True, None)
+
+
 def test_radix_counts_invalid_rows_instead_of_rejecting_the_file():
     """Três erros de digitação não podem derrubar 49.997 linhas boas."""
     from backend.app.collectors.enrich.radix import RadixTree

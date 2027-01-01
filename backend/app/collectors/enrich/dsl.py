@@ -23,8 +23,13 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from ..normalize.dotpath import compile_source
-from ..normalize.predicates import CompiledPredicate, compile_predicate
+from ..normalize.predicates import (
+    CompiledPredicate,
+    collect_predicate_source_strs,
+    compile_predicate,
+)
 from .contract import KEY_KINDS, EnrichmentConfigError
+from .expressions import check_expression
 from . import registry
 
 #: Raiz ÚNICA de escrita. Ver ADR §3.1: escrever em ``normalized.*`` faria
@@ -86,6 +91,9 @@ ON_ERROR = frozenset({"skip", "tag"})
 #: Normalizações aplicáveis à chave ANTES do lookup. Fechado: uma normalização
 #: desconhecida faria a chave não bater com a tabela — miss silencioso de 100%.
 KEY_NORMALIZERS = frozenset({"lower", "upper", "strip", "defang", "strip_port"})
+
+#: Tags que o aplicador escreve por conta própria, em qualquer regra.
+RUNTIME_TAGS = frozenset({"enrich_unknown", "enrich_degraded", "enrich_ambiguous"})
 
 #: Teto de regras por política. Não é limite de produto — é o guard contra uma
 #: política patológica multiplicar o custo por evento sem ninguém perceber.
@@ -170,7 +178,11 @@ class CompiledPolicy:
     """
 
     rules: Tuple[CompiledEnrichRule, ...]
+    #: Versão do FORMATO do documento, não da publicação.
     version: int = 1
+    #: Id da versão PUBLICADA (``None`` no dry-run). Entra na chave do cache
+    #: remoto: publicar de novo invalida na hora.
+    version_id: Optional[str] = None
 
     @property
     def has_remote(self) -> bool:
@@ -185,6 +197,33 @@ class CompiledPolicy:
 
     def remote_rules(self) -> Tuple[CompiledEnrichRule, ...]:
         return tuple(r for r in self.rules if r.mode == "remote")
+
+    def remote_stages(self) -> Tuple[Tuple[CompiledEnrichRule, ...], ...]:
+        """Regras remotas em etapas, na ordem da política.
+
+        Uma regra que lê o que outra remota escreve (tag ou campo) só pode ser
+        consultada depois de a outra ter sido APLICADA: o ``when`` decide o que sai
+        para o provedor. As independentes ficam na mesma etapa e correm juntas."""
+        stages: list[list[CompiledEnrichRule]] = []
+        for rule in self.remote_rules():
+            if not stages or any(_reads_output_of(rule, r) for r in stages[-1]):
+                stages.append([])
+            stages[-1].append(rule)
+        return tuple(tuple(stage) for stage in stages)
+
+
+def _reads_output_of(rule: CompiledEnrichRule, earlier: CompiledEnrichRule) -> bool:
+    when = rule.when
+    tags = set(when.has_tags + when.lacks_tags) if when is not None else set()
+    if tags & ({*earlier.tags, *(f"{t}_unknown" for t in earlier.tags)} | RUNTIME_TAGS):
+        return True
+    sources = [rule.key_source_str]
+    predicate = when.predicate if when is not None else None
+    while predicate is not None:
+        sources.append(predicate.source_str or "")
+        predicate = predicate.child
+    # ``enrichment`` cobre os campos e ``enrichment_tags`` lida como lista.
+    return any("enrichment" in source for source in sources)
 
 
 #: Discriminadores aceitos em ``when``. Os 4 primeiros são delegados a
@@ -239,7 +278,10 @@ def _compile_when(raw: Any, where: str) -> Optional[CompiledWhen]:
     if kind == "lacks_tag":
         return CompiledWhen(lacks_tags=_as_tag_tuple(raw["lacks_tag"], f"{where}.when.lacks_tag"))
     try:
-        return CompiledWhen(predicate=compile_predicate(raw))
+        predicate = compile_predicate(raw)
+        for source in collect_predicate_source_strs(predicate):
+            check_expression(source)
+        return CompiledWhen(predicate=predicate)
     except EnrichmentConfigError:
         raise
     except Exception as exc:  # noqa: BLE001 — MappingDefinitionError e afins
@@ -308,10 +350,11 @@ def _compile_key(raw: Any, enricher_name: str, where: str) -> Tuple[Any, str, st
     if not isinstance(source_raw, str) or not source_raw.strip():
         raise EnrichmentConfigError(f"{where}.key: 'source' deve ser string não-vazia")
     try:
+        check_expression(source_raw.strip())
         resolver = compile_source(source_raw.strip())
     except Exception as exc:  # noqa: BLE001 — jmespath levanta tipos variados
         raise EnrichmentConfigError(
-            f"{where}.key.source: expressão inválida {source_raw!r}: {exc}"
+            f"{where}.key.source: expressão inválida {source_raw[:200]!r}: {exc}"
         ) from exc
 
     kind = raw.get("kind")
@@ -439,6 +482,10 @@ def _compile_rule(raw: Any, index: int, seen_ids: set) -> CompiledEnrichRule:
             "rodar em mode='local' — o aplicador por evento é puro por contrato "
             "(guard de CI). Use mode='remote'."
         )
+
+    # Declarar 'remote' num enricher local era aceito e a regra nunca respondia: ele
+    # não tem consulta por chave, só carga de tabela. Quem manda é o enricher.
+    mode = reg.caps.mode
 
     def _opt_int(field_name: str) -> Optional[int]:
         v = raw.get(field_name)

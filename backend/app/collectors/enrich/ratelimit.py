@@ -120,7 +120,7 @@ def buckets_for(
 ) -> QuotaBuckets:
     """Bucket por identidade, criado na primeira vez e reaproveitado depois.
 
-    A identidade é um DIGEST da credencial (nunca a credencial), para que dois
+    A identidade deriva da credencial (nunca é a credencial), para que duas
     fontes com a mesma chave partilhem a cota — que é o que o provedor faz.
     Mudar os limites da fonte cria um bucket novo (a identidade inclui os
     números), em vez de reconfigurar um que já tem saldo.

@@ -136,7 +136,7 @@ class OTXEnricher:
         async def fetch(session: aiohttp.ClientSession, key: str) -> Optional[Mapping[str, Any]]:
             url = f"{_API_BASE}/{_type_for(cfg.key_kind, key)}/{quote(key, safe='')}/general"
             async with session.get(url) as resp:
-                body = await read_json(resp, name="otx", key=key)
+                body = await read_json(resp, name="otx")
             if not isinstance(body, Mapping):
                 return None
             return flatten(body, max_pulses=cfg.max_pulses)
@@ -145,12 +145,14 @@ class OTXEnricher:
             name="otx", keys=keys, cfg=cfg, quota_identity=api_key,
             headers={"X-OTX-API-KEY": api_key, "Accept": "application/json"},
             fetch=fetch, only_public_ips=(cfg.key_kind == "ip"),
+            on_result=ctx.on_result,
         )
 
 
 register(
     EnricherRegistration(
         name="otx",
+        only_public_ips=True,
         factory=lambda cfg: OTXEnricher(cfg),
         caps=_CAPS,
         config_schema=OTXConfig,

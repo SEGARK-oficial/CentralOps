@@ -76,3 +76,7 @@ backend/data/
 # gate. The tests do not ship to the final image — that stage removes
 # them after the suite passes (and is itself discarded from the final
 # image graph).
+
+# Bases GeoIP de quem opera: a licença não permite distribuí-las.
+*.mmdb
+compose/geoip/

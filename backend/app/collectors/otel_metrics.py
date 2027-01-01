@@ -200,7 +200,8 @@ _SPEC: Dict[str, Dict[str, Any]] = {
     "collector_bytes_added_total": {"kind": "counter", "unit": "By", "labels": ("destination_id", "reason")},
     # Eventos que passaram pelo aplicador e receberam ao menos um campo.
     "collector_enrich_events_total": {"kind": "counter", "unit": "1", "labels": ("org_id", "rule_id")},
-    # Desfecho por regra. ``outcome`` ∈ {hit, miss, skipped, error, degraded}.
+    # Desfecho por enricher. ``outcome`` ∈ {hit, miss, skipped, error, degraded}:
+    # ``degraded`` é o evento que seguiu SEM resposta (prazo, cota, fonte fora do ar).
     # É a série que responde "meu enriquecimento está funcionando?" — um
     # miss_rate de 100% é indistinguível de "regra nunca avaliada" sem ela.
     "collector_enrich_lookups_total": {"kind": "counter", "unit": "1", "labels": ("enricher", "outcome")},
@@ -214,9 +215,11 @@ _SPEC: Dict[str, Dict[str, Any]] = {
         "kind": "histogram", "unit": "s", "labels": ("enricher",),
         "buckets": (0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5),
     },
-    # Erros com causa. ``reason`` ∈ {timeout, http, auth, rate_limit, budget,
-    # circuit_open, parse}. ``budget`` é o desabilitador de runtime que protege
-    # o laço de um enricher "local" que mentiu sobre não fazer I/O.
+    # Consultas e cargas sem resposta, pela causa. Lista fechada (``enrich/errors.py``
+    # e o runtime): auth, budget_exhausted, busy, config, http, loading, parse,
+    # rate_limit, table_too_big, timeout, unanswered, unknown. ``quota`` e ``capped``
+    # são o que ficou de fora pelo limite configurado na própria fonte, sem consulta;
+    # ``breaker_open``, o que nem saiu porque a fonte está em quarentena.
     "collector_enrich_errors_total": {"kind": "counter", "unit": "1", "labels": ("enricher", "reason")},
     # Bytes residentes das tabelas carregadas, por enricher. É a métrica que o
     # HPA NÃO enxerga (escala só por CPU) — logo é a única forma de ver a
@@ -228,9 +231,18 @@ _SPEC: Dict[str, Dict[str, Any]] = {
     # É o "ciclo de vida" do STIX (W4.5): sem isto, um feed com 80% de intel
     # vencida parece um feed de 20% do tamanho, sem ninguém saber por quê.
     "collector_enrich_indicators_skipped_total": {"kind": "counter", "unit": "1", "labels": ("enricher", "reason")},
-    # Ciclos em que o orçamento de enriquecimento remoto não coube e o estágio
-    # foi desligado para o ciclo INTEIRO (gate binário — nunca parcial).
+    # Lotes em que alguma chave ficou sem resposta dentro do prazo. O evento segue
+    # marcado (``on_error``) e a consulta termina em segundo plano.
     "collector_enrich_budget_exhausted_total": {"kind": "counter", "unit": "1", "labels": ("org_id",)},
+    # Idade da tabela de FEED em uso, medida a cada lote. Cresce quando a renovação
+    # falha: o evento segue enriquecido, com inteligência cada vez mais velha.
+    "collector_enrich_table_age_seconds": {"kind": "gauge", "unit": "s", "labels": ("enricher", "org_id")},
+    # Falhas do Redis de enriquecimento. ``op`` ∈ {read, write, lock}. Sem ele cada
+    # worker repaga a consulta, e o disjuntor por fonte deixa de ser compartilhado.
+    "collector_enrich_l2_errors_total": {"kind": "counter", "unit": "1", "labels": ("op",)},
+    # Consultas que terminaram DEPOIS do prazo do lote que as abriu. ``outcome`` ∈
+    # {ok, error, timeout}. Muito ``ok`` aqui = o prazo do lote está curto demais.
+    "collector_enrich_late_total": {"kind": "counter", "unit": "1", "labels": ("enricher", "outcome")},
     # eventos SUPRIMIDOS por assinatura (rate-limit por rota). A 1ª
     # ocorrência da janela passa (preservando detecção); as repetições são suprimidas.
     "collector_suppressed_total": {"kind": "counter", "unit": "1", "labels": ("route_id",)},

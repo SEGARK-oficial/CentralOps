@@ -105,6 +105,14 @@ class _FakeRedis:
     async def delete(self, key):
         self.data.pop(key, None)
 
+    async def eval(self, script, numkeys, *args):
+        """O único script usado: apaga a trava se ainda for deste dono."""
+        owner = args[numkeys]
+        minhas = [k for k in args[:numkeys] if self.data.get(k) == owner]
+        for k in minhas:
+            del self.data[k]
+        return len(minhas)
+
     def pipeline(self):
         outer = self
 
@@ -112,14 +120,25 @@ class _FakeRedis:
             def __init__(self):
                 self.ops = []
 
-            def set(self, key, value, ex=None):
-                self.ops.append((key, value))
+            def set(self, key, value, ex=None, nx=False, px=None):
+                self.ops.append(("set", key, value, nx))
+                return self
+
+            def get(self, key):
+                self.ops.append(("get", key, None, False))
                 return self
 
             async def execute(self):
-                for k, v in self.ops:
-                    outer.data[k] = v
-                return [True] * len(self.ops)
+                out = []
+                for op, k, v, nx in self.ops:
+                    if op == "get":
+                        out.append(outer.data.get(k))
+                    elif nx and k in outer.data:
+                        out.append(None)
+                    else:
+                        outer.data[k] = v
+                        out.append(True)
+                return out
 
         return _P()
 
@@ -206,49 +225,67 @@ def test_single_flight_is_per_key_not_per_batch():
     cache = EnrichCache(redis, l1=L1Cache())
 
     async def run():
-        first = await cache.acquire_single_flight("k1")
-        second = await cache.acquire_single_flight("k1")   # mesmo indicador
-        other = await cache.acquire_single_flight("k2")    # indicador diferente
-        await cache.release_single_flight("k1")
-        after_release = await cache.acquire_single_flight("k1")
-        return first, second, other, after_release
+        first, _ = await cache.claim(["k1"])
+        # Lote SOBREPOSTO: o mesmo indicador e um diferente.
+        second, _ = await cache.claim(["k1", "k2"])
+        await cache.release(["k1"])
+        after_release, _ = await cache.claim(["k1"])
+        return first, second, after_release
 
-    first, second, other, after_release = asyncio.run(run())
-    assert first is True
-    assert second is False, "o segundo pedido da MESMA chave não pode resolver"
-    assert other is True, "chave diferente não pode ser bloqueada"
-    assert after_release is True
+    first, second, after_release = asyncio.run(run())
+    assert first == {"k1"}
+    assert second == {"k2"}, "a MESMA chave não pode ser pedida de novo; a outra, sim"
+    assert after_release == {"k1"}
 
 
-def test_wait_for_peer_is_bounded():
-    """A espera é curta: o orçamento do lote inteiro é de 300 ms."""
-    import time
-
+def test_release_leaves_the_lock_of_another_worker():
+    """O dono antigo passou do TTL e outro worker assumiu: soltar a trava dele
+    reabriria a estampida que ela existe para impedir."""
     redis = _FakeRedis()
-    cache = EnrichCache(redis, l1=L1Cache(), singleflight_wait_ms=30)
-    t0 = time.monotonic()
-    state, _ = asyncio.run(cache.wait_for_peer("nunca-preenchida"))
-    elapsed_ms = (time.monotonic() - t0) * 1000
-    assert state is CacheState.UNKNOWN
-    assert elapsed_ms < 300, f"esperou {elapsed_ms:.0f} ms — estouraria o orçamento"
-
-
-def test_wait_for_peer_returns_the_value_the_peer_wrote():
-    redis = _FakeRedis()
-    cache = EnrichCache(redis, l1=L1Cache(), singleflight_wait_ms=200)
+    a = EnrichCache(redis, l1=L1Cache())
+    b = EnrichCache(redis, l1=L1Cache())
 
     async def run():
-        async def peer():
-            await asyncio.sleep(0.02)
-            await cache.put_many({"k": {"score": 7}}, ttl_s=60, negative_ttl_s=30)
+        await a.claim(["k"])
+        redis.data.clear()  # o TTL da trava de A venceu
+        await b.claim(["k"])
+        await a.release(["k"])
+        mine, _ = await a.claim(["k"])
+        return mine
 
-        task = asyncio.create_task(peer())
-        result = await cache.wait_for_peer("k")
-        await task
-        return result
+    assert asyncio.run(run()) == set()
 
-    state, value = asyncio.run(run())
-    assert state is CacheState.HIT and value == {"score": 7}
+
+def test_claim_returns_what_a_peer_wrote_after_our_read():
+    """Entre a leitura do cache e a trava, o par pode ter terminado: refazer a
+    consulta pagaria a cota duas vezes."""
+    redis = _FakeRedis()
+    a = EnrichCache(redis, l1=L1Cache())
+    b = EnrichCache(redis, l1=L1Cache())
+
+    async def run():
+        await b.put_many({"k": {"score": 7}, "m": None}, ttl_s=60, negative_ttl_s=30)
+        return await a.claim(["k", "m", "n"])
+
+    mine, answered = asyncio.run(run())
+    assert mine == {"n"}
+    assert answered == {"k": (CacheState.HIT, {"score": 7}), "m": (CacheState.MISS, None)}
+
+
+def test_poll_peers_tells_answered_from_abandoned():
+    redis = _FakeRedis()
+    a = EnrichCache(redis, l1=L1Cache())
+    b = EnrichCache(redis, l1=L1Cache())
+
+    async def run():
+        await b.claim(["pronta", "andando", "abandonada"])
+        await b.put_many({"pronta": {"score": 7}}, ttl_s=60, negative_ttl_s=30)
+        await b.release(["pronta", "abandonada"])
+        return await a.poll_peers(["pronta", "andando", "abandonada"])
+
+    answered, gone = asyncio.run(run())
+    assert answered == {"pronta": (CacheState.HIT, {"score": 7})}
+    assert gone == {"abandonada"}
 
 
 # ── fail-closed ─────────────────────────────────────────────────────────────
@@ -300,4 +337,4 @@ def test_table_lru_and_value_cache_are_distinct_attributes():
 
     rt = EnrichRuntime(max_table_bytes=1, lru_bytes=1)
     assert isinstance(rt._cache, dict), "o LRU de TABELAS precisa continuar existindo"
-    assert rt._kv_cache is None
+    assert rt._shared.cache is None

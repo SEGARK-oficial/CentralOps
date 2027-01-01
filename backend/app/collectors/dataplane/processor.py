@@ -446,6 +446,11 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
             max_stale_seconds=settings.CONFIG_SNAPSHOT_MAX_STALE_SECONDS,
         )
     )
+    # Idem para o enriquecimento: cliente do L2, L1 e consultas no ar valem entre lotes.
+    from ..enrich import shared as enrich_shared
+
+    enrich_state = enrich_shared.SharedState()
+    enrich_shared.ACTIVE.set(enrich_state)
     consumer = AIOKafkaConsumer(
         **_client_kwargs(),
         group_id=settings.KAFKA_PROCESSOR_GROUP,
@@ -524,6 +529,7 @@ async def run_raw_processor(stop_event: Optional[threading.Event] = None) -> Non
         try:
             await consumer.stop()
         finally:
+            await enrich_state.aclose()
             # Por último: a partição já foi devolvida, então um banco lento aqui
             # não segura o novo dono.
             await asyncio.to_thread(daily_counts.COUNTS.flush)

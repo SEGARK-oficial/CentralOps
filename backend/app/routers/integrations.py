@@ -1194,8 +1194,17 @@ def create_integration(
             params={"max": _settings.MAX_INTEGRATIONS_PER_ORG},
         )
 
+    siblings = repo.list_active_siblings(org.id, effective_platform)
+    if key is not None:
+        # Sem trava de linha (SQLite) a gêmea pode gravar entre a busca acima e esta
+        # leitura: é a mesma requisição, não uma fonte repetida.
+        twin = next((s for s in siblings if s.idempotency_key == key), None)
+        if twin is not None:
+            return _replay_idempotent_create(
+                twin, effective_platform, requested_kind, permissions, response
+            )
     _refuse_duplicate_source(
-        repo.list_active_siblings(org.id, effective_platform),
+        siblings,
         integration,
         plat_reg.auth_fields,
         restricted=restricted,

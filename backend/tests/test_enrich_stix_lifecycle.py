@@ -111,7 +111,7 @@ class _Session:
 
 
 def test_taxii_carrega_tabela_expiravel_com_estatisticas(monkeypatch):
-    import backend.app.collectors.enrich.enrichers.taxii as mod
+    import backend.app.collectors.enrich.http_client as mod
 
     body = {"more": False, "objects": [
         {"type": "indicator", "pattern": "[ipv4-addr:value = '1.1.1.1']", "confidence": 90, "valid_until": _iso(3600)},

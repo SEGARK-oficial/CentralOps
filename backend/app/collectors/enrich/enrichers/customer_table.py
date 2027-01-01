@@ -10,7 +10,7 @@ de desligamento.
     Igualdade de chave. Dict — O(1).
 
 ``table_cidr``
-    **Longest-prefix** por radix tree (:mod:`..radix`). Com ``10.0.0.0/16`` → matriz
+    **Longest-prefix** por índice de prefixos (:mod:`..radix`). Com ``10.0.0.0/16`` → matriz
     e ``10.0.5.0/24`` → filial, sondar ``10.0.5.7`` devolve a FILIAL. Nem Vector nem
     Cribl fazem isso nativamente; é o diferencial mais concreto do catálogo.
 
@@ -28,15 +28,19 @@ agosto produz atribuição errada, e é o erro que o Tenzir resolve com *time-tr
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any, Dict, Mapping, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
+from ... import config_snapshot
 from ..contract import EnrichContext, EnricherCapabilities, EnricherRegistration
 from ..radix import RadixTree
 from ..registry import register
+from ..runtime import DictLookupTable
+from ..sizing import measure_table_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -48,13 +52,14 @@ class CustomerTableConfig(BaseModel):
 
 
 class _RadixLookupTable:
-    """:class:`~..contract.LookupTable` sobre a radix tree. Pura."""
+    """:class:`~..contract.LookupTable` sobre o índice de prefixos. Pura."""
 
-    __slots__ = ("_tree", "_invalid")
+    __slots__ = ("_tree", "_invalid", "_bytes")
 
-    def __init__(self, tree: RadixTree, invalid: int) -> None:
+    def __init__(self, tree: RadixTree, invalid: int, approx_bytes: int) -> None:
         self._tree = tree
         self._invalid = invalid
+        self._bytes = approx_bytes
 
     def lookup(self, key: str) -> Optional[Mapping[str, Any]]:
         return self._tree.search(key)
@@ -65,21 +70,22 @@ class _RadixLookupTable:
 
     @property
     def approx_bytes(self) -> int:
-        return self._tree.approx_bytes
+        return self._bytes
 
     @property
     def invalid_rows(self) -> int:
         return self._invalid
 
 
-def _load_rows(ctx: EnrichContext, table_name: str) -> Dict[str, Any]:
-    """Carrega o conteúdo da versão vigente da tabela da ORG. Síncrono.
+#: Versão vigente de uma tabela que ainda não tinha nenhuma em ``as_of``.
+_BEFORE_FIRST = "antes-da-primeira"
 
-    Chamado 1×/ciclo, fora do laço de eventos (o ``load`` do enricher roda em
-    ``await`` no runtime). Uma tabela ausente devolve ``{}`` e o runtime trata como
-    "regra não respondida" — NÃO como miss, porque a distinção é o que impede um
-    ``miss_rate`` de 100% de parecer problema de dado quando é problema de config.
-    """
+
+def _query_version(ctx: EnrichContext) -> Optional[str]:
+    """Id da versão vigente, ``""`` se a tabela não tem nenhuma, ``None`` se não existe.
+
+    Ausência é valor, não exceção, para o snapshot de configuração guardá-la: uma regra
+    que cita tabela apagada pagaria um SELECT por lote."""
     from ....db import database, models
 
     with database.SessionLocal() as db:
@@ -87,72 +93,94 @@ def _load_rows(ctx: EnrichContext, table_name: str) -> Dict[str, Any]:
             db.query(models.EnrichmentTable)
             .filter(
                 models.EnrichmentTable.organization_id == ctx.organization_id,
-                models.EnrichmentTable.name == table_name,
+                models.EnrichmentTable.name == ctx.table,
             )
             .first()
         )
         if table is None:
-            raise LookupError(
-                f"tabela de enriquecimento {table_name!r} não existe na org "
-                f"{ctx.organization_id}"
-            )
+            return None
+        if ctx.as_of is None:
+            return str(table.current_version_id or "")
 
-        version_id = table.current_version_id
-        if ctx.as_of is not None:
-            # Ponto-no-tempo: a versão vigente NA DATA do evento. ``as_of`` é epoch
-            # em ms (mesma unidade de ``timestamp_t`` do OCSF).
-            from datetime import datetime, timezone
+        # Ponto-no-tempo: a versão vigente NA DATA do evento. ``as_of`` é epoch
+        # em ms (mesma unidade de ``timestamp_t`` do OCSF).
+        from datetime import datetime, timezone
 
-            moment = datetime.fromtimestamp(ctx.as_of / 1000.0, tz=timezone.utc).replace(
-                tzinfo=None
+        moment = datetime.fromtimestamp(ctx.as_of / 1000.0, tz=timezone.utc).replace(
+            tzinfo=None
+        )
+        historical = (
+            db.query(models.EnrichmentTableVersion.id)
+            .filter(
+                models.EnrichmentTableVersion.table_id == table.id,
+                models.EnrichmentTableVersion.created_at <= moment,
             )
-            historical = (
-                db.query(models.EnrichmentTableVersion)
-                .filter(
-                    models.EnrichmentTableVersion.table_id == table.id,
-                    models.EnrichmentTableVersion.created_at <= moment,
-                )
-                .order_by(models.EnrichmentTableVersion.created_at.desc())
-                .first()
-            )
-            if historical is not None:
-                version_id = historical.id
-            else:
-                # Evento anterior à PRIMEIRA versão da tabela. Cair na versão
-                # corrente seria o erro que ``as_of`` existe para evitar; devolver
-                # vazio é a resposta honesta ("não havia inventário nessa data").
-                logger.info(
-                    "enrich: tabela %r não tinha versão em as_of=%s — nada a "
-                    "enriquecer neste evento",
-                    table_name, ctx.as_of,
-                    extra={"event": "enrich.table_before_first_version"},
-                )
-                return {}
+            .order_by(models.EnrichmentTableVersion.created_at.desc())
+            .first()
+        )
+        return str(historical[0]) if historical is not None else _BEFORE_FIRST
 
-        if not version_id:
-            raise LookupError(
-                f"tabela {table_name!r} (org {ctx.organization_id}) não tem versão "
-                "vigente — publique uma versão antes de referenciá-la numa política"
-            )
-        version = (
-            db.query(models.EnrichmentTableVersion)
+
+def current_version(ctx: EnrichContext) -> str:
+    """Versão da tabela citada pela regra, com o prazo do snapshot de configuração.
+
+    Resolve pelo PONTEIRO ``current_version_id``. Levanta se não há o que carregar: o
+    runtime trata como "regra não respondida", NÃO como miss, porque a distinção é o que
+    impede um ``miss_rate`` de 100% de parecer problema de dado quando é de config."""
+    if not ctx.table:
+        raise ValueError("a regra exige o campo 'table' com o nome da tabela")
+    version = config_snapshot.read(
+        "enrichment_table",
+        (ctx.organization_id, ctx.table, ctx.as_of),
+        lambda: _query_version(ctx),
+    )
+    if version is None:
+        raise LookupError(
+            f"tabela de enriquecimento {ctx.table!r} não existe na org {ctx.organization_id}"
+        )
+    if not version:
+        raise LookupError(
+            f"tabela {ctx.table!r} (org {ctx.organization_id}) não tem versão "
+            "vigente — publique uma versão antes de referenciá-la numa política"
+        )
+    return version
+
+
+def _load_rows(ctx: EnrichContext) -> Dict[str, Any]:
+    """Conteúdo da versão vigente da tabela da ORG. Síncrono: chamar em thread."""
+    from ....db import database, models
+
+    version_id = current_version(ctx)
+    if version_id == _BEFORE_FIRST:
+        # Evento anterior à PRIMEIRA versão da tabela. Cair na versão corrente seria o
+        # erro que ``as_of`` existe para evitar; devolver vazio é a resposta honesta
+        # ("não havia inventário nessa data").
+        logger.info(
+            "enrich: tabela %r não tinha versão em as_of=%s — nada a enriquecer neste evento",
+            ctx.table, ctx.as_of,
+            extra={"event": "enrich.table_before_first_version"},
+        )
+        return {}
+    with database.SessionLocal() as db:
+        found = (
+            db.query(models.EnrichmentTableVersion.rows)
             .filter(models.EnrichmentTableVersion.id == version_id)
             .first()
         )
-        if version is None:
+        if found is None:
             raise LookupError(
-                f"tabela {table_name!r}: current_version_id {version_id!r} aponta "
+                f"tabela {ctx.table!r}: current_version_id {version_id!r} aponta "
                 "para uma versão inexistente"
             )
-        raw = version.rows
+        raw = found[0]
 
     try:
         rows = json.loads(raw or "{}")
     except json.JSONDecodeError as exc:
-        raise ValueError(f"tabela {table_name!r}: conteúdo não é JSON válido: {exc}") from exc
+        raise ValueError(f"tabela {ctx.table!r}: conteúdo não é JSON válido: {exc}") from exc
     if not isinstance(rows, dict):
         raise ValueError(
-            f"tabela {table_name!r}: conteúdo deve ser objeto {{chave: {{campo: valor}}}}, "
+            f"tabela {ctx.table!r}: conteúdo deve ser objeto {{chave: {{campo: valor}}}}, "
             f"recebeu {type(rows).__name__}"
         )
     return rows
@@ -195,18 +223,20 @@ class ExactTableEnricher:
     def __init__(self, config: Mapping[str, Any]) -> None:
         CustomerTableConfig(**dict(config or {}))
 
-    async def load(self, ctx: EnrichContext):
-        import asyncio
+    async def load(self, ctx: EnrichContext) -> DictLookupTable:
+        return await asyncio.to_thread(self._build, ctx)
 
-        from ..runtime import DictLookupTable
-
-        if not ctx.table:
-            raise ValueError("table_exact exige o campo 'table' na regra da política")
-        rows = await asyncio.to_thread(_load_rows, ctx, ctx.table)
+    @staticmethod
+    def _build(ctx: EnrichContext) -> DictLookupTable:
+        rows = _load_rows(ctx)
         # Chaves normalizadas em minúsculas no CARREGAMENTO. As duas pontas têm de
         # concordar: a regra declara ``normalize: ["lower"]`` do lado do evento, e
-        # divergir aqui produz miss de 100% sem erro nenhum.
-        return DictLookupTable({str(k).strip().lower(): v for k, v in rows.items()})
+        # divergir aqui produz miss de 100% sem erro nenhum. O tamanho é o das linhas
+        # como publicadas, que foi o que a API mediu ao aceitá-las.
+        return DictLookupTable(
+            {str(k).strip().lower(): v for k, v in rows.items()},
+            approx_bytes=measure_table_bytes(rows, "exact"),
+        )
 
 
 class CidrTableEnricher:
@@ -218,11 +248,11 @@ class CidrTableEnricher:
         CustomerTableConfig(**dict(config or {}))
 
     async def load(self, ctx: EnrichContext) -> _RadixLookupTable:
-        import asyncio
+        return await asyncio.to_thread(self._build, ctx)
 
-        if not ctx.table:
-            raise ValueError("table_cidr exige o campo 'table' na regra da política")
-        rows = await asyncio.to_thread(_load_rows, ctx, ctx.table)
+    @staticmethod
+    def _build(ctx: EnrichContext) -> _RadixLookupTable:
+        rows = _load_rows(ctx)
         tree, invalid = RadixTree.from_rows(rows)
         if invalid:
             # Linha inválida é contada, nunca silenciada: sem este log o operador
@@ -233,7 +263,7 @@ class CidrTableEnricher:
                 ctx.table, invalid, tree.entry_count,
                 extra={"event": "enrich.table_invalid_rows", "table": ctx.table},
             )
-        return _RadixLookupTable(tree, invalid)
+        return _RadixLookupTable(tree, invalid, measure_table_bytes(rows, "cidr"))
 
 
 _COMMON_OUTPUTS = {
@@ -258,6 +288,7 @@ register(
         # Vazio de propósito: os campos são definidos pelo cliente na tabela, então o
         # compilador da DSL não pode validar `from` contra uma lista fechada.
         output_fields={},
+        table_version=current_version,
     )
 )
 
@@ -278,5 +309,6 @@ register(
         tier="beta",
         order=2,
         output_fields={},
+        table_version=current_version,
     )
 )
