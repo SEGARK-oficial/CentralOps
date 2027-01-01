@@ -125,7 +125,7 @@ class VirusTotalEnricher:
     async def resolve(
         self, keys: Sequence[str], ctx: EnrichContext
     ) -> Mapping[str, Optional[Mapping[str, Any]]]:
-        api_key = await _resolve_api_key(ctx)
+        api_key = await resolve_api_key(ctx)
         if not api_key:
             raise ProviderUnauthorized(
                 "VirusTotal sem API key: cadastre a credencial na fonte configurada"
@@ -173,10 +173,6 @@ def flatten(body: Any) -> Optional[Mapping[str, Any]]:
         "tags": attrs.get("tags") or [],
         "source": "virustotal",
     }
-
-
-async def _resolve_api_key(ctx: EnrichContext) -> Optional[str]:
-    return await resolve_api_key(ctx)
 
 
 register(

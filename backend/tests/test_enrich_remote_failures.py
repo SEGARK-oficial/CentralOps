@@ -71,7 +71,7 @@ def _consulta(monkeypatch, provedor: str, responder, chaves, **cfg):
     async def _chave(ctx):
         return "chave-de-teste"
 
-    monkeypatch.setattr(virustotal, "_resolve_api_key", _chave)
+    monkeypatch.setattr(virustotal, "resolve_api_key", _chave)
     for mod in (abuseipdb, otx, greynoise):
         monkeypatch.setattr(mod, "resolve_api_key", _chave)
 

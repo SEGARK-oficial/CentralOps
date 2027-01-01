@@ -155,7 +155,7 @@ def _vt_env(monkeypatch, responder):
     async def _key(ctx):
         return "chave-de-teste"
 
-    monkeypatch.setattr(vt, "_resolve_api_key", _key)
+    monkeypatch.setattr(vt, "resolve_api_key", _key)
     return vt, session
 
 

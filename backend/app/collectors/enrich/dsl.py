@@ -23,8 +23,13 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from ..normalize.dotpath import compile_source
-from ..normalize.predicates import CompiledPredicate, compile_predicate
+from ..normalize.predicates import (
+    CompiledPredicate,
+    collect_predicate_source_strs,
+    compile_predicate,
+)
 from .contract import KEY_KINDS, EnrichmentConfigError
+from .expressions import check_expression
 from . import registry
 
 #: Raiz ÚNICA de escrita. Ver ADR §3.1: escrever em ``normalized.*`` faria
@@ -273,7 +278,10 @@ def _compile_when(raw: Any, where: str) -> Optional[CompiledWhen]:
     if kind == "lacks_tag":
         return CompiledWhen(lacks_tags=_as_tag_tuple(raw["lacks_tag"], f"{where}.when.lacks_tag"))
     try:
-        return CompiledWhen(predicate=compile_predicate(raw))
+        predicate = compile_predicate(raw)
+        for source in collect_predicate_source_strs(predicate):
+            check_expression(source)
+        return CompiledWhen(predicate=predicate)
     except EnrichmentConfigError:
         raise
     except Exception as exc:  # noqa: BLE001 — MappingDefinitionError e afins
@@ -342,10 +350,11 @@ def _compile_key(raw: Any, enricher_name: str, where: str) -> Tuple[Any, str, st
     if not isinstance(source_raw, str) or not source_raw.strip():
         raise EnrichmentConfigError(f"{where}.key: 'source' deve ser string não-vazia")
     try:
+        check_expression(source_raw.strip())
         resolver = compile_source(source_raw.strip())
     except Exception as exc:  # noqa: BLE001 — jmespath levanta tipos variados
         raise EnrichmentConfigError(
-            f"{where}.key.source: expressão inválida {source_raw!r}: {exc}"
+            f"{where}.key.source: expressão inválida {source_raw[:200]!r}: {exc}"
         ) from exc
 
     kind = raw.get("kind")

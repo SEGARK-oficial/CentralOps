@@ -22,23 +22,16 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Hashable, Optional, Set
 
 from .contract import LookupTable
+from .errors import TableError, error_text
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["Served", "TableError", "TableRequest", "TableStore"]
+__all__ = ["Served", "TableRequest", "TableStore"]
 
 #: Teto entre duas tentativas de uma carga que vem falhando.
 _RETRY_MAX_S = 1800.0
 #: Entrada que ninguém pede há tanto tempo sai (fonte removida, organização parada).
 _IDLE_S = 24 * 3600.0
-
-
-class TableError(RuntimeError):
-    """A tabela não está disponível. ``reason`` é de vocabulário fechado."""
-
-    def __init__(self, reason: str, message: str) -> None:
-        super().__init__(message)
-        self.reason = reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,8 +184,9 @@ class TableStore:
                 )
         except Exception as exc:  # noqa: BLE001 — a causa vai para quem pediu a tabela
             logger.warning(
-                "enrich: falha ao carregar a tabela: %s", exc or type(exc).__name__,
-                extra={"event": "enrich.load_failed"}, exc_info=exc,
+                "enrich: falha ao carregar a tabela: %s", error_text(exc),
+                extra={"event": "enrich.load_failed"},
+                exc_info=logger.isEnabledFor(logging.DEBUG),
             )
             # Sem o traceback: ele prenderia na memória as linhas lidas até a falha.
             exc.__cause__ = exc.__context__ = None

@@ -955,6 +955,9 @@ class Settings(BaseSettings):
     ENRICH_TABLE_MAX_STALE_S: float = 24 * 3600.0
     # Prazo de UMA carga de tabela, com todas as páginas de um feed.
     ENRICH_TABLE_LOAD_TIMEOUT_S: float = 300.0
+    # Maior resposta aceita de um provedor ou página de feed, já descomprimida. Uma
+    # carga inteira aceita até oito vezes isto.
+    ENRICH_HTTP_MAX_BYTES: int = 32 * 1024 * 1024
     # Quanto um lote espera pelo enriquecimento REMOTO, tudo somado (banco, L2,
     # provedor). O que chega no prazo enriquece; o evento sem resposta segue marcado
     # (``on_error``) e a consulta termina em segundo plano, para os próximos.

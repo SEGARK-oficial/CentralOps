@@ -34,8 +34,9 @@ from pydantic import BaseModel, Field
 
 from ...core.network_guard import is_public_address
 from .contract import NOT_APPLICABLE, BulkResult, EnrichContext
+from .errors import error_reason
+from .http_client import client_session
 from .ratelimit import buckets_for
-from .tables import TableError
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,10 @@ class ProviderUnauthorized(PermissionError):
     """401/403: a credencial. O nome carrega ``Unauthorized`` de propósito —
     ``_error_reason`` classifica pelo nome da classe e ``PermissionError`` puro
     cairia em ``unknown``."""
+
+
+class SecretUnavailable(PermissionError):
+    """O cofre não abriu a credencial da fonte (``auth`` na métrica)."""
 
 
 class RemoteBatchConfig(BaseModel):
@@ -79,45 +84,26 @@ def is_public_ip(value: str) -> bool:
     return is_public_address(str(value).strip())
 
 
-def error_reason(exc: BaseException) -> str:
-    """Classifica a exceção numa causa de cardinalidade FECHADA.
-
-    String livre virando label de métrica é explosão de cardinalidade no OTLP, que
-    não tem TTL — o mesmo raciocínio de ``SAVING_REASONS``.
-    """
-    if isinstance(exc, TableError):
-        return exc.reason
-    name = type(exc).__name__.lower()
-    if isinstance(exc, TimeoutError) or "timeout" in name:
-        return "timeout"
-    if isinstance(exc, PermissionError) or "auth" in name or "forbidden" in name:
-        return "auth"
-    if "ratelimit" in name or "toomany" in name or "quota" in name:
-        return "rate_limit"
-    # Tipo EXATO: ``KeyError``/``IndexError`` também são ``LookupError``, e ali o
-    # problema é a resposta, não o cadastro.
-    if type(exc) in (LookupError, FileNotFoundError):
-        return "config"
-    if any(t in name for t in ("json", "decode", "parse", "value", "database")):
-        return "parse"
-    if isinstance(exc, (aiohttp.ClientError, OSError)) or any(
-        t in name for t in ("http", "connect", "network")
-    ):
-        return "http"
-    return "unknown"
-
-
 async def resolve_api_key(ctx: EnrichContext) -> Optional[str]:
-    """Credencial do cofre, 1×/lote. A referência vem SÓ do servidor
-    (``ctx.secret_ref``, da ``EnrichmentSource`` escopada à org) — nunca da
-    config, que um admin de org escreve."""
+    """Credencial do cofre, 1×/lote ou 1×/carga. A referência vem SÓ do servidor
+    (``ctx.secret_ref``, da ``EnrichmentSource`` escopada à org), nunca da config, que
+    um admin de org escreve: o cofre decifra qualquer texto cifrado sem olhar de quem
+    é, e aceitar a referência pela config deixaria usar a credencial de outra org."""
     ref = ctx.secret_ref
     if not ref:
         return None
-    from ...core import secrets as secrets_mod
+    try:
+        from ...core import secrets as secrets_mod
 
-    backend = secrets_mod.get_default_backend()
-    return await asyncio.to_thread(backend.decrypt, ref)
+        backend = secrets_mod.get_default_backend()
+        return await asyncio.to_thread(backend.decrypt, ref)
+    except Exception as exc:  # noqa: BLE001
+        # Só o tipo: a mensagem do backend pode repetir o texto cifrado, e esta vai
+        # para o log de atividade.
+        raise SecretUnavailable(
+            f"não foi possível abrir a credencial da fonte ({type(exc).__name__}): "
+            "cadastre-a de novo ou confira o cofre"
+        ) from None
 
 
 Fetch = Callable[[aiohttp.ClientSession, str], Awaitable[Optional[Mapping[str, Any]]]]
@@ -193,11 +179,10 @@ async def resolve_bulk(
         return out
 
     sem = asyncio.Semaphore(cfg.concurrency)
-    timeout = aiohttp.ClientTimeout(total=cfg.timeout_s)
     errors: Dict[str, Exception] = {}
     rejected: List[ProviderUnauthorized] = []
 
-    async with aiohttp.ClientSession(timeout=timeout, headers=dict(headers)) as session:
+    async with client_session(timeout_s=cfg.timeout_s, headers=headers) as session:
 
         async def one(key: str) -> None:
             async with sem:

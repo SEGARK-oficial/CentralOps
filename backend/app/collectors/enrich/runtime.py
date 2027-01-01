@@ -49,7 +49,7 @@ from .cache import (
 )
 from .contract import NOT_APPLICABLE, EnrichContext, EnricherRegistration, LookupTable
 from .dsl import CompiledEnrichRule, CompiledPolicy, compile_policy
-from .remote import error_reason
+from .errors import error_reason, error_text
 from .shared import SharedState
 from .sizing import measure_table_bytes
 from .tables import Served, TableRequest
@@ -576,16 +576,16 @@ class _RemoteCall:
             min_cooldown_s=float(retry_after) if retry_after is not None else 0.0,
         )
         logger.warning(
-            "enricher remoto %r falhou: %s", rule.enricher, exc or type(exc).__name__,
+            "enricher remoto %r falhou: %s", rule.enricher, error_text(exc),
             extra={"event": "enrich.remote_failed", "enricher": rule.enricher},
-            exc_info=exc,
+            exc_info=logger.isEnabledFor(logging.DEBUG),
         )
         # É AQUI que 401 de token errado e DNS quebrado ficam visíveis para quem
         # cadastrou a fonte. Sem isto, só no log do worker.
         await _activity(
             self._ctx.organization_id, "remote_batch", ok=False,
             rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
-            reason=reason, detail=f"{type(exc).__name__}: {exc}", keys=len(keys),
+            reason=reason, detail=error_text(exc), keys=len(keys),
             latency_ms=(time.monotonic() - started) * 1000.0,
         )
 
@@ -781,7 +781,7 @@ class EnrichRuntime:
 
         if error is not None and reason is not None:
             _count_error(rule.enricher, reason)
-            detail = f"{type(error).__name__}: {error}"
+            detail = error_text(error)
             if served is not None and served.table is not None:
                 detail = (
                     f"a renovação falhou e a tabela de {served.age_s / 60:.0f} min atrás "
@@ -1000,11 +1000,11 @@ class EnrichRuntime:
             _count_error(rule.enricher, reason)
             logger.warning(
                 "enrich: regra %r sem fonte utilizável neste ciclo: %s",
-                rule.rule_id, exc,
+                rule.rule_id, error_text(exc),
                 extra={"event": "enrich.source_unresolved"},
             )
             answers.fail(rule, keys, reason)
-            await self._note(ctx, rule, reason, keys=len(keys), detail=str(exc))
+            await self._note(ctx, rule, reason, keys=len(keys), detail=error_text(exc))
             return
 
         cache = self._cache_for(ctx)
