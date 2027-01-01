@@ -215,6 +215,8 @@ ENRICH_TABLE_BYTES = _instrument("collector_enrich_table_bytes")
 ENRICH_TABLE_ENTRIES = _instrument("collector_enrich_table_entries")
 ENRICH_INDICATORS_SKIPPED = _instrument("collector_enrich_indicators_skipped_total")
 ENRICH_BUDGET_EXHAUSTED = _instrument("collector_enrich_budget_exhausted_total")
+ENRICH_L2_ERRORS = _instrument("collector_enrich_l2_errors_total")
+ENRICH_LATE = _instrument("collector_enrich_late_total")
 # eventos suprimidos por assinatura (rate-limit por rota).
 SUPPRESSED = _instrument("collector_suppressed_total")
 SHADOW_EVENTS = _instrument("collector_shadow_events_total")

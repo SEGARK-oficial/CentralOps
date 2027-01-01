@@ -228,9 +228,15 @@ _SPEC: Dict[str, Dict[str, Any]] = {
     # É o "ciclo de vida" do STIX (W4.5): sem isto, um feed com 80% de intel
     # vencida parece um feed de 20% do tamanho, sem ninguém saber por quê.
     "collector_enrich_indicators_skipped_total": {"kind": "counter", "unit": "1", "labels": ("enricher", "reason")},
-    # Ciclos em que o orçamento de enriquecimento remoto não coube e o estágio
-    # foi desligado para o ciclo INTEIRO (gate binário — nunca parcial).
+    # Lotes em que alguma chave ficou sem resposta dentro do prazo. O evento segue
+    # marcado (``on_error``) e a consulta termina em segundo plano.
     "collector_enrich_budget_exhausted_total": {"kind": "counter", "unit": "1", "labels": ("org_id",)},
+    # Falhas do Redis de enriquecimento. ``op`` ∈ {read, write, lock}. Sem ele cada
+    # worker repaga a consulta, e o disjuntor por fonte deixa de ser compartilhado.
+    "collector_enrich_l2_errors_total": {"kind": "counter", "unit": "1", "labels": ("op",)},
+    # Consultas que terminaram DEPOIS do prazo do lote que as abriu. ``outcome`` ∈
+    # {ok, error, timeout}. Muito ``ok`` aqui = o prazo do lote está curto demais.
+    "collector_enrich_late_total": {"kind": "counter", "unit": "1", "labels": ("enricher", "outcome")},
     # eventos SUPRIMIDOS por assinatura (rate-limit por rota). A 1ª
     # ocorrência da janela passa (preservando detecção); as repetições são suprimidas.
     "collector_suppressed_total": {"kind": "counter", "unit": "1", "labels": ("route_id",)},

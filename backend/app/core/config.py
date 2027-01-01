@@ -953,13 +953,18 @@ class Settings(BaseSettings):
     # Teto do LRU de tabelas por fork, em BYTES (não em número de entradas: 6
     # tabelas de 10 MB e 6 de 200 MB ocupariam "o mesmo" espaço).
     ENRICH_LRU_BYTES: int = 64 * 1024 * 1024
-    # Orçamento de resolução REMOTA por lote. Estourou ⇒ gate BINÁRIO: o lote
-    # inteiro segue sem enriquecimento remoto, nunca um prefixo arbitrário —
-    # enriquecer os N primeiros produz roteamento não-determinístico, e o dedupe
-    # (pipeline.py:1026, TTL 1 dia) impede reprocessar o restante.
+    # Quanto um lote espera pelo enriquecimento REMOTO, tudo somado (banco, L2,
+    # provedor). O que chega no prazo enriquece; o evento sem resposta segue marcado
+    # (``on_error``) e a consulta termina em segundo plano, para os próximos.
     ENRICH_REMOTE_BATCH_BUDGET_S: float = 0.3
-    # Orçamento de resolução remota por CICLO.
+    # Teto da soma dessa espera num CICLO.
     ENRICH_CYCLE_BUDGET_S: float = 30.0
+    # Prazo da CONSULTA ao provedor, contado à parte do lote. Passar dele é falha do
+    # provedor e conta no disjuntor; passar só do prazo do lote, não.
+    ENRICH_REMOTE_LATE_TIMEOUT_S: float = 30.0
+    # Consultas sem terminar ao mesmo tempo, por processo. No teto, a regra falha na
+    # hora em vez de enfileirar.
+    ENRICH_REMOTE_LATE_MAX_TASKS: int = 32
     # Redis DEDICADO do cache de enriquecimento (L2). VAZIO por default e isso é
     # fail-closed deliberado: sem ele o enriquecimento REMOTO não roda. Cair no
     # REDIS_URL principal colocaria chaves com TTL na instância que roda
@@ -967,6 +972,8 @@ class Settings(BaseSettings):
     # evicção é silenciosa e reaparece como REENTREGA no SIEM. DB lógico não isola
     # memória; a política de eviction é global por instância.
     ENRICH_REDIS_URL: str = ""
+    # Prazo de conexão e de resposta do L2. Curto: é esperado de dentro do lote.
+    ENRICH_REDIS_TIMEOUT_S: float = 0.25
     ENRICH_L1_MAX_ENTRIES: int = 10_000
     # Espera máxima pelo par que detém o single-flight. Curta de propósito: o
     # orçamento do lote inteiro é de 300 ms.

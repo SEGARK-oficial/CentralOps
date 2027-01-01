@@ -87,6 +87,9 @@ ON_ERROR = frozenset({"skip", "tag"})
 #: desconhecida faria a chave não bater com a tabela — miss silencioso de 100%.
 KEY_NORMALIZERS = frozenset({"lower", "upper", "strip", "defang", "strip_port"})
 
+#: Tags que o aplicador escreve por conta própria, em qualquer regra.
+RUNTIME_TAGS = frozenset({"enrich_unknown", "enrich_degraded", "enrich_ambiguous"})
+
 #: Teto de regras por política. Não é limite de produto — é o guard contra uma
 #: política patológica multiplicar o custo por evento sem ninguém perceber.
 MAX_RULES: int = 64
@@ -189,6 +192,33 @@ class CompiledPolicy:
 
     def remote_rules(self) -> Tuple[CompiledEnrichRule, ...]:
         return tuple(r for r in self.rules if r.mode == "remote")
+
+    def remote_stages(self) -> Tuple[Tuple[CompiledEnrichRule, ...], ...]:
+        """Regras remotas em etapas, na ordem da política.
+
+        Uma regra que lê o que outra remota escreve (tag ou campo) só pode ser
+        consultada depois de a outra ter sido APLICADA: o ``when`` decide o que sai
+        para o provedor. As independentes ficam na mesma etapa e correm juntas."""
+        stages: list[list[CompiledEnrichRule]] = []
+        for rule in self.remote_rules():
+            if not stages or any(_reads_output_of(rule, r) for r in stages[-1]):
+                stages.append([])
+            stages[-1].append(rule)
+        return tuple(tuple(stage) for stage in stages)
+
+
+def _reads_output_of(rule: CompiledEnrichRule, earlier: CompiledEnrichRule) -> bool:
+    when = rule.when
+    tags = set(when.has_tags + when.lacks_tags) if when is not None else set()
+    if tags & ({*earlier.tags, *(f"{t}_unknown" for t in earlier.tags)} | RUNTIME_TAGS):
+        return True
+    sources = [rule.key_source_str]
+    predicate = when.predicate if when is not None else None
+    while predicate is not None:
+        sources.append(predicate.source_str or "")
+        predicate = predicate.child
+    # ``enrichment`` cobre os campos e ``enrichment_tags`` lida como lista.
+    return any("enrichment" in source for source in sources)
 
 
 #: Discriminadores aceitos em ``when``. Os 4 primeiros são delegados a
@@ -443,6 +473,10 @@ def _compile_rule(raw: Any, index: int, seen_ids: set) -> CompiledEnrichRule:
             "rodar em mode='local' — o aplicador por evento é puro por contrato "
             "(guard de CI). Use mode='remote'."
         )
+
+    # Declarar 'remote' num enricher local era aceito e a regra nunca respondia: ele
+    # não tem consulta por chave, só carga de tabela. Quem manda é o enricher.
+    mode = reg.caps.mode
 
     def _opt_int(field_name: str) -> Optional[int]:
         v = raw.get(field_name)

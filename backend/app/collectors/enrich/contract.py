@@ -143,6 +143,10 @@ class EnrichContext:
     #: runtime 1×/ciclo, jamais por evento.
     secret_ref: Optional[str] = None
     config: Mapping[str, Any] = field(default_factory=dict)
+    #: ``(chave, linha | None | NOT_APPLICABLE)``: enricher remoto que chama isto a
+    #: cada resposta deixa o lote aproveitar as que chegaram no prazo sem esperar a
+    #: mais lenta. Opcional: o mapa devolvido no fim continua valendo por inteiro.
+    on_result: Optional[Callable[[str, Any], None]] = None
 
 
 @runtime_checkable
@@ -187,6 +191,10 @@ class LocalEnricher(Protocol):
 
     async def load(self, ctx: EnrichContext) -> LookupTable:
         ...
+
+
+#: Para ``on_result``: a chave não se consulta neste provedor. Não é miss nem falha.
+NOT_APPLICABLE: Any = object()
 
 
 class BulkResult(dict):

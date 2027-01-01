@@ -29,19 +29,26 @@ Três decisões que não são detalhe:
 
 3. **Single-flight por CHAVE, nunca por lote.** Travar em ``sha1(chaves_do_lote)``
    não previne stampede nenhum: basta um evento diferir e o hash muda, e os dois
-   lotes batem na origem para as ~199 chaves em comum. E a espera é curta (≤50 ms
-   por default): esperar 3 s por um lock dentro de um orçamento de 300 ms/lote é
-   trocar economia de cota por estouro de orçamento.
+   lotes batem na origem para as ~199 chaves em comum. A trava tem dono e só ele a
+   solta: apagar a alheia reabre a estampida que ela existe para impedir.
+4. **L2 fora do ar não custa um timeout por lote.** O cliente tem prazo curto e, na
+   primeira falha de conexão, o L2 sai de cena por alguns segundos.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import logging
 import time
 from collections import OrderedDict
 from enum import Enum
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence, Set, Tuple
+from uuid import uuid4
+
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 logger = logging.getLogger(__name__)
 
@@ -143,13 +150,30 @@ class L1Cache:
         return len(self._data)
 
 
+#: Falha de transporte: o L2 não está respondendo, e insistir custa um timeout.
+_UNREACHABLE = (RedisConnectionError, RedisTimeoutError, OSError, asyncio.TimeoutError)
+#: Quanto tempo o L2 fica de lado depois de uma falha de transporte.
+_L2_RETRY_S = 5.0
+#: Teto do eco de um valor do L2 no L1: o TTL que resta no L2 não é conhecido.
+_L1_ECHO_TTL_S = 60.0
+
+#: Solta só as travas deste dono. Sem comparar, um worker lento que passou do TTL
+#: apagaria a trava de quem assumiu a chave depois dele.
+_RELEASE_LUA = """
+local n = 0
+for _, k in ipairs(KEYS) do
+  if redis.call('get', k) == ARGV[1] then n = n + redis.call('del', k) end
+end
+return n
+"""
+
+
 class EnrichCache:
     """L1 + L2 com single-flight por chave.
 
-    O cliente Redis é injetado (não criado aqui): o worker abre um cliente por task
-    porque ``redis.asyncio`` amarra futures ao event loop em que o pool nasceu, e
-    reaproveitar entre tasks dispara "Event loop is closed" — o mesmo motivo
-    documentado em ``celery_app.get_worker_redis``.
+    O cliente Redis é injetado (não criado aqui) e pertence ao laço de eventos em
+    que nasceu: quem guarda este objeto entre lotes é ``shared.SharedState``, um por
+    laço.
     """
 
     #: Marcador de MISS no L2. Precisa ser distinguível de um valor real e de
@@ -168,6 +192,43 @@ class EnrichCache:
         self.l1 = l1 or L1Cache()
         self._wait_ms = max(int(singleflight_wait_ms), 0)
         self._lock_ttl_ms = max(int(lock_ttl_ms), 100)
+        self._owner = uuid4().hex
+        self._down_until = 0.0
+
+    @property
+    def l2(self) -> Any:
+        """Cliente do L2, ou ``None`` enquanto ele está de lado por falha."""
+        if self._redis is None or time.monotonic() < self._down_until:
+            return None
+        return self._redis
+
+    @property
+    def peer_wait_s(self) -> float:
+        return self._wait_ms / 1000.0
+
+    def _failed(self, op: str, exc: Exception) -> None:
+        """Conta a falha e, se foi de transporte, tira o L2 de cena por um tempo."""
+        _count_l2_error(op)
+        if isinstance(exc, _UNREACHABLE):
+            self._down_until = time.monotonic() + _L2_RETRY_S
+            logger.warning(
+                "enrich: Redis de enriquecimento não responde (%s) — seguindo sem ele "
+                "por %.0f s: cada worker volta a consultar o provedor por conta própria",
+                type(exc).__name__, _L2_RETRY_S,
+                extra={"event": "enrich.l2_unreachable"},
+            )
+        else:
+            logger.debug("enrich cache: %s falhou", op, exc_info=True)
+
+    def _decode(self, blob: Any) -> Tuple[CacheState, Any]:
+        if blob is None:
+            return CacheState.UNKNOWN, None
+        if blob == self._MISS_SENTINEL:
+            return CacheState.MISS, None
+        try:
+            return CacheState.HIT, json.loads(blob)
+        except Exception:  # noqa: BLE001 — entrada corrompida = tratar como ausente
+            return CacheState.UNKNOWN, None
 
     # ── leitura ─────────────────────────────────────────────────────────────
     async def get_many(
@@ -183,43 +244,46 @@ class EnrichCache:
         states: Dict[str, CacheState] = {}
         pending: list = []
 
-        for k in keys:
-            state, value = self.l1.get(k)
+        def _take(k: str, state: CacheState, value: Any) -> None:
+            states[k] = state
             if state is CacheState.HIT:
                 values[k] = value
-                states[k] = state
-            elif state is CacheState.MISS:
-                states[k] = state
-            else:
+
+        for k in keys:
+            state, value = self.l1.get(k)
+            if state is CacheState.UNKNOWN:
                 pending.append(k)
+            else:
+                _take(k, state, value)
 
-        if not pending or self._redis is None:
+        redis = self.l2
+        if not pending or redis is None:
             return values, states, pending
-
         try:
-            raw = await self._redis.mget(pending)
-        except Exception:  # noqa: BLE001 — L2 fora do ar degrada para a origem
-            logger.debug("enrich cache: MGET falhou; seguindo para a origem", exc_info=True)
+            raw = await redis.mget(pending)
+        except Exception as exc:  # noqa: BLE001 — L2 fora do ar degrada para a origem
+            self._failed("read", exc)
             return values, states, pending
 
         still_missing = []
-        import json as _json
-
         for k, blob in zip(pending, raw or []):
-            if blob is None:
+            state, value = self._decode(blob)
+            if state is CacheState.UNKNOWN:
                 still_missing.append(k)
                 continue
-            if blob == self._MISS_SENTINEL:
-                states[k] = CacheState.MISS
-                continue
-            try:
-                values[k] = _json.loads(blob)
-                states[k] = CacheState.HIT
-            except Exception:  # noqa: BLE001 — entrada corrompida = tratar como ausente
-                still_missing.append(k)
+            _take(k, state, value)
+            self.l1.put(k, state, value, _L1_ECHO_TTL_S)
         return values, states, still_missing
 
     # ── escrita ─────────────────────────────────────────────────────────────
+    def put_local(
+        self, key: str, value: Optional[Mapping[str, Any]], *, ttl_s: int, negative_ttl_s: int
+    ) -> None:
+        if value is None:
+            self.l1.put(key, CacheState.MISS, None, negative_ttl_s)
+        else:
+            self.l1.put(key, CacheState.HIT, value, ttl_s)
+
     async def put_many(
         self,
         resolved: Mapping[str, Optional[Mapping[str, Any]]],
@@ -233,82 +297,110 @@ class EnrichCache:
         resolver (cota estourada, timeout). Gravar isso como MISS transformaria uma
         indisponibilidade momentânea em "indicador limpo" pelas próximas horas.
         """
-        import json as _json
-
         for key, value in resolved.items():
-            if value is None:
-                self.l1.put(key, CacheState.MISS, None, negative_ttl_s)
-            else:
-                self.l1.put(key, CacheState.HIT, value, ttl_s)
+            self.put_local(key, value, ttl_s=ttl_s, negative_ttl_s=negative_ttl_s)
 
-        if self._redis is None:
+        redis = self.l2
+        if redis is None or not resolved:
             return
         try:
-            pipe = self._redis.pipeline()
+            pipe = redis.pipeline()
             for key, value in resolved.items():
                 if value is None:
                     pipe.set(key, self._MISS_SENTINEL, ex=max(int(negative_ttl_s), 1))
                 else:
-                    pipe.set(key, _json.dumps(value, separators=(",", ":")), ex=max(int(ttl_s), 1))
+                    pipe.set(key, json.dumps(value, separators=(",", ":")), ex=max(int(ttl_s), 1))
             await pipe.execute()
-        except Exception:  # noqa: BLE001 — cache é best-effort
-            logger.debug("enrich cache: escrita no L2 falhou", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 — cache é best-effort
+            self._failed("write", exc)
 
     # ── single-flight ───────────────────────────────────────────────────────
-    async def acquire_single_flight(self, key: str) -> bool:
-        """``True`` se ESTE processo deve resolver a chave.
+    async def claim(
+        self, keys: Sequence[str]
+    ) -> Tuple[Set[str], Dict[str, Tuple[CacheState, Any]]]:
+        """``(minhas, já respondidas)``; o que sobra está com outro worker.
 
-        ``False`` significa que outro já está resolvendo; o chamador deve reler o L2
-        (a espera curta acontece em :meth:`wait_for_peer`). Lock POR CHAVE — travar
-        por lote não previne stampede algum.
-        """
-        if self._redis is None:
-            return True
+        Trava POR CHAVE — travar por lote não previne stampede algum. Relê o valor na
+        mesma ida: quem o gravou entre a nossa leitura e a trava já pagou a consulta.
+        Sem L2, todas são minhas: perder o enriquecimento é pior que uma chamada
+        duplicada."""
+        redis = self.l2
+        if redis is None or not keys:
+            return set(keys), {}
         try:
-            got = await self._redis.set(
-                f"{key}:lock", "1", nx=True, px=self._lock_ttl_ms
-            )
-            return bool(got)
-        except Exception:  # noqa: BLE001 — sem lock, resolve mesmo assim
-            return True
+            pipe = redis.pipeline()
+            for key in keys:
+                pipe.set(f"{key}:lock", self._owner, nx=True, px=self._lock_ttl_ms)
+                pipe.get(key)
+            raw = await pipe.execute()
+        except Exception as exc:  # noqa: BLE001 — sem trava, resolve mesmo assim
+            self._failed("lock", exc)
+            return set(keys), {}
+        mine: Set[str] = set()
+        answered: Dict[str, Tuple[CacheState, Any]] = {}
+        for key, got, blob in zip(keys, raw[::2], raw[1::2]):
+            state, value = self._decode(blob)
+            if state is not CacheState.UNKNOWN:
+                answered[key] = (state, value)
+                self.l1.put(key, state, value, _L1_ECHO_TTL_S)
+            elif got:
+                mine.add(key)
+        return mine, answered
 
-    async def release_single_flight(self, key: str) -> None:
-        if self._redis is None:
+    async def release(self, keys: Sequence[str]) -> None:
+        """Solta as travas que ainda são deste worker. As alheias ficam."""
+        redis = self.l2
+        if redis is None or not keys:
             return
         try:
-            await self._redis.delete(f"{key}:lock")
-        except Exception:  # noqa: BLE001
-            pass
+            await redis.eval(_RELEASE_LUA, len(keys), *(f"{k}:lock" for k in keys), self._owner)
+        except Exception as exc:  # noqa: BLE001 — o TTL da trava cobre
+            self._failed("lock", exc)
 
-    async def wait_for_peer(self, key: str) -> Tuple[CacheState, Any]:
-        """Espera CURTA pelo resultado de quem tem o lock.
+    async def poll_peers(
+        self, keys: Sequence[str]
+    ) -> Tuple[Dict[str, Tuple[CacheState, Any]], Set[str]]:
+        """``(respondidas, abandonadas)`` entre as chaves que outro worker travou.
 
-        Teto de ``singleflight_wait_ms`` (50 ms default) porque o orçamento do lote
-        inteiro é de 300 ms: esperar mais trocaria economia de cota por estouro de
-        orçamento, que é pior — o orçamento estourado desliga o enriquecimento do
-        ciclo INTEIRO (gate binário).
-        """
-        if self._redis is None or self._wait_ms <= 0:
-            return CacheState.UNKNOWN, None
-        import asyncio
-        import json as _json
+        Abandonada: a trava sumiu e não há valor. O dono falhou ou caiu, e esperar
+        mais não traz nada."""
+        redis = self.l2
+        if redis is None:
+            return {}, set(keys)
+        try:
+            raw = await redis.mget([*keys, *(f"{k}:lock" for k in keys)])
+        except Exception as exc:  # noqa: BLE001
+            self._failed("read", exc)
+            return {}, set(keys)
+        blobs, locks = raw[: len(keys)], raw[len(keys):]
+        answered: Dict[str, Tuple[CacheState, Any]] = {}
+        gone: Set[str] = set()
+        for key, blob, lock in zip(keys, blobs, locks):
+            state, value = self._decode(blob)
+            if state is not CacheState.UNKNOWN:
+                answered[key] = (state, value)
+                self.l1.put(key, state, value, _L1_ECHO_TTL_S)
+            elif lock is None:
+                gone.add(key)
+        return answered, gone
 
-        deadline = time.monotonic() + (self._wait_ms / 1000.0)
-        while time.monotonic() < deadline:
-            await asyncio.sleep(0.005)
-            try:
-                blob = await self._redis.get(key)
-            except Exception:  # noqa: BLE001
-                return CacheState.UNKNOWN, None
-            if blob is None:
-                continue
-            if blob == self._MISS_SENTINEL:
-                return CacheState.MISS, None
-            try:
-                return CacheState.HIT, _json.loads(blob)
-            except Exception:  # noqa: BLE001
-                return CacheState.UNKNOWN, None
-        return CacheState.UNKNOWN, None
+    async def aclose(self) -> None:
+        close = getattr(self._redis, "aclose", None)
+        if close is None:
+            return
+        try:
+            await close()
+        except Exception:  # noqa: BLE001 — melhor esforço, nunca fatal
+            logger.debug("enrich cache: falha ao fechar o cliente do L2", exc_info=True)
+
+
+def _count_l2_error(op: str) -> None:
+    try:
+        from .. import metrics
+
+        metrics.ENRICH_L2_ERRORS.labels(op=op).inc()
+    except Exception:  # noqa: BLE001 — métrica nunca quebra a coleta
+        logger.debug("enrich: falha ao emitir ENRICH_L2_ERRORS", exc_info=True)
 
 
 def build_redis_client(url: Optional[str]) -> Optional[Any]:
@@ -323,8 +415,21 @@ def build_redis_client(url: Optional[str]) -> Optional[Any]:
         return None
     try:
         import redis.asyncio as redis_async
+        from redis.asyncio.retry import Retry
+        from redis.backoff import NoBackoff
 
-        return redis_async.from_url(url, decode_responses=True)
+        from ...core.config import settings
+
+        # Sem retentativa interna: a padrão da biblioteca soma segundos de espera a
+        # um lote que tem 300 ms. Quem decide tentar de novo é o lote seguinte.
+        timeout = max(float(settings.ENRICH_REDIS_TIMEOUT_S), 0.01)
+        return redis_async.from_url(
+            url,
+            decode_responses=True,
+            socket_connect_timeout=timeout,
+            socket_timeout=timeout,
+            retry=Retry(NoBackoff(), 0),
+        )
     except Exception:  # noqa: BLE001
         logger.warning(
             "enrich: não foi possível criar o cliente do Redis de enriquecimento — "

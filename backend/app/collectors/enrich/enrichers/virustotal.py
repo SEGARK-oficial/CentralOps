@@ -143,6 +143,7 @@ class VirusTotalEnricher:
             name="virustotal", keys=keys, cfg=self._cfg, quota_identity=api_key,
             headers={"x-apikey": api_key, "Accept": "application/json"},
             fetch=fetch, only_public_ips=self._cfg.key_kind == "ip",
+            on_result=ctx.on_result,
         )
 
 

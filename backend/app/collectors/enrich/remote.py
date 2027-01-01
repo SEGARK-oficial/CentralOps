@@ -33,7 +33,7 @@ import aiohttp
 from pydantic import BaseModel, Field
 
 from ...core.network_guard import is_public_address
-from .contract import BulkResult, EnrichContext
+from .contract import NOT_APPLICABLE, BulkResult, EnrichContext
 from .ratelimit import buckets_for
 
 logger = logging.getLogger(__name__)
@@ -129,6 +129,7 @@ async def resolve_bulk(
     headers: Mapping[str, str],
     fetch: Fetch,
     only_public_ips: bool = False,
+    on_result: Optional[Callable[[str, Any], None]] = None,
 ) -> BulkResult:
     """Resolve ``keys`` com cota, teto por lote, concorrência limitada e a
     semântica de 429 descrita no módulo. ``fetch(session, key)`` devolve a linha
@@ -144,6 +145,9 @@ async def resolve_bulk(
                 name, len(skipped_private),
             )
             out.not_applicable.update(skipped_private)
+            if on_result is not None:
+                for key in skipped_private:
+                    on_result(key, NOT_APPLICABLE)
             wanted = [k for k in wanted if k not in out.not_applicable]
     selected = wanted[: cfg.max_keys_per_batch]
     if len(wanted) > len(selected):
@@ -206,6 +210,8 @@ async def resolve_bulk(
                             retry_after_s=remaining,
                         )
                     out[key] = await fetch(session, key)
+                    if on_result is not None:
+                        on_result(key, out[key])
                     return
                 except RemoteQuotaExceeded as exc:
                     quota.block_for(exc.retry_after_s)

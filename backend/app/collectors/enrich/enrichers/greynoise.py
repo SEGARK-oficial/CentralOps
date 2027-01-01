@@ -145,6 +145,7 @@ class GreyNoiseEnricher:
             # estável para o bucket ser compartilhado entre fontes sem chave.
             quota_identity=api_key or "anonymous",
             headers=headers, fetch=fetch, only_public_ips=True,
+            on_result=ctx.on_result,
         )
 
 

@@ -15,7 +15,7 @@ import aiohttp
 import pytest
 
 from backend.app.collectors.enrich import ratelimit, remote
-from backend.app.collectors.enrich.contract import EnrichContext
+from backend.app.collectors.enrich.contract import NOT_APPLICABLE, EnrichContext
 from backend.app.collectors.enrich.enrichers import abuseipdb, greynoise, otx, virustotal
 
 
@@ -149,3 +149,15 @@ def test_dicionario_comum_continua_valendo_como_resposta():
 
     assert BulkResult({"a": None}) == {"a": None}
     assert isinstance(BulkResult(), Dict)
+
+
+@todos
+def test_cada_resposta_e_entregue_ao_lote_na_hora(monkeypatch, provedor):
+    """O lote pode acabar antes do provedor: o que já chegou precisa estar na mão
+    dele, e o IP interno não pode sair degradado por causa da demora dos outros."""
+    _, _vai = _consulta(monkeypatch, provedor, lambda u: _Resp(404), IPS)
+    entregues: List[tuple] = []
+    ctx = EnrichContext(organization_id=1, on_result=lambda k, v: entregues.append((k, v)))
+    asyncio.run(PROVEDORES[provedor]({}).resolve(["10.0.0.1", *IPS], ctx))
+    assert entregues[0] == ("10.0.0.1", NOT_APPLICABLE)
+    assert sorted(entregues[1:]) == [(ip, None) for ip in IPS]

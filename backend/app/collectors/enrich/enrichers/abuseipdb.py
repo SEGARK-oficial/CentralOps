@@ -100,6 +100,7 @@ class AbuseIPDBEnricher:
             name="abuseipdb", keys=keys, cfg=cfg, quota_identity=api_key,
             headers={"Key": api_key, "Accept": "application/json"},
             fetch=fetch, only_public_ips=True,
+            on_result=ctx.on_result,
         )
 
 
