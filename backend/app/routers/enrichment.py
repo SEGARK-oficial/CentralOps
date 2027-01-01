@@ -3334,6 +3334,12 @@ def enrichment_readiness(
             and str(by_name[meta["source"]].enricher) != meta["enricher"]
         }
     )
+    # Publicada antes de a API exigir a fonte, a regra falha em todo ciclo.
+    regras_sem_fonte = [
+        meta["rule_id"]
+        for meta in active_rules
+        if not meta.get("source") and policy_check.needs_source(meta["enricher"])
+    ]
     # Consulta respondida agora há pouco prova mais do que um teste manual.
     attempts = health.read_attempts(org_id) if active_rules else []
     lookups = health.lookup_states(
@@ -3359,7 +3365,7 @@ def enrichment_readiness(
         n for n in cited if n in by_name and not by_name[n].enabled
     )
 
-    if not cited:
+    if not cited and not regras_sem_fonte:
         steps.append(
             ReadinessStep(
                 key="sources",
@@ -3376,8 +3382,15 @@ def enrichment_readiness(
                 ),
             )
         )
-    elif faltando or sem_credencial or desabilitada or outro_provedor:
+    elif regras_sem_fonte or faltando or sem_credencial or desabilitada or outro_provedor:
         problemas = []
+        if regras_sem_fonte:
+            problemas.append(_tr(
+                "regra(s) sem fonte escolhida: {n}",
+                "rule(s) with no source chosen: {n}",
+                "regla(s) sin fuente elegida: {n}",
+                n=", ".join(regras_sem_fonte),
+            ))
         if faltando:
             problemas.append(_tr("não cadastrada(s): {n}", "not registered: {n}", "no registrada(s): {n}", n=", ".join(faltando)))
         if sem_credencial:
@@ -3398,7 +3411,11 @@ def enrichment_readiness(
                 title=_tr("Fontes configuradas", "Configured sources", "Fuentes configuradas"),
                 detail="; ".join(problemas) + ".",
                 blocking=True,
-                action=ReadinessAction(label=_tr("Abrir fontes", "Open sources", "Abrir fuentes"), route="/enrichment/sources"),
+                action=(
+                    ReadinessAction(label=_tr("Abrir editor", "Open editor", "Abrir editor"), route=editor_route)
+                    if regras_sem_fonte
+                    else ReadinessAction(label=_tr("Abrir fontes", "Open sources", "Abrir fuentes"), route="/enrichment/sources")
+                ),
             )
         )
     elif falhando or nunca_testada:

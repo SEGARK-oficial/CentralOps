@@ -238,6 +238,21 @@ def test_regra_de_tabela_sem_tabela_ja_publicada_bloqueia(api, monkeypatch) -> N
     assert "dono" in body["by"]["tables"]["detail"]
 
 
+def test_regra_sem_a_fonte_de_que_depende_ja_publicada_bloqueia(api, monkeypatch) -> None:
+    """A base local não pede credencial, e por isso não contava como "fonte"."""
+    signals(monkeypatch)
+    org = api.org("ClienteA")
+    regra = source_rule("geo", source=None, enricher="geoip")
+    regra["outputs"] = [{"from": "country_iso", "target": "_centralops.enrichment.pais"}]
+    _publish_raw(api, org, [regra])
+
+    body = _readiness(api, org)
+    assert body["state"] == "blocked"
+    assert body["by"]["sources"]["status"] == "blocked"
+    assert "geo" in body["by"]["sources"]["detail"]
+    assert body["by"]["sources"]["action"]["route"].startswith("/enrichment/policies/")
+
+
 def test_fonte_com_ultimo_teste_falho_e_atencao(api, monkeypatch) -> None:
     signals(monkeypatch)
     _cache_l2(api)
