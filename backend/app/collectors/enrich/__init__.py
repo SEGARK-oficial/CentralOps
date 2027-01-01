@@ -42,12 +42,13 @@ Vector.
 pelo gate OCSF em ``pipeline.py:1255``, e escrever depois faria
 ``_centralops.ocsf_valid`` descrever um payload que não é o entregue.
 
-**Consequência dura dessa escolha, que é regra e não recomendação.**
-``routing/pii_redaction.ALLOWED_ROOTS`` é ``{"raw", "normalized"}`` — ``_centralops``
-é blindado contra redação. Logo a saída do enriquecimento é ESTRUTURALMENTE
-irredigível, e um enricher que emita PII é recusado no registro
-(``EnricherCapabilities.emits_pii``). Não existe configuração de rota que torne isso
-seguro.
+**Como chega ao destino.** Quem recebe o envelope lê o contexto ali mesmo. Quem
+recebe só o OCSF o encontra em ``enrichments[]``, montado na saída a partir de
+``_sources`` (``output/ocsf_enrichment.py``), depois da redação da rota.
+
+**Dado pessoal.** Uma rota pode redigir ``_centralops.enrichment.*``, mas a redação
+é opt-in, campo a campo: as rotas existentes não conhecem o campo novo. Por isso um
+enricher que emita PII é recusado no registro (``EnricherCapabilities.emits_pii``).
 """
 
 from __future__ import annotations

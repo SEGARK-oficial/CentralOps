@@ -312,7 +312,7 @@
     "jsonValid_other": "Valid JSON. {{count}} rules parsed.",
     "structuredHintPrefix": "Add rules to mask/remove PII fields before delivery. Use paths in the format ",
     "structuredHintMiddle": " or ",
-    "structuredHintSuffix": "."
+    "structuredHintSuffix": ". Enrichment fields can be redacted too, for example _centralops.enrichment.src.owner."
   },
   "auditPanel": {
     "sectionAria": "Audit for route {{name}}",

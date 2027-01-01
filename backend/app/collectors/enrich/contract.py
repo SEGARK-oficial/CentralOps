@@ -53,11 +53,10 @@ EGRESS_KINDS: frozenset[str] = frozenset({"none", "internal", "third_party"})
 class PiiEnricherRefused(ValueError):
     """Enricher que declara ``emits_pii`` foi recusado no registro.
 
-    Não é configurável e não tem override. A saída do enriquecimento vive sob
-    ``_centralops``, e ``routing/pii_redaction.ALLOWED_ROOTS`` é
-    ``{"raw", "normalized"}`` — logo nenhuma spec de redação de rota alcança o que
-    escrevemos. Aceitar um enricher de PII aqui seria produzir dado pessoal num
-    caminho que o operador configurou justamente para proteger, sem nenhum aviso.
+    Não é configurável e não tem override. Uma rota pode redigir
+    ``_centralops.enrichment.*``, mas só os campos que alguém listou: aceitar um
+    enricher de PII aqui seria produzir dado pessoal em rotas que o operador
+    configurou justamente para proteger, sem nenhum aviso.
     """
 
 

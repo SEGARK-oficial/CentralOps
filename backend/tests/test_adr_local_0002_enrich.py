@@ -94,9 +94,8 @@ def _caps(**kw):
 def test_registry_refuses_pii_enricher():
     """PII é recusada no registro, não gated em runtime.
 
-    A saída vive sob ``_centralops``, que ``pii_redaction.ALLOWED_ROOTS`` blinda —
-    não existe rota que torne isso seguro, logo não existe configuração que
-    justifique aceitar.
+    A redação é opt-in por rota, campo a campo: as rotas existentes não conhecem o
+    campo novo, logo não existe configuração que justifique aceitar.
     """
     reg = EnricherRegistration(
         name="pii_leaker", factory=lambda cfg: None, caps=_caps(emits_pii=True)
@@ -252,7 +251,10 @@ def test_apply_records_provenance():
     apply(env, policy.rules, TableResolution({"r1": DictLookupTable({"8.8.8.8": {"score": 1}})}),
           ApplyStats())
     sources = env["_centralops"]["enrichment"]["_sources"]
-    assert sources == [{"rule": "r1", "enricher": "opencti"}]
+    assert sources == [
+        {"rule": "r1", "enricher": "opencti",
+         "key": "normalized.src_endpoint.ip", "fields": ["src.ti.score"]}
+    ]
 
 
 def test_unanswered_rule_is_skipped_not_counted_as_miss():

@@ -26,6 +26,7 @@ import aiohttp
 from pydantic import BaseModel, Field
 
 from ..base import DeliveryResult, RejectedEvent, TestResult
+from ..ocsf_enrichment import ocsf_event
 from .registry import DestinationConfig, DestinationRegistration, register
 
 logger = logging.getLogger(__name__)
@@ -107,9 +108,8 @@ class ChronicleClient:
     # ── Formatação ───────────────────────────────────────────────────────
 
     def format(self, envelope: Mapping[str, Any]) -> dict:
-        """Canônico → log entry: ``data`` = base64 do OCSF ``normalized`` (JSON)."""
-        norm = envelope.get("normalized")
-        payload = norm if norm not in (None, {}) else dict(envelope)
+        """Canônico → log entry: ``data`` = base64 do evento OCSF (JSON)."""
+        payload = ocsf_event(envelope) or dict(envelope)
         raw = json.dumps(payload, separators=(",", ":"), default=str, ensure_ascii=False)
         return {"data": base64.b64encode(raw.encode("utf-8")).decode("ascii")}
 
