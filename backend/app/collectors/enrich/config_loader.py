@@ -67,7 +67,7 @@ DEFAULTS: Dict[str, Any] = {
     "remote_batch_budget_ms": 300,
     "cycle_budget_ms": 30_000,
     "l1_max_entries": 10_000,
-    "singleflight_wait_ms": 50,
+    "singleflight_wait_ms": 300,
     "breaker_failure_threshold": 3,
     "breaker_window_s": 600,
     "breaker_cooldown_s": 120,
@@ -76,12 +76,16 @@ DEFAULTS: Dict[str, Any] = {
     "lru_bytes": 192 * 1024 * 1024,
 }
 
-#: Defaults de quando a conta de memória subestimava a tabela em 2,5 vezes. A migração
-#: os gravou na linha de TODA instalação, então gravado não quer dizer escolhido: com a
-#: conta certa, eles recusariam tabelas que hoje carregam.
-_OLD_BYTE_DEFAULTS = {
+#: Defaults antigos que mudaram de sentido. A migração os gravou na linha de TODA
+#: instalação, então gravado não quer dizer escolhido: valem como o default atual.
+_OLD_DEFAULTS = {
+    # A conta de memória errava em 2,5 vezes para menos. Com a certa, estes dois
+    # recusariam tabelas que hoje carregam.
     "max_table_bytes": 32 * 1024 * 1024,
     "lru_bytes": 64 * 1024 * 1024,
+    # Era por chave, uma depois da outra. Hoje é uma espera só para todas, e curta
+    # assim nenhum provedor responde a tempo para o segundo worker.
+    "singleflight_wait_ms": 50,
 }
 
 #: Campos que entram no ``config_version``. O ciphertext ENTRA: rotacionar a
@@ -326,9 +330,9 @@ def parse_redis_url(url: str):
     return host, port, db_index, parsed.scheme == "rediss", (parsed.password or "")
 
 
-def _byte_limit(name: str, stored: Any) -> int:
+def _unless_old_default(name: str, stored: Any) -> int:
     value = _int(stored, DEFAULTS[name])
-    return DEFAULTS[name] if value == _OLD_BYTE_DEFAULTS[name] else value
+    return DEFAULTS[name] if value == _OLD_DEFAULTS[name] else value
 
 
 def _snapshot_from_row(row: "models.EnrichmentConfig") -> EnrichmentConfigSnapshot:
@@ -344,8 +348,8 @@ def _snapshot_from_row(row: "models.EnrichmentConfig") -> EnrichmentConfigSnapsh
         ),
         cycle_budget_ms=_int(row.cycle_budget_ms, DEFAULTS["cycle_budget_ms"]),
         l1_max_entries=_int(row.l1_max_entries, DEFAULTS["l1_max_entries"]),
-        singleflight_wait_ms=_int(
-            row.singleflight_wait_ms, DEFAULTS["singleflight_wait_ms"]
+        singleflight_wait_ms=_unless_old_default(
+            "singleflight_wait_ms", row.singleflight_wait_ms
         ),
         breaker_failure_threshold=_int(
             row.breaker_failure_threshold, DEFAULTS["breaker_failure_threshold"]
@@ -355,8 +359,8 @@ def _snapshot_from_row(row: "models.EnrichmentConfig") -> EnrichmentConfigSnapsh
         breaker_max_cooldown_s=_int(
             row.breaker_max_cooldown_s, DEFAULTS["breaker_max_cooldown_s"]
         ),
-        max_table_bytes=_byte_limit("max_table_bytes", row.max_table_bytes),
-        lru_bytes=_byte_limit("lru_bytes", row.lru_bytes),
+        max_table_bytes=_unless_old_default("max_table_bytes", row.max_table_bytes),
+        lru_bytes=_unless_old_default("lru_bytes", row.lru_bytes),
         is_persisted=True,
     )
 

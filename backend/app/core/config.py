@@ -980,9 +980,9 @@ class Settings(BaseSettings):
     # Prazo de conexão e de resposta do L2. Curto: é esperado de dentro do lote.
     ENRICH_REDIS_TIMEOUT_S: float = 0.25
     ENRICH_L1_MAX_ENTRIES: int = 10_000
-    # Espera máxima pelo par que detém o single-flight. Curta de propósito: o
-    # orçamento do lote inteiro é de 300 ms.
-    ENRICH_SINGLEFLIGHT_WAIT_MS: int = 50
+    # Quanto o lote espera por chaves que outro worker já está consultando. É uma
+    # espera só para todas, e nunca passa do prazo do lote.
+    ENRICH_SINGLEFLIGHT_WAIT_MS: int = 300
     # Circuit breaker por (org, fonte) dos enrichers REMOTOS, no Redis L2 —
     # compartilhado entre workers, como o dos destinos. Sem ele, um provedor
     # fora do ar era re-tentado em TODO ciclo (a cada ~2 min) e consumia o

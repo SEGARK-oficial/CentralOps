@@ -185,7 +185,7 @@ class EnrichCache:
         redis: Any,
         *,
         l1: Optional[L1Cache] = None,
-        singleflight_wait_ms: int = 50,
+        singleflight_wait_ms: int = 300,
         lock_ttl_ms: int = 5_000,
     ) -> None:
         self._redis = redis

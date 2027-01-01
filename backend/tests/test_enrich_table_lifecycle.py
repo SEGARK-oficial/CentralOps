@@ -350,12 +350,15 @@ def test_limite_gravado_pela_migracao_antiga_vale_como_padrao():
     def _le(**bytes_):
         linha = m.EnrichmentConfig(id=1, enabled=True, **bytes_)
         snap = config_loader._snapshot_from_row(linha)
-        return snap.max_table_bytes, snap.lru_bytes
+        return snap.max_table_bytes, snap.lru_bytes, snap.singleflight_wait_ms
 
-    assert _le(max_table_bytes=32 << 20, lru_bytes=64 << 20) == (
-        config_loader.DEFAULTS["max_table_bytes"], config_loader.DEFAULTS["lru_bytes"],
+    campos = ("max_table_bytes", "lru_bytes", "singleflight_wait_ms")
+    atuais = tuple(config_loader.DEFAULTS[c] for c in campos)
+    assert _le(**dict(zip(campos, (32 << 20, 64 << 20, 50)))) == atuais
+    assert _le(**dict(zip(campos, (48 << 20, 80 << 20, 60)))) == (48 << 20, 80 << 20, 60)
+    assert atuais[2] >= config_loader.DEFAULTS["remote_batch_budget_ms"], (
+        "o segundo worker espera a resposta do primeiro enquanto o lote puder"
     )
-    assert _le(max_table_bytes=48 << 20, lru_bytes=80 << 20) == (48 << 20, 80 << 20)
 
 
 def test_indice_cidr_equivale_a_varredura_completa():

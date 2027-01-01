@@ -337,8 +337,9 @@ class _Answers:
         return BulkResolution(self._rows, failed=self._failed)
 
 
-#: De quanto em quanto uma consulta longa grava no L2 o que já chegou.
-_SAVE_EVERY_S = 0.5
+#: De quanto em quanto uma consulta em andamento grava no L2 o que já chegou. Menor que
+#: o prazo do lote: outro worker pode estar esperando por essas chaves.
+_SAVE_EVERY_S = 0.05
 
 
 class _RemoteCall:
@@ -1110,7 +1111,7 @@ class EnrichRuntime:
             # qualquer chamador anterior a esta feature): comportamento antigo.
             url = getattr(_s, "ENRICH_REDIS_URL", "") or ""
             l1_max = int(getattr(_s, "ENRICH_L1_MAX_ENTRIES", 10_000))
-            wait_ms = int(getattr(_s, "ENRICH_SINGLEFLIGHT_WAIT_MS", 50))
+            wait_ms = int(getattr(_s, "ENRICH_SINGLEFLIGHT_WAIT_MS", 300))
 
         if not url:
             return None

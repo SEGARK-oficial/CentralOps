@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 #: Soma de uma carga inteira (todas as páginas de um feed), em respostas cheias.
 _MAX_FULL_RESPONSES = 8
-#: Acima disto o JSON é lido em thread: 32 MiB seguram o laço por quase um segundo.
+#: Acima disto o JSON é lido em thread: 30 MiB seguram o laço por um quarto de segundo.
 _PARSE_IN_THREAD_BYTES = 256 * 1024
 
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")

@@ -467,6 +467,23 @@ async def test_dois_processos_fazem_uma_consulta_e_o_segundo_espera(redis, monke
     assert len(p.chamadas) == 1
 
 
+async def test_o_segundo_processo_recebe_o_que_o_primeiro_ja_sabe(redis):
+    """Uma chave lenta não segura as outras: o outro processo as recebe no lote dele."""
+    a, b = shared_mod.SharedState(), shared_mod.SharedState()
+    p = ATUAL[A]
+    p.prende("lenta")
+    p.chamado = asyncio.Event()
+    politica = compile_policy([_regra()])
+    um = asyncio.ensure_future(_resolve(a, politica, _lote("x", "lenta"), budget_s=FOLGA_S))
+    await asyncio.wait_for(p.chamado.wait(), FOLGA_S)
+    res = await _resolve(b, politica, _lote("x", "lenta"), budget_s=0.3)
+    assert res.get("r", "x") == (True, {"v": "x"})
+    assert res.failed("r", "lenta")
+    p.solta("lenta")
+    await um
+    assert len(p.chamadas) == 1
+
+
 async def test_par_que_nao_responde_nao_vira_consulta_duplicada(redis, monkeypatch):
     monkeypatch.setattr(settings, "ENRICH_SINGLEFLIGHT_WAIT_MS", 20, raising=False)
     a, b = shared_mod.SharedState(), shared_mod.SharedState()
