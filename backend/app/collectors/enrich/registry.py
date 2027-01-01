@@ -9,9 +9,8 @@ side-effect. Nenhuma edição em pipeline, beat, API ou frontend.
 Duas recusas acontecem **aqui**, no registro, e não em runtime — porque uma falha de
 configuração descoberta no hot path já é dado errado entregue ao cliente:
 
-1. ``emits_pii=True`` ⇒ :class:`PiiEnricherRefused`. A saída do enriquecimento vive
-   sob ``_centralops``, que ``routing/pii_redaction.ALLOWED_ROOTS`` blinda contra
-   redação. Não há rota que torne isso seguro.
+1. ``emits_pii=True`` ⇒ :class:`PiiEnricherRefused`. A redação é opt-in por rota:
+   as rotas que já existem não conhecem o campo novo, e ele sairia em claro nelas.
 2. base de terceiro não-redistribuível marcada como embarcada ⇒ erro. GeoLite2 exige
    license key individual e as bases CC BY-SA conflitam com um artefato EE
    proprietário; "assar na imagem" é redistribuição, e a imagem vai para o GHCR.
@@ -46,11 +45,9 @@ def register(reg: EnricherRegistration, *, embedded_dataset: bool = False) -> No
     if reg.caps.emits_pii:
         raise PiiEnricherRefused(
             f"enricher {reg.name!r} declara emits_pii=True e foi RECUSADO. "
-            "A saída do enriquecimento é escrita sob `_centralops`, que "
-            "`routing/pii_redaction.ALLOWED_ROOTS` blinda contra redação — o campo "
-            "sairia em claro inclusive nas rotas configuradas para redigir PII. "
-            "Remova os campos pessoais dos outputs ou aguarde o suporte a "
-            "`target: normalized.*` (exige revalidação OCSF no mesmo PR)."
+            "A redação é configurada por rota, campo a campo: as rotas existentes "
+            "não conhecem o que este enricher escreve, e o campo sairia em claro "
+            "inclusive nas que já redigem PII. Remova os campos pessoais dos outputs."
         )
 
     if embedded_dataset and not reg.caps.redistributable:

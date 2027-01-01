@@ -21,10 +21,13 @@ Cada regra::
     {"path": "normalized.actor",   "action": "hash", "salt": "..."}
     {"path": "raw.body.ssn",       "action": "drop_field"}
 
-- ``path`` (str, OBRIGATÓRIO): dot-separado, ENRAIZADO em ``raw`` ou
-  ``normalized`` APENAS. ``_centralops`` é PROIBIDO como alvo — carrega
-  event_id/organization_id usados para idempotência, auditoria, lineage e
-  apagamento; redigi-lo quebraria roteamento/dedupe/erasure.
+- ``path`` (str, OBRIGATÓRIO): dot-separado, ENRAIZADO em ``raw``,
+  ``normalized`` ou ``_centralops.enrichment``. O resto de ``_centralops`` é
+  PROIBIDO como alvo — carrega event_id/organization_id usados para
+  idempotência, auditoria, lineage e apagamento; redigi-lo quebraria
+  roteamento/dedupe/erasure. O enriquecimento entra porque uma tabela do cliente
+  pode trazer dado pessoal (dono do ativo, e-mail), e ele também viaja em
+  ``enrichments[]`` nos destinos OCSF. Sua proveniência (``_sources``) não.
 - ``action`` ∈ ``{mask, hash, partial, drop_field}``.
   - ``mask``: substitui o valor INTEIRO (escalar ou subárvore) por um sentinela.
     ``fixed_len`` → largura constante (não vaza o tamanho original).
@@ -59,8 +62,10 @@ __all__ = [
     "ALLOWED_ACTIONS",
 ]
 
-#: Raízes permitidas — só o corpo do evento. ``_centralops`` é blindado.
+#: Raízes permitidas — o corpo do evento. ``_centralops`` é blindado, menos o
+#: conteúdo do enriquecimento (``_is_enrichment``).
 ALLOWED_ROOTS = frozenset({"raw", "normalized"})
+_ENRICHMENT_ROOT = ("_centralops", "enrichment")
 ALLOWED_ACTIONS = frozenset({"mask", "hash", "partial", "drop_field"})
 _MASK_SENTINEL = "[REDACTED]"
 
@@ -77,6 +82,11 @@ class CompiledRedactionRule:
     path_parts: Tuple[str, ...]
     action: str
     params: Mapping[str, Any]
+
+
+def _is_enrichment(parts: Tuple[str, ...]) -> bool:
+    """Campo DENTRO de ``_centralops.enrichment``, fora a proveniência."""
+    return parts[:2] == _ENRICHMENT_ROOT and len(parts) > 2 and parts[2] != "_sources"
 
 
 def _extract_rules(spec: Any) -> list:
@@ -113,10 +123,11 @@ def compile_pii_redaction(spec: Any) -> Tuple[CompiledRedactionRule, ...]:
         parts = tuple(p for p in path.split(".") if p)
         if not parts:
             raise PiiRedactionError(f"pii_redaction[{idx}]: 'path' inválido {path!r}")
-        if parts[0] not in ALLOWED_ROOTS:
+        if parts[0] not in ALLOWED_ROOTS and not _is_enrichment(parts):
             raise PiiRedactionError(
                 f"pii_redaction[{idx}] {path!r}: path deve começar com "
-                f"{sorted(ALLOWED_ROOTS)} (não se redige _centralops)"
+                f"{sorted(ALLOWED_ROOTS)} ou apontar um campo de "
+                "'_centralops.enrichment' (não se redige o resto de _centralops)"
             )
         if len(parts) < 2:
             raise PiiRedactionError(

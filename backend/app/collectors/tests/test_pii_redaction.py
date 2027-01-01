@@ -217,6 +217,37 @@ def test_multi_rule_all_applied_and_marked():
     }
 
 
+def test_enrichment_fields_can_be_redacted():
+    """A tabela do cliente pode trazer dado pessoal, e ele viaja para o destino."""
+    env = {
+        "normalized": {}, "raw": {},
+        "_centralops": {
+            "event_id": "e1",
+            "enrichment": {
+                "src": {"dono": "ana@example.com", "site": "matriz"},
+                "_sources": [{"rule": "r", "fields": ["src.dono", "src.site"]}],
+            },
+        },
+    }
+    rules = compile_pii_redaction([{"path": "_centralops.enrichment.src.dono", "action": "mask"}])
+    out = apply_pii_redaction(env, rules)
+    assert out["_centralops"]["enrichment"]["src"] == {"dono": "[REDACTED]", "site": "matriz"}
+    assert env["_centralops"]["enrichment"]["src"]["dono"] == "ana@example.com"
+
+
+@pytest.mark.parametrize("path", [
+    "_centralops.enrichment",
+    "_centralops.enrichment._sources",
+    "_centralops.enrichment._sources.rule",
+    "_centralops.enrichment_tags",
+    "_centralops.organization_id",
+    "_centralops",
+])
+def test_rest_of_centralops_stays_protected(path):
+    with pytest.raises(PiiRedactionError):
+        compile_pii_redaction([{"path": path, "action": "drop_field"}])
+
+
 def test_centralops_namespace_never_touched():
     rules = compile_pii_redaction([{"path": "raw.user.email", "action": "mask"}])
     out = apply_pii_redaction(_env(), rules)

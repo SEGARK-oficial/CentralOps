@@ -26,13 +26,16 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, MutableMapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Sequence, Tuple
 
 from ..normalize.predicates import evaluate_predicate
 from .contract import Resolution
 from .dsl import SOURCES_PATH, TAGS_PATH, CompiledEnrichRule, CompiledWhen
 
 __all__ = ["ApplyStats", "apply", "evaluate_when", "normalize_key", "extract_key"]
+
+#: Segmentos de ``_centralops.enrichment`` antes do nome escolhido na regra.
+_TARGET_DEPTH = len(SOURCES_PATH) - 1
 
 
 @dataclass(slots=True)
@@ -191,21 +194,33 @@ def _add_tags(envelope: MutableMapping[str, Any], tags: Sequence[str]) -> None:
             cur.append(tag)
 
 
-def _add_source(envelope: MutableMapping[str, Any], rule: CompiledEnrichRule) -> None:
-    """Registra proveniência: qual regra/enricher/tabela respondeu.
+def _add_source(
+    envelope: MutableMapping[str, Any],
+    rule: CompiledEnrichRule,
+    written: Sequence[Tuple[str, ...]],
+) -> None:
+    """Registra proveniência: qual regra/enricher/tabela respondeu, sobre qual
+    atributo (``key``) e o que escreveu (``fields``).
 
     Obrigatório, não opcional. Sem isto, um backfill point-in-time é inauditável
     (não dá para saber que versão de tabela respondeu) e um campo enriquecido é
-    indistinguível de um campo do vendor no destino.
+    indistinguível de um campo do vendor no destino. ``key`` e ``fields`` são o
+    que permite montar ``enrichments[]`` do OCSF na saída
+    (``output/ocsf_enrichment.py``).
+
+    O VALOR da chave não é gravado: ele já está no evento, e uma cópia aqui
+    escaparia da redação configurada na rota.
     """
     cur = _get_path(envelope, SOURCES_PATH)
     if not isinstance(cur, list):
         cur = []
         if not _set_path(envelope, SOURCES_PATH, cur):
             return
-    entry = {"rule": rule.rule_id, "enricher": rule.enricher}
+    entry: Dict[str, Any] = {"rule": rule.rule_id, "enricher": rule.enricher}
     if rule.table:
         entry["table"] = rule.table
+    entry["key"] = rule.key_source_str
+    entry["fields"] = [".".join(path[_TARGET_DEPTH:]) for path in written]
     cur.append(entry)
 
 
@@ -215,9 +230,9 @@ def _write_outputs(
     value: Optional[Mapping[str, Any]],
     *,
     use_defaults: bool,
-) -> bool:
-    """Escreve os outputs. Devolve True se algo foi efetivamente escrito."""
-    wrote = False
+) -> List[Tuple[str, ...]]:
+    """Escreve os outputs. Devolve os caminhos efetivamente escritos."""
+    written: List[Tuple[str, ...]] = []
     for out in rule.outputs:
         if value is not None and out.from_field in value:
             payload = value[out.from_field]
@@ -249,8 +264,8 @@ def _write_outputs(
             # Escalar (o caso comum: um site, uma criticidade, um score) não paga nada.
             payload = copy.deepcopy(payload)
         if _set_path(envelope, out.target_path, payload):
-            wrote = True
-    return wrote
+            written.append(out.target_path)
+    return written
 
 
 def apply(
@@ -311,8 +326,9 @@ def apply(
                 touched = True
                 continue
             # on_miss == "default"
-            if _write_outputs(envelope, rule, None, use_defaults=True):
-                _add_source(envelope, rule)
+            written = _write_outputs(envelope, rule, None, use_defaults=True)
+            if written:
+                _add_source(envelope, rule, written)
                 touched = True
             continue
 
@@ -346,9 +362,10 @@ def apply(
             continue
 
         stats._bump(stats.hits, rule.rule_id)
-        if _write_outputs(envelope, rule, payload, use_defaults=False):
+        written = _write_outputs(envelope, rule, payload, use_defaults=False)
+        if written:
             _add_tags(envelope, rule.tags)
-            _add_source(envelope, rule)
+            _add_source(envelope, rule, written)
             touched = True
 
     if touched:

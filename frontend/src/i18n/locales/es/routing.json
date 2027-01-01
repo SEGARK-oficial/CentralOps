@@ -312,7 +312,7 @@
     "jsonValid_other": "JSON válido. {{count}} reglas analizadas.",
     "structuredHintPrefix": "Agrega reglas para enmascarar/eliminar campos PII antes de la entrega. Usa rutas con el formato ",
     "structuredHintMiddle": " o ",
-    "structuredHintSuffix": "."
+    "structuredHintSuffix": ". Los campos del enriquecimiento también se pueden enmascarar, por ejemplo _centralops.enrichment.src.responsable."
   },
   "auditPanel": {
     "sectionAria": "Auditoría de la ruta {{name}}",

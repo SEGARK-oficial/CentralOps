@@ -312,7 +312,7 @@
     "jsonValid_other": "JSON válido. {{count}} regras parseadas.",
     "structuredHintPrefix": "Adicione regras para mascarar/remover campos PII antes da entrega. Use caminhos no formato ",
     "structuredHintMiddle": " ou ",
-    "structuredHintSuffix": "."
+    "structuredHintSuffix": ". Campos do enriquecimento também podem ser redigidos, por exemplo _centralops.enrichment.src.dono."
   },
   "auditPanel": {
     "sectionAria": "Auditoria da rota {{name}}",

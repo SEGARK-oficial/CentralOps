@@ -22,6 +22,7 @@ venv. Os testes sobrescrevem ambos os seams — nunca importam as libs reais.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, List, Literal, Mapping, Optional
@@ -29,6 +30,7 @@ from typing import Any, List, Literal, Mapping, Optional
 from pydantic import BaseModel, Field
 
 from ..base import DeliveryResult, RejectedEvent, TestResult
+from ..ocsf_enrichment import ocsf_event
 from .registry import DestinationConfig, DestinationRegistration, register
 from .s3 import _classify_error, _event_id
 
@@ -128,9 +130,24 @@ class SecurityLakeClient:
     # ── Formatação / key ─────────────────────────────────────────────────
 
     def format(self, envelope: Mapping[str, Any]) -> dict:
-        """Canônico → linha OCSF (o ``normalized``; fallback ao envelope inteiro)."""
-        norm = envelope.get("normalized")
-        return dict(norm) if norm not in (None, {}) else dict(envelope)
+        """Canônico → linha OCSF (o ``normalized``; fallback ao envelope inteiro).
+
+        ``enrichments[].data`` é ``json_t`` no OCSF e vai como TEXTO: o Parquet
+        exige um tipo por coluna, e cada regra escreve campos diferentes.
+        """
+        event = ocsf_event(envelope)
+        if not event:
+            return dict(envelope)
+        row = dict(event)
+        enrichments = row.get("enrichments")
+        if isinstance(enrichments, list):
+            row["enrichments"] = [
+                {**e, "data": json.dumps(e["data"], separators=(",", ":"), default=str, ensure_ascii=False)}
+                if isinstance(e, Mapping) and "data" in e and not isinstance(e["data"], str)
+                else e
+                for e in enrichments
+            ]
+        return row
 
     @staticmethod
     def _event_day(rows: List[dict]) -> str:
@@ -177,6 +194,10 @@ class SecurityLakeClient:
                 "auth", False)
 
         rows = [self.format(ev) for ev in batch]
+        # O pyarrow tira as colunas da PRIMEIRA linha: num lote em que só o
+        # segundo evento foi enriquecido, a coluna sumiria do arquivo.
+        if "enrichments" not in rows[0] and any("enrichments" in r for r in rows):
+            rows[0]["enrichments"] = None
         try:
             body = self._to_parquet(rows)
         except RuntimeError as exc:  # pyarrow ausente — descritivo, não-retryable

@@ -19,6 +19,7 @@ import aiohttp
 from pydantic import BaseModel, Field
 
 from ..base import DeliveryResult, RejectedEvent, TestResult
+from ..ocsf_enrichment import ocsf_event
 from .registry import DestinationConfig, DestinationRegistration, register
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ class DatadogClient:
 
     def format(self, envelope: Mapping[str, Any]) -> dict:
         """Canônico → log entry do Datadog (OCSF aninhado em ``ocsf``)."""
-        norm = dict(envelope.get("normalized") or {})
+        norm = dict(ocsf_event(envelope))
         entry: dict[str, Any] = {
             "ddsource": self._ddsource,
             "service": self._service,
