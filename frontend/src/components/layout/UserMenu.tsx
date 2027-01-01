@@ -98,6 +98,8 @@ export const UserMenu: React.FC = () => {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
+        // Abaixo de `sm` o nome some da tela e o botão ficava sem rótulo.
+        aria-label={`${t("userMenu.ariaLabel")}: ${displayName}`}
         className={cn(
           "flex max-w-[12rem] items-center gap-2 rounded-md py-1.5 pl-1.5 pr-2 transition-colors",
           "hover:bg-sidebar-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500",

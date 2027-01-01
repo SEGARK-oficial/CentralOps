@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs"
+import { useBreadcrumbLabel } from "@/hooks/useBreadcrumbLabel"
 import i18n from "@/i18n"
 
 beforeAll(() => {
@@ -45,6 +46,24 @@ describe("Breadcrumbs — segmento intermediário só é link se for página", (
     renderAt(`/enrichment/policies/${POLICY}`)
     expect(screen.getByText("Detalhe")).toBeInTheDocument()
     expect(screen.queryByText(POLICY)).not.toBeInTheDocument()
+  })
+
+  it("a página que declara o nome do registro troca 'Detalhe' por ele, e o devolve ao sair", () => {
+    function Pagina() {
+      useBreadcrumbLabel("contexto-de-ativo")
+      return null
+    }
+    const caminho = `/enrichment/policies/${POLICY}`
+    const arvore = (aberta: boolean) => (
+      <MemoryRouter initialEntries={[caminho]}>
+        <Breadcrumbs />
+        {aberta ? <Pagina /> : null}
+      </MemoryRouter>
+    )
+    const { rerender } = render(arvore(true))
+    expect(screen.getByText("contexto-de-ativo")).toBeInTheDocument()
+    rerender(arvore(false))
+    expect(screen.getByText("Detalhe")).toBeInTheDocument()
   })
 
   it("caminho intermediário sem página conhecida não vira link", () => {

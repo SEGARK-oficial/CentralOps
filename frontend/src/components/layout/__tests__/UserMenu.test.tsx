@@ -59,6 +59,14 @@ describe("UserMenu — A11Y-12 (foco visível nos itens do menu)", () => {
     }
   })
 
+  it("o gatilho tem nome mesmo quando o nome da pessoa some da tela estreita", () => {
+    renderMenu()
+    expect(screen.getByRole("button", { name: /Ana Lista/ })).toHaveAttribute(
+      "aria-label",
+      expect.stringContaining("Ana Lista"),
+    )
+  })
+
   it("abre e fecha o menu ao clicar no gatilho", () => {
     renderMenu()
     const trigger = screen.getByRole("button", { name: /Ana Lista/ })

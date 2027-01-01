@@ -202,8 +202,10 @@ export const TabsTrigger: React.FC<TabsTriggerProps> = ({
         "inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-ring",
         "-mb-px", // alinha a border-b do trigger sobre a border-b do TabsList
         selected
-          ? "border-primary-600 text-primary-700"
-          : "border-transparent text-text-secondary hover:text-text hover:border-border",
+          ? "border-primary-600 text-primary-700 forced-colors:border-[Highlight]"
+          : // Em alto contraste a borda transparente vira cor de texto, e todas as
+            // abas pareciam ativas.
+            "border-transparent text-text-secondary hover:text-text hover:border-border forced-colors:border-[Canvas]",
         disabled && "cursor-not-allowed opacity-50",
         className,
       )}

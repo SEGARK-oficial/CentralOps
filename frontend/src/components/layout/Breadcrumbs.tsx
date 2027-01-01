@@ -2,6 +2,7 @@ import type React from "react"
 import { Link, useLocation } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { ChevronRightIcon, HomeIcon } from "lucide-react"
+import { useBreadcrumbLabels } from "@/hooks/useBreadcrumbLabel"
 
 interface BreadcrumbItem {
   /** Chave estável para render (caminho acumulado ou marcador raiz). */
@@ -57,6 +58,7 @@ const nonNavigableGroups = new Set(["/admin", "/settings"])
 export const Breadcrumbs: React.FC = () => {
   const { t } = useTranslation("nav")
   const location = useLocation()
+  const declared = useBreadcrumbLabels()
   const pathSegments = location.pathname.split("/").filter(Boolean)
 
   const homeLabel = t("breadcrumbs.home")
@@ -70,7 +72,9 @@ export const Breadcrumbs: React.FC = () => {
     // Evita expor ID cru (/integrations/123, /enrichment/policies/<uuid>) e slug
     // bruto de rotas sem rótulo.
     const routeKey = routeLabelKeys[currentPath]
-    const label = routeKey ? t(`breadcrumbs.routes.${routeKey}`) : isId ? t("breadcrumbs.detail") : segment
+    const label = routeKey
+      ? t(`breadcrumbs.routes.${routeKey}`)
+      : (declared.get(currentPath) ?? (isId ? t("breadcrumbs.detail") : segment))
     // Segmento intermediário só vira link se for uma PÁGINA conhecida. Montar o
     // link a partir do caminho acumulado, sem saber se há rota ali, foi o que
     // mandava `/enrichment/policies/<id>` para `/enrichment/policies` — um 404
