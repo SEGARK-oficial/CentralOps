@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.33.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.32.0...v2.33.0) (2027-01-01)
+
+
+### Features
+
+* **enriquecimento:** contexto chega aos destinos que recebem só OCSF ([#198](https://github.com/SEGARK-oficial/CentralOps/issues/198)) ([f1826b1](https://github.com/SEGARK-oficial/CentralOps/commit/f1826b15433947979684ca1fedbf7bab07e72726))
+* **sophos:** alerta da Microsoft leva a conta e o IP para o OCSF ([#203](https://github.com/SEGARK-oficial/CentralOps/issues/203)) ([4d9ab16](https://github.com/SEGARK-oficial/CentralOps/commit/4d9ab1656df6bb6e91a9a6b191310ddaee6cc9da))
+
+
+### Bug Fixes
+
+* **enrichment:** telas que dizem a verdade, teste por regra e edição segura ([#200](https://github.com/SEGARK-oficial/CentralOps/issues/200)) ([30eebc2](https://github.com/SEGARK-oficial/CentralOps/commit/30eebc27eeec7d1c3da7ec09986ae930e3655d64))
+* **enriquecimento:** motor previsível quando a fonte falha, demora ou trava ([#197](https://github.com/SEGARK-oficial/CentralOps/issues/197)) ([ceedadb](https://github.com/SEGARK-oficial/CentralOps/commit/ceedadbbdc8b4bd46cb608e00ca677b200148c6f))
+* **integrations:** cadastro simultâneo repete a resposta também sem trava de linha ([#201](https://github.com/SEGARK-oficial/CentralOps/issues/201)) ([ea9c400](https://github.com/SEGARK-oficial/CentralOps/commit/ea9c400485bdc038563677f1ef4760775c6a37c1))
+
 ## [2.32.0](https://github.com/SEGARK-oficial/CentralOps/compare/v2.31.0...v2.32.0) (2026-12-31)
 
 
