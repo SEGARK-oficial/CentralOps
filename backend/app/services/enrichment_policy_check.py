@@ -314,6 +314,11 @@ _TABLE_REQUIRED: Texts = (
     "Rule {rule}: choose the table it looks up.",
     "Regla {rule}: elige la tabla que consulta.",
 )
+_SOURCE_REQUIRED: Texts = (
+    "Regra {rule}: esta consulta precisa de uma fonte configurada. Escolha uma.",
+    "Rule {rule}: this lookup needs a configured source. Choose one.",
+    "Regla {rule}: esta consulta necesita una fuente configurada. Elige una.",
+)
 _TABLE_MISSING: Texts = (
     "Regra {rule}: a tabela {name} não existe nesta organização.",
     "Rule {rule}: the table {name} does not exist in this organization.",
@@ -336,13 +341,29 @@ def _provider_label(name: str) -> str:
     return str(getattr(reg, "label", "") or name)
 
 
+def needs_source(enricher: str) -> bool:
+    """Consulta que não roda sem fonte, mesmo sem credencial.
+
+    O compilador só cobra a fonte de quem exige segredo. Uma base local também
+    guarda na fonte o que não tem padrão (o nome do arquivo), e sem ela a regra
+    publicava e falhava em todo ciclo.
+    """
+    reg = enrich_registry.get(enricher)
+    if reg is None or uses_table(enricher):
+        return False
+    if getattr(reg, "required_secrets", ()):
+        return True
+    fields = getattr(getattr(reg, "config_schema", None), "model_fields", None) or {}
+    return any(field.is_required() for field in fields.values())
+
+
 def organization_problems(
     db: Session, org_id: int, compiled: CompiledPolicy
 ) -> List[PolicyProblem]:
     """O que impede ESTAS regras de rodarem nesta organização.
 
-    Só o que é erro certo: regra de tabela sem tabela, nome que não existe e
-    fonte de outro provedor. Tabela sem versão publicada não entra, porque
+    Só o que é erro certo: regra de tabela sem tabela, consulta sem a fonte de
+    que depende, nome que não existe e fonte de outro provedor. Tabela sem versão publicada não entra, porque
     publicar a política antes do arquivo é uma ordem legítima de trabalho.
     """
     missing_tables = inheritance.missing_tables(db, org_id, compiled)
@@ -363,6 +384,11 @@ def organization_problems(
                 texts=_TABLE_MISSING, field="table", params={"name": rule.table}, **base,
             ))
         if not rule.source:
+            if needs_source(rule.enricher):
+                problems.append(PolicyProblem(
+                    code="enrichment.rule_source_required", reason="source_required",
+                    texts=_SOURCE_REQUIRED, field="source", **base,
+                ))
             continue
         source = sources.get(rule.source)
         if source is None:

@@ -34,6 +34,7 @@ import json
 import logging
 from dataclasses import asdict
 from datetime import datetime
+from importlib import import_module
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -604,6 +605,12 @@ def _measure_table_bytes(rows: Dict[str, Any], match_mode: str, key_kind: str) -
     """Tamanho pela MESMA conta do motor, para o aceite aqui valer lá."""
     measure = getattr(enrich_runtime, "measure_table_bytes", None)
     if measure is None:
+        try:
+            sizing = import_module("..collectors.enrich.sizing", __package__)
+            measure = getattr(sizing, "measure_table_bytes", None)
+        except ImportError:
+            measure = None
+    if measure is None:
         return int(estimate_bytes(rows))
     return int(measure(rows, match_mode, key_kind))
 
@@ -882,6 +889,41 @@ def _apply_share_with_descendants(
         raise _source_name_clash(db, exc.org_id, exc.name) from exc
 
 
+def _config_reason(error: Dict[str, Any]) -> Tuple[str, str, str]:
+    """Motivo de um campo recusado, nos três idiomas.
+
+    O pydantic só fala inglês, e as frases dos validadores dos enrichers só
+    português. As recusas comuns são traduzidas; as demais saem como vieram.
+    """
+    kind = str(error.get("type") or "")
+    ctx = error.get("ctx") or {}
+    if kind in ("missing", "string_too_short"):
+        return "Preencha este campo.", "Fill in this field.", "Completa este campo."
+    if kind == "string_too_long":
+        n = ctx.get("max_length")
+        return f"Use até {n} caracteres.", f"Use up to {n} characters.", f"Usa hasta {n} caracteres."
+    for key, pt, en, es in (
+        ("ge", "no mínimo", "at least", "como mínimo"),
+        ("gt", "maior que", "greater than", "mayor que"),
+        ("le", "no máximo", "at most", "como máximo"),
+        ("lt", "menor que", "less than", "menor que"),
+    ):
+        if key in ctx:
+            n = ctx[key]
+            return f"O valor precisa ser {pt} {n}.", f"The value must be {en} {n}.", f"El valor debe ser {es} {n}."
+    if kind in ("enum", "literal_error"):
+        allowed = ctx.get("expected", "")
+        return f"Valores aceitos: {allowed}.", f"Accepted values: {allowed}.", f"Valores aceptados: {allowed}."
+    if kind.startswith(("int_", "float_")):
+        return "Informe um número.", "Enter a number.", "Introduce un número."
+    if kind.startswith("bool_"):
+        return "Informe sim ou não.", "Enter yes or no.", "Introduce sí o no."
+    if kind == "extra_forbidden":
+        return "Este campo não existe nesta fonte.", "This source has no such field.", "Esta fuente no tiene este campo."
+    raw = str(error.get("msg") or "").removeprefix("Value error, ")
+    return raw, raw, raw
+
+
 def _validate_source_config(enricher: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Valida a config contra o ``config_schema`` do enricher — 422 no commit.
 
@@ -923,18 +965,21 @@ def _validate_source_config(enricher: str, cfg: Dict[str, Any]) -> Dict[str, Any
         return schema(**cfg).model_dump(mode="json")
     except ValidationError as exc:
         problems = [
-            {"field": ".".join(str(p) for p in e.get("loc") or ()), "detail": str(e.get("msg") or "").removeprefix("Value error, ")}
+            {
+                "field": ".".join(str(p) for p in e.get("loc") or ()),
+                "message": _tr(*_config_reason(e)),
+            }
             for e in exc.errors()
         ]
         first = problems[0]
         raise _invalid(
             "enrichment.invalid_source_config",
-            "O campo {name} da fonte não é válido: {detail}",
-            "The source field {name} is not valid: {detail}",
-            "El campo {name} de la fuente no es válido: {detail}",
+            "O campo {name} da fonte não é válido. {detail}",
+            "The source field {name} is not valid. {detail}",
+            "El campo {name} de la fuente no es válido. {detail}",
             field=f"config.{first['field']}" if first["field"] else "config",
             name=first["field"] or "?",
-            detail=first["detail"],
+            detail=first["message"],
             problems=problems,
         ) from exc
     except Exception as exc:  # noqa: BLE001 — guard de egresso fora do pydantic

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+import types
 from typing import Any
 
 import pytest
@@ -40,6 +42,21 @@ def test_regra_de_fonte_sem_fonte_nao_publica(api) -> None:
     assert error["code"] == "enrichment.policy_invalid"
     assert error["details"]["field"] == "source"
     assert error["details"]["reason"] == "source_required"
+
+
+def test_base_local_sem_fonte_nao_publica(api) -> None:
+    """Sem credencial o compilador aceita, mas o nome do arquivo mora na fonte:
+    a regra publicava com 201 e falhava em todo ciclo."""
+    org = api.org("ClienteA")
+    rule = {
+        **table_rule("pais", table=None),
+        "enricher": "geoip",
+        "key": {"source": "normalized.src_endpoint.ip", "kind": "ip"},
+        "outputs": [{"from": "country_iso", "target": "_centralops.enrichment.pais"}],
+    }
+    error = _error(api.publish(api.policy(org), [rule]))
+    assert error["code"] == "enrichment.rule_source_required"
+    assert error["details"]["field"] == "source"
 
 
 def test_regra_com_fonte_de_outro_provedor_nao_publica(api) -> None:
@@ -123,6 +140,61 @@ def test_medida_da_tabela_e_a_do_motor_quando_existe(api, monkeypatch) -> None:
     table = api.table(org, "ativos", {"alice": {"dono": "ti"}})
     assert seen == [(1, "exact", "user")]
     assert table["approx_bytes"] == 123
+
+
+def test_medida_do_motor_vale_tambem_no_modulo_de_tamanho(api, monkeypatch) -> None:
+    """O motor guarda a conta em ``collectors.enrich.sizing``."""
+    package = router.enrich_runtime.__package__
+    sizing = types.ModuleType(f"{package}.sizing")
+    sizing.measure_table_bytes = lambda rows, match_mode, key_kind: 321
+    monkeypatch.setitem(sys.modules, f"{package}.sizing", sizing)
+    monkeypatch.delattr(router.enrich_runtime, "measure_table_bytes", raising=False)
+    table = api.table(api.org("ClienteA"), "ativos", {"alice": {"dono": "ti"}})
+    assert table["approx_bytes"] == 321
+
+
+@pytest.mark.parametrize(
+    ("config", "field", "expected"),
+    [
+        (
+            {},
+            "url",
+            {
+                "pt": "Preencha este campo.",
+                "en": "Fill in this field.",
+                "es": "Completa este campo.",
+            },
+        ),
+        (
+            {"url": "https://ti.example.com", "page_size": 0},
+            "page_size",
+            {
+                "pt": "O valor precisa ser no mínimo 1.",
+                "en": "The value must be at least 1.",
+                "es": "El valor debe ser como mínimo 1.",
+            },
+        ),
+    ],
+)
+def test_campo_da_fonte_recusado_diz_o_motivo_no_idioma(api, config, field, expected) -> None:
+    org = api.org("ClienteA")
+    for locale, message in expected.items():
+        error = _error(
+            api.post(
+                "/sources",
+                json={
+                    "name": "cti",
+                    "organization_id": org,
+                    "enricher": "opencti",
+                    "config": config,
+                    "secret": "s",
+                },
+                headers={"Accept-Language": locale},
+            )
+        )
+        assert error["code"] == "enrichment.invalid_source_config"
+        assert error["details"]["field"] == f"config.{field}"
+        assert error["details"]["problems"] == [{"field": field, "message": message}]
 
 
 def test_uso_da_tabela_conta_politica_desligada_e_nao_mistura_organizacoes(api) -> None:
