@@ -22,6 +22,7 @@ não sobem Redis: um fake com o subconjunto que ``circuit_breaker`` e
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -513,3 +514,27 @@ def test_resposta_parcial_registra_quantas_chaves_falharam(monkeypatch):
     assert res.get("r1", "1.1.1.1") == (True, {"verdict": "ok"})
     assert erros == {"http": 1, "quota": 1}, "a chave que não se aplica não é erro"
     assert atividade[-1]["entries"] == 1 and "2 chave(s) sem resposta" in atividade[-1]["detail"]
+
+
+async def test_cota_separa_credenciais_sem_guardar_nada_que_derive_delas():
+    """Mesma credencial divide a cota; outra credencial ou outro provedor, não. O
+    registro em memória não pode ter a credencial nem um digest dela."""
+    from backend.app.collectors.enrich.remote import RemoteBatchConfig, resolve_bulk
+
+    async def _nada(session, key):
+        return None
+
+    async def _consulta(nome, credencial):
+        return await resolve_bulk(
+            name=nome, keys=["k"], cfg=RemoteBatchConfig(requests_per_minute=1),
+            quota_identity=credencial, headers={}, fetch=_nada,
+        )
+
+    ratelimit.reset_registry()
+    assert (await _consulta("a", "chave-1")).failed == {}
+    assert (await _consulta("a", "chave-1")).failed == {"k": "quota"}
+    assert (await _consulta("a", "chave-2")).failed == {}
+    assert (await _consulta("b", "chave-1")).failed == {}
+    registro = " ".join(ratelimit._REGISTRY)
+    assert "chave-1" not in registro
+    assert hashlib.sha256(b"a:chave-1").hexdigest()[:16] not in registro

@@ -25,7 +25,6 @@ seja corrigido UMA vez, não quatro:
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence
 
@@ -151,7 +150,9 @@ async def resolve_bulk(
         return out
 
     quota = buckets_for(
-        hashlib.sha256(f"{name}:{quota_identity}".encode("utf-8")).hexdigest()[:16],
+        # ``hash`` tem chave sorteada por processo: separa as cotas sem guardar a
+        # credencial nem um digest dela que sirva fora daqui.
+        str(hash((name, quota_identity))),
         requests_per_minute=cfg.requests_per_minute,
         requests_per_day=cfg.requests_per_day,
     )
