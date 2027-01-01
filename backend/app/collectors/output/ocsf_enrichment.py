@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["UNAVAILABLE", "ocsf_event"]
 
-#: ``value`` é obrigatório no objeto enrichment. A rota pode ter removido o campo
-#: de origem (redação ou ``drop_raw``): o contexto segue, sem inventar o valor.
+#: ``value`` é obrigatório no objeto enrichment, e nem sempre há um que possa sair: a
+#: rota removeu o campo, ou ele só existe em ``raw``. O contexto segue sem ele.
 UNAVAILABLE = "unavailable"
 
 _MAX_NAME = 256
@@ -51,9 +51,13 @@ def _resolver(key: str) -> Any:
     return compile_source(key)
 
 
-def _attribute_value(envelope: Mapping[str, Any], key: str) -> str:
+def _attribute_value(normalized: Mapping[str, Any], key: str) -> str:
+    """O valor consultado, lido SÓ do que este destino já recebe.
+
+    ``raw`` não vai para um destino OCSF, então ninguém o redige pensando nele: um
+    ``raw.user.email`` em claro apareceria ao lado do mesmo e-mail mascarado."""
     try:
-        value = _resolver(key).search(envelope)
+        value = _resolver(key).search({"normalized": normalized})
     except Exception:  # noqa: BLE001 — a política validou a expressão; aqui é a saída
         return UNAVAILABLE
     if value is None or isinstance(value, (dict, list, tuple, set)):
@@ -81,7 +85,7 @@ def _put(tree: Dict[str, Any], path: str, value: Any) -> None:
     cur[parts[-1]] = value
 
 
-def _build(envelope: Mapping[str, Any], enrichment: Mapping[str, Any]) -> List[Dict[str, Any]]:
+def _build(normalized: Mapping[str, Any], enrichment: Mapping[str, Any]) -> List[Dict[str, Any]]:
     sources = enrichment.get("_sources")
     if not isinstance(sources, list):
         return []
@@ -108,7 +112,7 @@ def _build(envelope: Mapping[str, Any], enrichment: Mapping[str, Any]) -> List[D
         enricher = str(source.get("enricher") or "unknown")
         entry: Dict[str, Any] = {
             "name": key.removeprefix("normalized.")[:_MAX_NAME],
-            "value": _attribute_value(envelope, key),
+            "value": _attribute_value(normalized, key),
             "type": _TYPES.get(enricher, enricher),
             "provider": enricher,
             "data": data,
@@ -150,7 +154,7 @@ def ocsf_event(envelope: Mapping[str, Any]) -> Mapping[str, Any]:
     if not enrichment and not tags:
         return normalized
     try:
-        entries = _build(envelope, enrichment) if isinstance(enrichment, Mapping) else []
+        entries = _build(normalized, enrichment) if isinstance(enrichment, Mapping) else []
         metadata = _labels(normalized.get("metadata"), tags)
     except Exception:  # noqa: BLE001 — contexto é observador: o evento sai sem ele
         logger.warning(

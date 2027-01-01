@@ -166,14 +166,38 @@ def test_campo_enriquecido_redigido_sai_redigido():
     assert "matriz" not in json.dumps(ocsf_event(redigido))
 
 
-def test_chave_do_raw_descartado_mantem_o_contexto():
+@pytest.mark.parametrize("origem", [
+    "raw.conta.email",
+    "raw.conta.email || normalized.actor.user.email_addr",
+    "[raw.conta.email, normalized.actor.user.name][0]",
+    "join('', [raw.conta.email])",
+])
+def test_valor_que_so_existe_no_raw_nao_sai_para_destino_ocsf(origem):
+    """O destino OCSF nunca recebeu ``raw``: quem mascarou o e-mail no evento não tinha
+    por que mascarar também ali."""
+    email = "maria@example.com"
+    env = _envelope()
+    env["raw"]["conta"] = {"email": email}
+    env["normalized"]["actor"] = {"user": {"name": "maria", "email_addr": email}}
+    regra = _rule("pessoa", "table_exact", {"area": "pessoa.area"}, table="pessoas")
+    regra["key"] = {"source": origem, "kind": "user"}
+    redigido = apply_pii_redaction(
+        _enrich(env, (regra, {"area": "financeiro"})),
+        compile_pii_redaction([
+            {"path": "normalized.actor.user.email_addr", "action": "mask"},
+        ]),
+    )
+    evento = ocsf_event(redigido)
+    assert email not in json.dumps(evento)
+    assert evento["enrichments"][0]["data"] == {"pessoa": {"area": "financeiro"}}
+
+
+def test_chave_do_raw_mantem_o_contexto():
     regra = _rule("host", "table_exact", {"dono": "host.dono"}, table="servidores")
     regra["key"] = {"source": "raw.origem.host", "kind": "user"}
-    env = _enrich(_envelope(), (regra, {"dono": "infra"}))
-    assert ocsf_event(env)["enrichments"][0]["value"] == "srv-01"
-    env.pop("raw")
-    item = ocsf_event(env)["enrichments"][0]
+    item = ocsf_event(_enrich(_envelope(), (regra, {"dono": "infra"})))["enrichments"][0]
     assert (item["name"], item["value"]) == ("raw.origem.host", UNAVAILABLE)
+    assert item["data"] == {"host": {"dono": "infra"}}
 
 
 # ── evento torto não derruba a entrega ──────────────────────────────────────
