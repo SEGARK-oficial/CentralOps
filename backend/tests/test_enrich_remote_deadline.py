@@ -725,6 +725,29 @@ async def test_primeira_etapa_lenta_nao_impede_a_segunda_de_consultar(redis, mon
     await shared.aclose()
 
 
+async def test_limite_por_ciclo_soma_os_lotes_e_zera_no_ciclo_seguinte(redis, monkeypatch):
+    """O limite da tela vale para a SOMA dos lotes do ciclo. Sem zerar, as consultas
+    parariam de vez depois de alguns ciclos."""
+    monkeypatch.setattr(settings, "ENRICH_REMOTE_BATCH_BUDGET_S", 0.1, raising=False)
+    monkeypatch.setattr(settings, "ENRICH_CYCLE_BUDGET_S", 0.1, raising=False)
+    shared = shared_mod.SharedState()
+    rt, politica = _rt(shared), compile_policy([_regra("um", A)])
+    ATUAL[A].prende("lento")
+
+    async def lote(chave):
+        await _enrich_remote_batch(rt, politica, _lote(chave), 1, None, apply, ApplyStats())
+
+    rt.begin_cycle(1)
+    await lote("lento")
+    await lote("depois-do-limite")
+    assert ATUAL[A].chamadas == [["lento"]]
+
+    rt.begin_cycle(1)
+    await lote("ciclo-novo")
+    assert ATUAL[A].chamadas == [["lento"], ["ciclo-novo"]]
+    await shared.aclose()
+
+
 async def test_primeira_etapa_fica_com_quase_todo_o_prazo():
     """Dividir por igual faria um provedor que responde em 60% do prazo nunca servir."""
     prazos = []
