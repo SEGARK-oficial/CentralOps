@@ -178,6 +178,8 @@ services:
       - DFIR_IRIS_TLS_SKIP_VERIFY=${DFIR_IRIS_TLS_SKIP_VERIFY:-0}
     volumes:
       - app-data:/app/data
+      # As mesmas bases do processador: o console mostra o que há aqui e testa a fonte.
+      - ${ENRICH_GEOIP_HOST_DIR:-./geoip}:/var/lib/centralops/geoip:ro
     expose:
       - "8000"
     # readiness real (DB+Redis), batendo direto no uvicorn (:8000),
@@ -973,6 +975,14 @@ services:
       - CORRELATION_MAX_RULES_PER_ORG=${CORRELATION_MAX_RULES_PER_ORG:-200}
       # ADR-LOCAL-0002 — enriquecimento. Nasce LIGADO (a doc dizia o contrário).
       - ENRICHMENT_ENABLED=${ENRICHMENT_ENABLED:-true}
+      # Ajustes finos do enriquecimento, que só roda neste serviço. Os do dia a dia
+      # ficam no console (Configuração › Enriquecimento).
+      - ENRICH_REMOTE_LATE_TIMEOUT_S=${ENRICH_REMOTE_LATE_TIMEOUT_S:-30}
+      - ENRICH_REMOTE_LATE_MAX_TASKS=${ENRICH_REMOTE_LATE_MAX_TASKS:-32}
+      - ENRICH_REDIS_TIMEOUT_S=${ENRICH_REDIS_TIMEOUT_S:-0.25}
+      - ENRICH_TABLE_MAX_STALE_S=${ENRICH_TABLE_MAX_STALE_S:-86400}
+      - ENRICH_TABLE_LOAD_TIMEOUT_S=${ENRICH_TABLE_LOAD_TIMEOUT_S:-300}
+      - ENRICH_HTTP_MAX_BYTES=${ENRICH_HTTP_MAX_BYTES:-33554432}
       - SERVICE_ROLE=raw-processor
       - APP_MASTER_KEY=${APP_MASTER_KEY:-}
       # 5 — observabilidade OTLP-PUSH p/ o Collector externo
@@ -1018,6 +1028,9 @@ services:
     working_dir: /app
     volumes:
       - app-data:/app/data
+      # Bases GeoIP (.mmdb) baixadas por quem opera: a licença não deixa a imagem
+      # trazê-las. Basta trocar o arquivo; não precisa reiniciar.
+      - ${ENRICH_GEOIP_HOST_DIR:-./geoip}:/var/lib/centralops/geoip:ro
       - collector-logs:/var/log/centralops/collectors
     depends_on:
       postgres:

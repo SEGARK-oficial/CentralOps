@@ -342,20 +342,42 @@ def test_teto_padrao_aceita_o_maior_arquivo_que_a_tela_aceita(modo, linhas):
     assert settings.ENRICH_LRU_BYTES == config_loader.DEFAULTS["lru_bytes"]
 
 
-def test_limite_gravado_pela_migracao_antiga_vale_como_padrao():
+def test_limite_antigo_so_vira_o_atual_se_ninguem_editou_a_linha():
     """A linha de configuração nasce preenchida: sem isto, toda instalação existente
-    ficaria com o teto antigo sob a conta nova, e recusaria o que hoje carrega."""
+    ficaria com o teto antigo sob a conta nova, e recusaria o que hoje carrega. Já o
+    que alguém digitou vale como foi digitado, mesmo que seja o número antigo."""
+    from datetime import datetime, timedelta
+
     from backend.app.db import models as m
 
-    def _le(**bytes_):
-        linha = m.EnrichmentConfig(id=1, enabled=True, **bytes_)
+    campos = ("max_table_bytes", "lru_bytes", "singleflight_wait_ms")
+    antigos = dict(zip(campos, (32 << 20, 64 << 20, 50)))
+    atuais = tuple(config_loader.DEFAULTS[c] for c in campos)
+    subiu = datetime(2026, 9, 10)
+
+    def _linha(**valores):
+        return m.EnrichmentConfig(
+            id=1, enabled=True, created_at=subiu, updated_at=subiu, **valores
+        )
+
+    def _le(linha):
         snap = config_loader._snapshot_from_row(linha)
         return snap.max_table_bytes, snap.lru_bytes, snap.singleflight_wait_ms
 
-    campos = ("max_table_bytes", "lru_bytes", "singleflight_wait_ms")
-    atuais = tuple(config_loader.DEFAULTS[c] for c in campos)
-    assert _le(**dict(zip(campos, (32 << 20, 64 << 20, 50)))) == atuais
-    assert _le(**dict(zip(campos, (48 << 20, 80 << 20, 60)))) == (48 << 20, 80 << 20, 60)
+    assert _le(_linha(**antigos)) == atuais
+    assert _le(_linha(**dict(zip(campos, (48 << 20, 80 << 20, 60))))) == (48 << 20, 80 << 20, 60)
+
+    editada = _linha(**antigos)
+    editada.updated_at = subiu + timedelta(days=1)
+    assert _le(editada) == (32 << 20, 64 << 20, 50)
+
+    # Salvar outro campo não traz os limites antigos de volta; digitar um deles, sim.
+    salva = _linha(**antigos)
+    config_loader.begin_edit(salva)
+    salva.redis_host = "redis-enrich"
+    assert _le(salva) == atuais
+    salva.singleflight_wait_ms = 50
+    assert _le(salva) == (*atuais[:2], 50)
     assert atuais[2] >= config_loader.DEFAULTS["remote_batch_budget_ms"], (
         "o segundo worker espera a resposta do primeiro enquanto o lote puder"
     )
