@@ -71,6 +71,8 @@ def _growth(node: Mapping[str, Any], size: float, depth: int) -> float:
         out = sum(_growth(kid, size, below) for kid in kids)
     elif kind == "function_expression":
         name = node["value"]
+        if name == "join":
+            return _join_growth(kids, size, below)
         out = sum(_growth(kid, size, below) for kid in kids if kid["type"] != "expref")
         for kid in kids:
             if kid["type"] == "expref":  # avaliada em cada elemento da lista
@@ -78,13 +80,25 @@ def _growth(node: Mapping[str, Any], size: float, depth: int) -> float:
                 out = per_item if name == "map" else out
         if name in _SCALAR_FUNCTIONS:
             return 1
-        if name in ("to_string", "join"):
-            # ``to_string`` escapa aspas e barras; ``join`` repete o separador.
+        if name == "to_string":  # escapa aspas e barras
             out *= 2
     elif kind in ("key_val_pair", "flatten"):
         return _growth(kids[0], size, below)
     else:  # campo, índice, fatia, ``@``
         return size
+    return _within_limit(out)
+
+
+def _join_growth(kids: Any, size: float, depth: int) -> float:
+    """O separador se repete a cada item. Tirado do evento, ele tem o tamanho do evento,
+    e o resultado cresce com o quadrado dele; por isso só vale texto fixo."""
+    if len(kids) != 2 or kids[0]["type"] != "literal":
+        raise ExpressionTooComplex("o separador de ``join`` precisa ser um texto fixo")
+    # Um item vazio ocupa três caracteres na lista (``"",``) e traz um separador inteiro.
+    return _within_limit(_growth(kids[1], size, depth) * (1 + len(str(kids[0]["value"])) / 3))
+
+
+def _within_limit(out: float) -> float:
     if out > MAX_GROWTH:
         raise ExpressionTooComplex(
             f"a expressão pode multiplicar o tamanho do evento por mais de {MAX_GROWTH}: "

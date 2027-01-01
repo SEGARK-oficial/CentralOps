@@ -152,6 +152,7 @@ class GreyNoiseEnricher:
 register(
     EnricherRegistration(
         name="greynoise",
+        only_public_ips=True,
         factory=lambda cfg: GreyNoiseEnricher(cfg),
         caps=_CAPS,
         config_schema=GreyNoiseConfig,

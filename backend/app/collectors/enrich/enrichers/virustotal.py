@@ -178,6 +178,7 @@ def flatten(body: Any) -> Optional[Mapping[str, Any]]:
 register(
     EnricherRegistration(
         name="virustotal",
+        only_public_ips=True,
         factory=lambda cfg: VirusTotalEnricher(cfg),
         caps=_CAPS,
         config_schema=VirusTotalConfig,

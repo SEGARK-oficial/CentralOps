@@ -129,7 +129,9 @@ def _checked_socket(addr_info: Any) -> socket.socket:
 
 
 async def _only_same_origin(_session: Any, _ctx: Any, params: Any) -> None:
-    location = params.response.headers.get("Location") or ""
+    # ``URI`` é a forma antiga, e o aiohttp também a segue.
+    headers = params.response.headers
+    location = headers.get("Location") or headers.get("URI") or ""
     target = params.response.url.join(URL(location))
     if target.origin() != params.response.url.origin():
         raise UnexpectedRedirect(

@@ -259,7 +259,8 @@ class OpenCTIEnricher:
 
                 # GraphQL devolve 200 com `errors` — tratar como sucesso é o erro
                 # clássico de integração GraphQL e produziria tabela vazia silenciosa.
-                body = body if isinstance(body, Mapping) else {}
+                if not isinstance(body, Mapping):
+                    raise ValueError("OpenCTI respondeu sem um objeto JSON")
                 if body.get("errors"):
                     messages = [
                         str(e.get("message") if isinstance(e, Mapping) else e)[:200]
@@ -267,11 +268,12 @@ class OpenCTIEnricher:
                     ]
                     raise ValueError(f"OpenCTI GraphQL devolveu erros: {'; '.join(messages)}")
 
-                data = body.get("data") or {}
-                container = (
-                    data.get("indicators") if is_indicators
-                    else data.get("stixCyberObservables")
-                ) or {}
+                wanted = "indicators" if is_indicators else "stixCyberObservables"
+                container = (body.get("data") or {}).get(wanted)
+                if not isinstance(container, Mapping):
+                    # Um proxy no caminho responde 200 sem nada. Aceitar trocaria a
+                    # tabela boa por uma vazia, e todo indicador viraria "nada consta".
+                    raise ValueError(f"a resposta do OpenCTI não trouxe {wanted!r}")
                 edges = container.get("edges") or []
                 for edge in edges:
                     node = (edge or {}).get("node") or {}

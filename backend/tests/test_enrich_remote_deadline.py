@@ -11,6 +11,7 @@ teste manda.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -236,6 +237,80 @@ async def _quieto(shared):
 
 def _tags(env):
     return env["_centralops"].get("enrichment_tags", [])
+
+
+# ── o que o provedor não pode conhecer ───────────────────────────────────────
+
+
+@pytest.fixture()
+def so_ip_publico(monkeypatch):
+    reg = dataclasses.replace(registry_mod.get(A), only_public_ips=True)
+    original = registry_mod.get
+    monkeypatch.setattr(registry_mod, "get", lambda nome: reg if nome == A else original(nome))
+
+
+async def test_ip_interno_nao_abre_consulta_nem_conta_como_falha(redis, so_ip_publico):
+    shared = shared_mod.SharedState()
+    politica = compile_policy([_regra(on_error="tag")])
+    lote = _lote("10.0.0.5", "8.8.8.8", "100.64.0.7")
+    res = await _resolve(shared, politica, lote, budget_s=FOLGA_S)
+    assert ATUAL[A].chamadas == [["8.8.8.8"]]
+    assert not res.failed("r", "10.0.0.5") and not res.failed("r", "100.64.0.7")
+    assert res.get("r", "10.0.0.5") == (False, None), "não consultado não é 'nada consta'"
+    assert not [k for k in redis.data if "10.0.0.5" in k]
+
+
+async def test_ip_interno_travado_por_outro_worker_nao_degrada(redis, so_ip_publico):
+    """O par trava, não consulta e solta: para quem esperava, parecia falha."""
+    politica = compile_policy([_regra(on_error="tag")])
+    a, b = shared_mod.SharedState(), shared_mod.SharedState()
+    respostas = await asyncio.gather(*(
+        _resolve(s, politica, _lote("10.0.0.5", "8.8.8.8"), budget_s=FOLGA_S) for s in (a, b)
+    ))
+    assert [r.failed("r", "10.0.0.5") for r in respostas] == [False, False]
+
+
+@pytest.mark.parametrize("sem_l2,budget_s", [(True, 1.0), (False, 0.0)])
+async def test_ip_interno_nao_degrada_nem_quando_a_etapa_nao_roda(
+    redis, so_ip_publico, monkeypatch, sem_l2, budget_s
+):
+    if sem_l2:
+        monkeypatch.setattr(settings, "ENRICH_REDIS_URL", "", raising=False)
+    res = await _resolve(
+        shared_mod.SharedState(), compile_policy([_regra()]), _lote("10.0.0.5", "8.8.8.8"),
+        budget_s=budget_s,
+    )
+    assert res.failed("r", "8.8.8.8") and not res.failed("r", "10.0.0.5")
+
+
+def test_todo_provedor_que_so_atende_ip_publico_declara_isso():
+    """Quem filtra dentro da consulta e não declara volta a abrir uma por lote."""
+    from pathlib import Path
+
+    import backend.app.collectors.enrich.enrichers as pacote
+
+    filtram = {
+        f.stem for f in Path(pacote.__file__).parent.glob("*.py")
+        if "only_public_ips=" in f.read_text(encoding="utf-8")
+    } if Path(pacote.__file__).suffix == ".py" else set()
+    declaram = {
+        n for n in registry_mod.registered_names() if registry_mod.get(n).only_public_ips
+    }
+    assert {"abuseipdb", "greynoise", "otx", "virustotal"} <= declaram
+    assert filtram <= declaram
+
+
+async def test_provedor_lento_que_responde_em_parte_nao_e_pausado(redis, monkeypatch):
+    monkeypatch.setattr(settings, "ENRICH_REMOTE_LATE_TIMEOUT_S", 0.05, raising=False)
+    monkeypatch.setattr(settings, "ENRICH_BREAKER_FAILURE_THRESHOLD", 2, raising=False)
+    shared = shared_mod.SharedState()
+    p = ATUAL[A]
+    for i in range(4):
+        p.prende(f"lenta{i}")
+        await _resolve(shared, compile_policy([_regra()]), _lote(f"ok{i}", f"lenta{i}"), budget_s=0.02)
+        await _quieto(shared)
+    assert len(p.chamadas) == 4
+    assert f"breaker:enrich:1:{A}:open" not in redis.data
 
 
 # ── resposta parcial e consulta tardia ───────────────────────────────────────

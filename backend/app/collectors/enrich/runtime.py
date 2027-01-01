@@ -51,6 +51,7 @@ from .contract import NOT_APPLICABLE, EnrichContext, EnricherRegistration, Looku
 from .dsl import CompiledEnrichRule, CompiledPolicy, compile_policy
 from .errors import error_reason, error_text
 from .radix import embedded_ipv4
+from .remote import is_public_ip
 from .shared import SharedState
 from .sizing import measure_table_bytes
 from .tables import Served, TableRequest
@@ -391,6 +392,8 @@ class _RemoteCall:
         self._answers: Dict[str, "asyncio.Future[_Answer]"] = {}
         self._unsaved: Dict[str, Optional[Mapping[str, Any]]] = {}
         self._asking = False
+        #: O provedor respondeu alguma chave: lento não é o mesmo que fora do ar.
+        self._replied = False
 
     def register(self) -> Dict[str, "asyncio.Future[_Answer]"]:
         """Anuncia as chaves no processo: outro lote que as queira espera por esta."""
@@ -437,6 +440,7 @@ class _RemoteCall:
         if value is NOT_APPLICABLE:
             self._settle(key, CacheState.UNKNOWN)
             return
+        self._replied = True
         self._unsaved[self._keys[key]] = value
         self._cache.put_local(
             self._keys[key], value, ttl_s=self._ttl_s, negative_ttl_s=self._negative_ttl_s
@@ -576,14 +580,21 @@ class _RemoteCall:
         self._fail(keys, reason)
         if late:
             _count_late(rule.enricher, "timeout" if reason == "timeout" else "error")
-        # Cota (429 com Retry-After) abre na primeira: o provedor mandou esperar e
-        # insistir só antecipa o próximo 429. Erro comum conta para o limiar.
-        retry_after = getattr(exc, "retry_after_s", None)
-        await self._runtime._breaker_failure(  # noqa: SLF001
-            self._cache, breaker_id, rule.enricher,
-            open_now=retry_after is not None,
-            min_cooldown_s=float(retry_after) if retry_after is not None else 0.0,
-        )
+        if reason == "timeout" and self._replied:
+            # Não deu tempo de tudo, mas ele responde: pausá-lo jogaria fora as
+            # respostas dos próximos lotes.
+            await self._runtime._breaker_success(  # noqa: SLF001
+                self._cache, breaker_id, rule.enricher
+            )
+        else:
+            # Cota (429 com Retry-After) abre na primeira: o provedor mandou esperar e
+            # insistir só antecipa o próximo 429. Erro comum conta para o limiar.
+            retry_after = getattr(exc, "retry_after_s", None)
+            await self._runtime._breaker_failure(  # noqa: SLF001
+                self._cache, breaker_id, rule.enricher,
+                open_now=retry_after is not None,
+                min_cooldown_s=float(retry_after) if retry_after is not None else 0.0,
+            )
         logger.warning(
             "enricher remoto %r falhou: %s", rule.enricher, error_text(exc),
             extra={"event": "enrich.remote_failed", "enricher": rule.enricher},
@@ -910,7 +921,7 @@ class EnrichRuntime:
         asked = [
             (rule, keys)
             for rule in (policy.remote_rules() if rules is None else rules)
-            if (keys := _distinct_keys(batch, rule))
+            if (keys := _askable(rule, _distinct_keys(batch, rule)))
         ]
         if not asked:
             return answers.resolution()
@@ -1493,6 +1504,14 @@ def _settings():
     from ...core.config import settings
 
     return settings
+
+
+def _askable(rule: CompiledEnrichRule, keys: List[str]) -> List[str]:
+    """Só o que o provedor pode conhecer. O resto não é falha nem "nada consta"."""
+    reg = registry.get(rule.enricher)
+    if reg is None or not reg.only_public_ips or rule.key_kind != "ip":
+        return keys
+    return [k for k in keys if is_public_ip(k)]
 
 
 def _distinct_keys(

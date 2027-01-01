@@ -107,6 +107,7 @@ class AbuseIPDBEnricher:
 register(
     EnricherRegistration(
         name="abuseipdb",
+        only_public_ips=True,
         factory=lambda cfg: AbuseIPDBEnricher(cfg),
         caps=_CAPS,
         config_schema=AbuseIPDBConfig,

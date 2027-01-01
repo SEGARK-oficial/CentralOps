@@ -202,7 +202,11 @@ class TaxiiEnricher:
                     resp.raise_for_status()
                     body = await resp.json(content_type=None)
 
-                objects = (body or {}).get("objects") or []
+                # Coleção vazia é ``{}``. Corpo vazio é um proxy no caminho, e aceitá-lo
+                # trocaria a tabela boa por uma sem nada.
+                if not isinstance(body, Mapping):
+                    raise ValueError("o servidor TAXII respondeu sem um objeto JSON")
+                objects = body.get("objects") or []
                 for obj in objects:
                     if not isinstance(obj, Mapping):
                         continue
@@ -214,9 +218,9 @@ class TaxiiEnricher:
                         key, value = parsed
                         rows[key] = value
 
-                if not (body or {}).get("more"):
+                if not body.get("more"):
                     break
-                cursor = (body or {}).get("next")
+                cursor = body.get("next")
                 if not cursor:
                     # `more: true` sem `next` é servidor fora do padrão. Parar é
                     # o certo: continuar pediria a mesma página para sempre.

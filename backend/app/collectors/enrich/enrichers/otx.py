@@ -152,6 +152,7 @@ class OTXEnricher:
 register(
     EnricherRegistration(
         name="otx",
+        only_public_ips=True,
         factory=lambda cfg: OTXEnricher(cfg),
         caps=_CAPS,
         config_schema=OTXConfig,

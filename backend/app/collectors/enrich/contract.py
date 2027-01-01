@@ -280,6 +280,9 @@ class EnricherRegistration:
     #: por lote). A tabela só recarrega quando ela muda. ``None`` = não há como saber,
     #: e a tabela vale por ``suggested_ttl_s``, como num feed.
     table_version: Optional[Callable[[EnrichContext], Hashable]] = None
+    #: Só para enricher remoto: o provedor só conhece endereço público. O motor nem abre
+    #: consulta para os outros, que aparecem em quase todo lote.
+    only_public_ips: bool = False
 
     def describe(self) -> Dict[str, Any]:
         """Forma serializável para o endpoint de catálogo (a UI lê isto)."""

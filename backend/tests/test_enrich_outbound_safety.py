@@ -139,7 +139,10 @@ async def test_lista_de_cidr_vale_na_conexao_e_nao_so_no_cadastro(monkeypatch):
     assert await resolver.resolve("intel.example.com", 443), "host liberado por nome"
 
 
-async def test_redirecionamento_para_outra_origem_nao_e_seguido(servidor, libera_loopback):
+@pytest.mark.parametrize("cabecalho", ["Location", "URI"])
+async def test_redirecionamento_para_outra_origem_nao_e_seguido(
+    servidor, libera_loopback, cabecalho
+):
     vistos: List[str] = []
 
     async def _outro(req):
@@ -149,7 +152,9 @@ async def test_redirecionamento_para_outra_origem_nao_e_seguido(servidor, libera
     destino = await servidor(_outro)
 
     async def _h(req):
-        raise web.HTTPFound(f"{destino}/interno?token=segredo")
+        return web.Response(
+            status=302, headers={cabecalho: f"{destino}/interno?token=segredo"}
+        )
 
     with pytest.raises(http_client.UnexpectedRedirect) as erro:
         await _taxii(await servidor(_h)).load(CTX)
@@ -166,6 +171,43 @@ async def test_redirecionamento_na_mesma_origem_e_seguido(servidor, libera_loopb
 
     tabela = await _taxii(await servidor(_h)).load(CTX)
     assert tabela.entry_count == 1
+
+
+@pytest.mark.parametrize("corpo", ["", "null", "[]", '"ok"'])
+@pytest.mark.parametrize("tipo", ["taxii", "opencti"])
+async def test_resposta_sem_conteudo_nao_vira_tabela_vazia(
+    servidor, libera_loopback, tipo, corpo
+):
+    """Um proxy no caminho responde 200 sem nada. Aceitar trocaria a última tabela boa
+    por uma vazia, e todo indicador passaria a "nada consta"."""
+    async def _h(req):
+        return web.Response(text=corpo, content_type="application/json")
+
+    url = await servidor(_h)
+    alvo: Any = _taxii(url) if tipo == "taxii" else OpenCTIEnricher({"url": url})
+    with pytest.raises(ValueError):
+        await alvo.load(CTX)
+
+
+@pytest.mark.parametrize("corpo", [{}, {"data": None}, {"data": {"outra": {"edges": []}}}])
+async def test_opencti_sem_a_lista_pedida_e_erro(servidor, libera_loopback, corpo):
+    async def _h(req):
+        return web.json_response(corpo)
+
+    with pytest.raises(ValueError, match="stixCyberObservables"):
+        await OpenCTIEnricher({"url": await servidor(_h)}).load(CTX)
+
+
+async def test_colecao_vazia_continua_valida(servidor, libera_loopback):
+    """O padrão TAXII manda ``{}`` quando não há objetos; o GraphQL, uma lista vazia."""
+    async def _h(req):
+        if req.path.endswith("/graphql"):
+            return web.json_response({"data": {"stixCyberObservables": {"edges": []}}})
+        return web.json_response({})
+
+    url = await servidor(_h)
+    assert (await _taxii(url).load(CTX)).entry_count == 0
+    assert (await OpenCTIEnricher({"url": url}).load(CTX)).entry_count == 0
 
 
 async def test_id_da_colecao_nao_muda_o_caminho(servidor, libera_loopback):
@@ -354,6 +396,12 @@ DOBRA = "|".join(["[@,@][]"] * 20)
     "|".join(["{a:@,b:@}.[a,b][]"] * 12),
     "to_string(" * 20 + "@" + ")" * 20,
     "|".join(["join(@,[@,@])"] * 12),
+    "|".join(["join('',[@,@])"] * 12),
+    # O separador tirado do evento se repete a cada item: 10 KB viravam 16 MB.
+    "join(to_string(@), normalized.itens)",
+    "join(raw.sep, raw.itens)",
+    "raw.itens[*].join(to_string(@), values(@))",
+    "join('" + "x" * 400 + "', raw.itens)",
     "raw.itens[*]." + "|".join(["[@,@][]"] * 12),
     "raw.itens[?" + "|".join(["[@,@][]"] * 12) + "]",
     "map(&" + "|".join(["[@,@][]"] * 12) + ", raw.itens)",
@@ -382,6 +430,7 @@ def test_expressao_que_explode_e_recusada_no_cadastro(expr):
     "raw.evidence[].processes[].file.hashes[].value | [0]",
     "sort_by(raw.itens, &score)[-1].id",
     "map(&to_string(id), raw.itens) | join(',', @)",
+    "join(', ', [" + ", ".join(f"raw.campo{i}" for i in range(25)) + "])",
     "raw.itens[?contains(['22','3389','445'], porta) && acao != 'negar'].ip | [0]",
     "raw.porta && contains([" + ",".join(f"'{p}'" for p in range(1000, 1300)) + "], raw.porta)",
     "contains([raw.a, raw.b], 'x') || contains([raw.c, raw.d], 'y') || contains([raw.e, raw.f], 'z')",
