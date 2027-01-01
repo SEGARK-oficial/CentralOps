@@ -869,7 +869,7 @@
     "attentionTitle_other": "{{count}} pontos precisam de atenção",
     "attentionBody": "A política está ligada, mas parte do contexto pode não estar chegando aos eventos.",
     "waitingTitle": "Configurado, ainda sem prova de que funciona",
-    "waitingBody": "Nenhuma consulta foi registrada na última hora. O estado muda sozinho quando chegarem eventos.",
+    "waitingBody": "Falta uma consulta recente respondida. O estado muda sozinho quando chegarem eventos.",
     "unreadTitle": "Não foi possível confirmar se está funcionando",
     "unreadBody": "A configuração está completa, mas os registros de consulta não puderam ser lidos agora.",
     "failuresTitle": "Falhas recentes",

@@ -336,3 +336,25 @@ def test_base_presa_nao_prende_a_tela(api, monkeypatch) -> None:
         solta.set()
     assert (row["status"], row["reason"]) == ("not_tested", "load_failed")
     assert took < 10
+
+
+def test_carga_leva_o_contexto_da_requisicao(api, monkeypatch) -> None:
+    """A carga roda em outra thread: sem levar o contexto, o log dela perde o id
+    de correlação e o erro sai no idioma errado."""
+    from backend.app.collectors.enrich import registry
+    from backend.app.core import request_locale
+
+    visto = []
+    cls = type(registry.get("table_exact").factory({}))
+    real = cls.load
+
+    async def _load(self, ctx):
+        visto.append(request_locale.get_locale())
+        return await real(self, ctx)
+
+    monkeypatch.setattr(cls, "load", _load)
+    org = api.org("ClienteA")
+    api.table(org, "ativos", {"alice": {"dono": "ti"}})
+    monkeypatch.setattr(request_locale, "parse_accept_language", lambda _header: "es")
+    assert _one(api, table_rule(), organization_id=org)["status"] == "hit"
+    assert visto == ["es"]

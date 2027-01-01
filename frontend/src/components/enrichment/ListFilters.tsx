@@ -46,7 +46,6 @@ export const ListFilters: React.FC<Props> = ({
             value={filter}
             onValueChange={(v) => onFilter(String(v))}
             options={filterOptions}
-            size="sm"
           />
         </div>
       ) : null}

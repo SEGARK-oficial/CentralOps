@@ -869,7 +869,7 @@
     "attentionTitle_other": "{{count}} items need attention",
     "attentionBody": "The policy is on, but some of the context may not be reaching the events.",
     "waitingTitle": "Set up, but not proven to work yet",
-    "waitingBody": "No lookup was recorded in the last hour. The status changes by itself once events arrive.",
+    "waitingBody": "No recent lookup has been answered yet. The status changes by itself once events arrive.",
     "unreadTitle": "Could not confirm whether it is working",
     "unreadBody": "The setup is complete, but the lookup records could not be read right now.",
     "failuresTitle": "Recent failures",

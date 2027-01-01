@@ -13,6 +13,7 @@ da fonte.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
@@ -100,7 +101,12 @@ def _load_local(
     ctx = EnrichContext(
         organization_id=int(org_id), config=config, secret_ref=None, table=rule.table
     )
-    loading = _LOADERS.submit(lambda: asyncio.run(reg.factory(config).load(ctx)))
+    # O contexto da requisição (id de correlação, idioma, alcance de rede) não
+    # atravessa para outra thread sozinho.
+    request = contextvars.copy_context()
+    loading = _LOADERS.submit(
+        request.run, lambda: asyncio.run(reg.factory(config).load(ctx))
+    )
     try:
         table = loading.result(timeout=_LOAD_TIMEOUT_S)
     except FileNotFoundError:
