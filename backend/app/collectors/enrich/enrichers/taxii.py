@@ -240,7 +240,10 @@ class TaxiiEnricher:
                 len(rows), dict(sorted(stats.items())),
                 extra={"event": "enrich.taxii.loaded", "skipped": stats},
             )
-        return ExpiringLookupTable(rows, enricher="taxii", load_stats=stats)
+        # Em thread: indexar centenas de milhares de linhas pararia o laço de todos.
+        return await asyncio.to_thread(
+            ExpiringLookupTable, rows, enricher="taxii", load_stats=stats
+        )
 
 
 async def _resolve_secret(ctx: EnrichContext) -> Optional[str]:

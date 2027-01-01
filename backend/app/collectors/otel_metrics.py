@@ -231,6 +231,9 @@ _SPEC: Dict[str, Dict[str, Any]] = {
     # Lotes em que alguma chave ficou sem resposta dentro do prazo. O evento segue
     # marcado (``on_error``) e a consulta termina em segundo plano.
     "collector_enrich_budget_exhausted_total": {"kind": "counter", "unit": "1", "labels": ("org_id",)},
+    # Idade da tabela de FEED em uso, medida a cada lote. Cresce quando a renovação
+    # falha: o evento segue enriquecido, com inteligência cada vez mais velha.
+    "collector_enrich_table_age_seconds": {"kind": "gauge", "unit": "s", "labels": ("enricher", "org_id")},
     # Falhas do Redis de enriquecimento. ``op`` ∈ {read, write, lock}. Sem ele cada
     # worker repaga a consulta, e o disjuntor por fonte deixa de ser compartilhado.
     "collector_enrich_l2_errors_total": {"kind": "counter", "unit": "1", "labels": ("op",)},

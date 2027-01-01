@@ -18,6 +18,7 @@ from typing import (
     Awaitable,
     Callable,
     Dict,
+    Hashable,
     Iterable,
     Mapping,
     Optional,
@@ -70,8 +71,8 @@ class EnricherCapabilities:
 
     Vários destes campos são **contratos de segurança verificados no registro**, não
     metadados de catálogo: ``emits_pii`` recusa o registro, ``redistributable``
-    impede embarcar base de terceiro em imagem, e ``mode``/``p99_budget_ms`` são o
-    que o runtime usa para decidir se o enricher pode rodar no seam puro.
+    impede embarcar base de terceiro em imagem, e ``mode`` é o que o runtime usa para
+    decidir se o enricher roda no seam puro.
     """
 
     #: Tipos de chave que este enricher sabe resolver. Uma regra cujo ``key.kind``
@@ -79,10 +80,8 @@ class EnricherCapabilities:
     key_kinds: frozenset[str]
     mode: str  # ∈ ENRICHER_MODES
     supports_bulk: bool = True
-    #: Orçamento declarado de latência p99 da RESOLUÇÃO. Para ``mode="local"`` é
-    #: também o teto que o wrapper de runtime usa para desabilitar o enricher que
-    #: mentiu sobre não fazer I/O (ver runtime._guarded_load) — ``is_local``
-    #: auto-declarado não pode ser a única defesa.
+    #: Latência p99 esperada da resolução (remoto) ou da carga (local). Informativa: a
+    #: tela mostra, e o motor usa prazos próprios em vez de confiar no que se declara.
     p99_budget_ms: float = 10.0
     suggested_ttl_s: int = 3600
     suggested_negative_ttl_s: int = 300
@@ -277,6 +276,10 @@ class EnricherRegistration:
     #: Campos que o enricher devolve, para a UI montar o editor de `outputs`
     #: sem o usuário adivinhar. Chave → descrição curta.
     output_fields: Mapping[str, str] = field(default_factory=dict)
+    #: Só para enricher local: ``ctx -> versão`` do conteúdo, síncrona e barata (roda
+    #: por lote). A tabela só recarrega quando ela muda. ``None`` = não há como saber,
+    #: e a tabela vale por ``suggested_ttl_s``, como num feed.
+    table_version: Optional[Callable[[EnrichContext], Hashable]] = None
 
     def describe(self) -> Dict[str, Any]:
         """Forma serializável para o endpoint de catálogo (a UI lê isto)."""

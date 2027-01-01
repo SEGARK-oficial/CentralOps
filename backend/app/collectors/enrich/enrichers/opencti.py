@@ -200,8 +200,7 @@ _CAPS = EnricherCapabilities(
     key_kinds=frozenset({"ip", "domain", "url", "file_hash", "mac"}),
     mode="local",
     supports_bulk=True,
-    # Orçamento da CARGA (I/O), não da aplicação. O wrapper de runtime desabilita
-    # o enricher acima de 10× este valor.
+    # Da CARGA (I/O), não da aplicação por evento.
     p99_budget_ms=5_000.0,
     suggested_ttl_s=900,
     suggested_negative_ttl_s=300,
@@ -300,7 +299,10 @@ class OpenCTIEnricher:
                 len(rows), dict(sorted(stats.items())),
                 extra={"event": "enrich.opencti.loaded", "skipped": stats},
             )
-        return ExpiringLookupTable(rows, enricher="opencti", load_stats=stats)
+        # Em thread: indexar centenas de milhares de linhas pararia o laço de todos.
+        return await asyncio.to_thread(
+            ExpiringLookupTable, rows, enricher="opencti", load_stats=stats
+        )
 
 
 def _parse_node(

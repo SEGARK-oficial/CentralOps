@@ -18,7 +18,7 @@ worker que o parser mmdb aceitasse.
 page cache do SO, compartilhadas entre os N forks do worker, não heap por fork.
 Por isso ``approx_bytes`` declara um resident estimado pequeno, e não os 70 MB
 do GeoLite2-City — declarar o tamanho do arquivo faria o teto por fork
-(``ENRICH_MAX_TABLE_BYTES``, 32 MiB) recusar a base mais útil do catálogo por
+(``ENRICH_MAX_TABLE_BYTES``) recusar a base mais útil do catálogo por
 um custo que ela não tem.
 
 **Saída achatada e estável.** O mmdb devolve dicts aninhados e localizados
@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Hashable, Mapping, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -160,6 +160,17 @@ def _open_reader(path: str) -> Any:
     return maxminddb.open_database(path, maxminddb.MODE_AUTO)
 
 
+def base_version(ctx: EnrichContext) -> Hashable:
+    """Identidade do arquivo no disco: trocar a base vale sem reiniciar o worker."""
+    path = os.path.join(_geoip_dir(), GeoIPConfig(**dict(ctx.config or {})).file)
+    try:
+        st = os.stat(path)
+    except OSError:
+        # Quem explica a ausência é a carga; enquanto isso a base já aberta serve.
+        return ("ausente",)
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
 class GeoIPEnricher:
     caps: EnricherCapabilities  # definido abaixo
 
@@ -254,5 +265,6 @@ register(
         tier="beta",
         order=5,
         output_fields=OUTPUT_FIELDS,
+        table_version=base_version,
     )
 )

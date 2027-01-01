@@ -72,6 +72,14 @@ DEFAULTS: Dict[str, Any] = {
     "breaker_window_s": 600,
     "breaker_cooldown_s": 120,
     "breaker_max_cooldown_s": 1920,
+    "max_table_bytes": 128 * 1024 * 1024,
+    "lru_bytes": 192 * 1024 * 1024,
+}
+
+#: Defaults de quando a conta de memória subestimava a tabela em 2,5 vezes. A migração
+#: os gravou na linha de TODA instalação, então gravado não quer dizer escolhido: com a
+#: conta certa, eles recusariam tabelas que hoje carregam.
+_OLD_BYTE_DEFAULTS = {
     "max_table_bytes": 32 * 1024 * 1024,
     "lru_bytes": 64 * 1024 * 1024,
 }
@@ -318,6 +326,11 @@ def parse_redis_url(url: str):
     return host, port, db_index, parsed.scheme == "rediss", (parsed.password or "")
 
 
+def _byte_limit(name: str, stored: Any) -> int:
+    value = _int(stored, DEFAULTS[name])
+    return DEFAULTS[name] if value == _OLD_BYTE_DEFAULTS[name] else value
+
+
 def _snapshot_from_row(row: "models.EnrichmentConfig") -> EnrichmentConfigSnapshot:
     return EnrichmentConfigSnapshot(
         enabled=bool(row.enabled),
@@ -342,8 +355,8 @@ def _snapshot_from_row(row: "models.EnrichmentConfig") -> EnrichmentConfigSnapsh
         breaker_max_cooldown_s=_int(
             row.breaker_max_cooldown_s, DEFAULTS["breaker_max_cooldown_s"]
         ),
-        max_table_bytes=_int(row.max_table_bytes, DEFAULTS["max_table_bytes"]),
-        lru_bytes=_int(row.lru_bytes, DEFAULTS["lru_bytes"]),
+        max_table_bytes=_byte_limit("max_table_bytes", row.max_table_bytes),
+        lru_bytes=_byte_limit("lru_bytes", row.lru_bytes),
         is_persisted=True,
     )
 

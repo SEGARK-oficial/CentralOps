@@ -20,9 +20,10 @@ import logging
 import time
 from collections import Counter
 from contextvars import ContextVar
-from typing import Any, Coroutine, Dict, Hashable, Optional, Set
+from typing import Any, Coroutine, Dict, Hashable, Optional, Set, Tuple
 
 from .cache import EnrichCache
+from .tables import TableStore
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +35,6 @@ ACTIVE: "ContextVar[Optional[SharedState]]" = ContextVar("enrich_shared", defaul
 #: Consultas simultâneas de UMA fonte. Um provedor pendurado não pode ocupar o teto
 #: do processo inteiro e calar as outras organizações.
 _MAX_PER_SCOPE = 4
-#: Intervalo entre dois registros iguais no log de atividade. Estado que se repete a
-#: cada lote ("em quarentena", "sem L2") empurraria para fora do anel o que explica.
-_REPEAT_EVERY_S = 60.0
 
 
 class SharedState:
@@ -50,7 +48,8 @@ class SharedState:
         self._tasks: Set["asyncio.Task[Any]"] = set()
         self._per_scope: "Counter[Hashable]" = Counter()
         self._max_tasks = max_tasks
-        self._logged_at: Dict[Hashable, float] = {}
+        self.tables = TableStore()
+        self._news: Dict[Hashable, Tuple[Any, float]] = {}
 
     def start(
         self, scope: Hashable, coro: Coroutine[Any, Any, Any]
@@ -80,15 +79,18 @@ class SharedState:
         task.add_done_callback(_done)
         return task
 
-    def first_time(self, key: Hashable) -> bool:
-        """``True`` se este registro repetido ainda não saiu no último minuto."""
+    def is_news(self, key: Hashable, token: Any = None, *, every_s: float) -> bool:
+        """``token`` mudou desde o último registro de ``key``, ou ele já ficou velho.
+
+        Estado que se repete a cada lote ("em quarentena", "sem L2") empurraria para
+        fora do anel do log de atividade justamente o que o explica."""
         now = time.monotonic()
-        last = self._logged_at.get(key)
-        if last is not None and now - last < _REPEAT_EVERY_S:
+        last = self._news.get(key)
+        if last is not None and last[0] == token and now - last[1] < every_s:
             return False
-        if len(self._logged_at) > 4096:
-            self._logged_at.clear()
-        self._logged_at[key] = now
+        if len(self._news) > 4096:
+            self._news.clear()
+        self._news[key] = (token, now)
         return True
 
     async def aclose(self) -> None:
@@ -98,6 +100,7 @@ class SharedState:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        await self.tables.aclose()
         cache, self.cache, self.cache_version = self.cache, None, None
         if cache is not None:
             await cache.aclose()

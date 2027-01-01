@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 from ...core.network_guard import is_public_address
 from .contract import NOT_APPLICABLE, BulkResult, EnrichContext
 from .ratelimit import buckets_for
+from .tables import TableError
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,8 @@ def error_reason(exc: BaseException) -> str:
     String livre virando label de métrica é explosão de cardinalidade no OTLP, que
     não tem TTL — o mesmo raciocínio de ``SAVING_REASONS``.
     """
+    if isinstance(exc, TableError):
+        return exc.reason
     name = type(exc).__name__.lower()
     if isinstance(exc, TimeoutError) or "timeout" in name:
         return "timeout"

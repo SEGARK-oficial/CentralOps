@@ -943,16 +943,18 @@ class Settings(BaseSettings):
     # evento. Quem quiser zero custo desliga a flag, e o comportamento antigo
     # volta inteiro.
     ENRICHMENT_ENABLED: bool = True
-    # Teto de bytes RESIDENTES de UMA tabela, por FORK. O default é conservador
-    # de propósito: o serviço ``collect.bulk`` roda ``--concurrency=8`` sob
-    # ``memory: 2g`` (compose/docker-compose.yml:422,476) com ~200 MiB/fork de
-    # baseline — 8 × 1,6 GiB já ocupa o limite. 32 MiB/fork = 256 MiB/container.
-    # Estourar RECUSA a carga com log fail-loud; nunca descobrir o teto via OOM
-    # (o HPA escala só por CPU, então a memória não gera sinal nenhum).
-    ENRICH_MAX_TABLE_BYTES: int = 32 * 1024 * 1024
-    # Teto do LRU de tabelas por fork, em BYTES (não em número de entradas: 6
-    # tabelas de 10 MB e 6 de 200 MB ocupariam "o mesmo" espaço).
-    ENRICH_LRU_BYTES: int = 64 * 1024 * 1024
+    # Teto de bytes RESIDENTES de UMA tabela, por processo. A conta é a de
+    # ``enrich.sizing``, próxima da memória real e a mesma que a API usa ao publicar:
+    # 200 mil linhas de quatro campos dão ~102 MB. Estourar RECUSA a carga; nunca
+    # descobrir o teto por falta de memória.
+    ENRICH_MAX_TABLE_BYTES: int = 128 * 1024 * 1024
+    # Teto do conjunto de tabelas por processo, em BYTES (não em número: 6 tabelas de
+    # 10 MB e 6 de 200 MB ocupariam "o mesmo" espaço).
+    ENRICH_LRU_BYTES: int = 192 * 1024 * 1024
+    # Por quanto tempo a última tabela boa ainda serve quando renová-la falha.
+    ENRICH_TABLE_MAX_STALE_S: float = 24 * 3600.0
+    # Prazo de UMA carga de tabela, com todas as páginas de um feed.
+    ENRICH_TABLE_LOAD_TIMEOUT_S: float = 300.0
     # Quanto um lote espera pelo enriquecimento REMOTO, tudo somado (banco, L2,
     # provedor). O que chega no prazo enriquece; o evento sem resposta segue marcado
     # (``on_error``) e a consulta termina em segundo plano, para os próximos.
