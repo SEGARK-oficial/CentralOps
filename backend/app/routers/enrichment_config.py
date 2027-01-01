@@ -41,7 +41,9 @@ from ..core import auth as app_auth
 from ..core import tenant
 from ..core.config import settings
 from ..core.errors import ApiError
+from ..core.request_locale import get_locale
 from ..db import database, models
+from ..services.enrichment_health import utc_iso
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +117,7 @@ class EnrichmentConfigRead(BaseModel):
     geoip_dir: Optional[str] = None
     geoip_files: List[Dict[str, Any]] = Field(default_factory=list)
 
-    updated_at: Optional[Any] = None
+    updated_at: Optional[str] = None
 
 
 class EnrichmentConfigUpdate(BaseModel):
@@ -147,6 +149,10 @@ class EnrichmentConfigUpdate(BaseModel):
     max_table_bytes: Optional[int] = None
     lru_bytes: Optional[int] = None
 
+    #: ``config_version`` que estava na tela. Se mudou, a resposta é 409 com a
+    #: configuração atual. Ausente grava sem conferir.
+    base_config_version: Optional[str] = Field(None, max_length=64)
+
 
 class RedisTestRequest(BaseModel):
     """Sonda com valores de RASCUNHO — nada é persistido por este endpoint."""
@@ -176,12 +182,20 @@ class RedisTestResult(BaseModel):
 # ── helpers ─────────────────────────────────────────────────────────────────
 
 
-def _bad_request(code: str, detail: str) -> ApiError:
+def _bad_request(
+    code: str, pt: str, en: str, es: str, *, field: str, **params: Any
+) -> ApiError:
+    """422 com o campo em ``details.field``, para a tela marcar o certo."""
     return ApiError(
         code,
         status.HTTP_422_UNPROCESSABLE_ENTITY,
-        messages={"pt": detail, "en": detail, "es": detail},
+        messages={"pt": pt, "en": en, "es": es},
+        params={"field": field, **params},
     )
+
+
+def _tr(pt: str, en: str, es: str) -> str:
+    return {"pt": pt, "en": en, "es": es}.get(get_locale(), pt)
 
 
 def _clamp_or_reject(field: str, value: int) -> int:
@@ -189,7 +203,13 @@ def _clamp_or_reject(field: str, value: int) -> int:
     if not (low <= int(value) <= high):
         raise _bad_request(
             "enrichment.config_out_of_range",
-            f"{field}={value} fora da faixa aceita ({low} a {high}).",
+            "O valor {value} de {field} está fora da faixa aceita ({low} a {high}).",
+            "The value {value} for {field} is outside the accepted range ({low} to {high}).",
+            "El valor {value} de {field} está fuera del rango aceptado ({low} a {high}).",
+            field=field,
+            value=int(value),
+            low=low,
+            high=high,
         )
     return int(value)
 
@@ -296,7 +316,7 @@ def _to_read(
         propagation_worst_case_s=int(PROPAGATION_WORST_CASE_S),
         geoip_dir=geoip_dir,
         geoip_files=geoip_files,
-        updated_at=getattr(row, "updated_at", None),
+        updated_at=utc_iso(getattr(row, "updated_at", None)),
     )
 
 
@@ -390,6 +410,30 @@ def get_config(
 # ── PUT ─────────────────────────────────────────────────────────────────────
 
 
+def _config_conflict(db: Session, current: str) -> ApiError:
+    """409: alguém salvou a configuração depois que esta tela abriu."""
+    row = db.query(models.EnrichmentConfig).filter_by(id=1).first()
+    author = (
+        db.get(models.AppUser, row.updated_by_user_id)
+        if row is not None and row.updated_by_user_id
+        else None
+    )
+    return ApiError(
+        "enrichment.stale_base",
+        status.HTTP_409_CONFLICT,
+        messages={
+            "pt": "Outra pessoa alterou esta configuração enquanto você editava. Nada foi gravado.",
+            "en": "Someone else changed this configuration while you were editing. Nothing was saved.",
+            "es": "Otra persona cambió esta configuración mientras editabas. No se guardó nada.",
+        },
+        params={
+            "current_config_version": current,
+            "author": str(author.display_name or author.username) if author else None,
+            "created_at": utc_iso(getattr(row, "updated_at", None)),
+        },
+    )
+
+
 @router.put("", response_model=EnrichmentConfigRead)
 async def update_config(
     payload: EnrichmentConfigUpdate,
@@ -399,6 +443,11 @@ async def update_config(
     """Update parcial + invalidação do cache. Workers refletem em segundos."""
     tenant.require_global_scope(user)
     data = payload.model_dump(exclude_unset=True)
+    base = data.pop("base_config_version", None)
+    if base is not None:
+        current = load_from_db_session(db).config_version
+        if base != current:
+            raise _config_conflict(db, current)
     row = _get_or_create_row(db)
 
     password = data.pop("redis_password", None)
@@ -504,6 +553,9 @@ async def test_redis(
         raise _bad_request(
             "enrichment.config_redis_host_required",
             "Informe o endereço do Redis dedicado antes de testar.",
+            "Enter the dedicated Redis address before testing.",
+            "Introduce la dirección del Redis dedicado antes de probar.",
+            field="redis_host",
         )
     for field, value in (
         ("redis_port", payload.redis_port),
@@ -525,10 +577,14 @@ async def test_redis(
 
                 password = secrets_mod.get_default_backend().decrypt(ref)
             except Exception:
-                warnings.append(
-                    "A senha gravada não pôde ser decifrada; o teste seguiu sem "
-                    "autenticação. Regrave a senha."
-                )
+                warnings.append(_tr(
+                    "A senha gravada não pôde ser lida; o teste seguiu sem "
+                    "autenticação. Grave a senha de novo.",
+                    "The stored password could not be read; the test ran without "
+                    "authentication. Save the password again.",
+                    "No se pudo leer la contraseña guardada; la prueba siguió sin "
+                    "autenticación. Guarda la contraseña de nuevo.",
+                ))
                 password = None
 
     from urllib.parse import quote
@@ -560,7 +616,7 @@ async def test_redis(
         detail = str(exc)[:300] or exc.__class__.__name__
         return RedisTestResult(
             ok=False,
-            message=f"Não foi possível conectar: {detail}",
+            message=_tr("Não foi possível conectar: ", "Could not connect: ", "No se pudo conectar: ") + detail,
             distinct_from_main=(False if structurally_same else None),
             warnings=warnings,
         )
@@ -578,15 +634,22 @@ async def test_redis(
         if candidate_run_id and main_run_id:
             distinct = candidate_run_id != main_run_id
         elif main_run_id is None:
-            warnings.append(
-                "Não foi possível ler a identidade do Redis principal para "
-                "comparar; a checagem usou apenas endereço e porta."
-            )
+            warnings.append(_tr(
+                "Não foi possível identificar o Redis principal para comparar; "
+                "a conferência usou apenas endereço e porta.",
+                "Could not identify the main Redis to compare; the check used only "
+                "address and port.",
+                "No se pudo identificar el Redis principal para comparar; la "
+                "comprobación usó solo dirección y puerto.",
+            ))
     except Exception:
-        warnings.append(
-            "Não foi possível ler INFO server desta instância; a checagem de "
-            "instância distinta usou apenas endereço e porta."
-        )
+        warnings.append(_tr(
+            "Não foi possível identificar esta instância; a conferência usou "
+            "apenas endereço e porta.",
+            "Could not identify this instance; the check used only address and port.",
+            "No se pudo identificar esta instancia; la comprobación usó solo "
+            "dirección y puerto.",
+        ))
 
     try:
         cfg = await client.config_get("maxmemory-policy")
@@ -595,11 +658,14 @@ async def test_redis(
         raw_mem = (mem or {}).get("maxmemory")
         maxmemory_bytes = int(raw_mem) if raw_mem not in (None, "") else None
     except Exception:
-        warnings.append(
-            "Este servidor não permite CONFIG GET, então não deu para conferir "
-            "a política de memória. O cache funciona; só não dá para validar "
-            "daqui que a política é adequada."
-        )
+        warnings.append(_tr(
+            "Este servidor não deixa ler a política de memória. O cache funciona; "
+            "só não dá para conferir daqui se ela é adequada.",
+            "This server does not allow reading the memory policy. The cache works; "
+            "it just cannot be checked from here.",
+            "Este servidor no permite leer la política de memoria. La caché "
+            "funciona; solo no se puede comprobar desde aquí.",
+        ))
 
     try:
         await client.aclose()
@@ -609,11 +675,16 @@ async def test_redis(
     if distinct is False:
         return RedisTestResult(
             ok=False,
-            message=(
-                "Conectou, mas é a MESMA instância do Redis principal. O cache "
-                "de enriquecimento precisa de uma dedicada: no principal o "
-                "dedupe roda sob volatile-lru e a evicção silenciosa reaparece "
-                "como reentrega no SIEM."
+            message=_tr(
+                "Conectou, mas é a MESMA instância do Redis principal. O cache de "
+                "enriquecimento precisa de uma dedicada: dividir a memória faz "
+                "eventos já entregues voltarem ao destino.",
+                "Connected, but this is the SAME instance as the main Redis. The "
+                "enrichment cache needs a dedicated one: sharing memory makes events "
+                "already delivered go out again.",
+                "Conectó, pero es la MISMA instancia del Redis principal. La caché de "
+                "enriquecimiento necesita una dedicada: compartir la memoria hace que "
+                "eventos ya entregados se envíen de nuevo.",
             ),
             latency_ms=latency_ms,
             maxmemory_policy=maxmemory_policy,
@@ -623,19 +694,28 @@ async def test_redis(
         )
 
     if maxmemory_policy and maxmemory_policy.startswith("volatile"):
-        warnings.append(
-            f"A política de memória é {maxmemory_policy}. Para um cache com TTL "
-            "em todas as chaves, allkeys-lru aproveita melhor a memória."
-        )
+        warnings.append(_tr(
+            "A política de memória é {p}. Para este cache, allkeys-lru aproveita melhor a memória.",
+            "The memory policy is {p}. For this cache, allkeys-lru makes better use of memory.",
+            "La política de memoria es {p}. Para esta caché, allkeys-lru aprovecha mejor la memoria.",
+        ).format(p=maxmemory_policy))
     if maxmemory_bytes == 0:
-        warnings.append(
-            "maxmemory está em 0 (sem teto): o cache pode crescer até consumir "
-            "a memória do host. Defina um teto, por exemplo 256mb."
-        )
+        warnings.append(_tr(
+            "Não há limite de memória (maxmemory 0): o cache pode crescer até "
+            "consumir a memória da máquina. Defina um, por exemplo 256mb.",
+            "There is no memory limit (maxmemory 0): the cache can grow until it "
+            "uses all the machine's memory. Set one, for example 256mb.",
+            "No hay límite de memoria (maxmemory 0): la caché puede crecer hasta "
+            "consumir la memoria de la máquina. Define uno, por ejemplo 256mb.",
+        ))
 
     return RedisTestResult(
         ok=True,
-        message=f"Conectado. PONG em {latency_ms:.1f} ms.",
+        message=_tr(
+            "Conectado. Resposta em {ms} ms.",
+            "Connected. Answered in {ms} ms.",
+            "Conectado. Respuesta en {ms} ms.",
+        ).format(ms=f"{latency_ms:.1f}"),
         latency_ms=latency_ms,
         maxmemory_policy=maxmemory_policy,
         maxmemory_bytes=maxmemory_bytes,
