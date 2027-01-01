@@ -1,5 +1,5 @@
 import type React from "react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Modal } from "@/components/ui/Modal/Modal"
 import { Button } from "@/components/ui/Button/Button"
@@ -10,12 +10,17 @@ import { Notice } from "@/components/ui/Notice/Notice"
 import { JsonSchemaForm } from "@/components/destinations/JsonSchemaForm"
 import { usePlatform } from "@/contexts/PlatformContext"
 import { useFirstInvalidFocus } from "@/hooks/useFirstInvalidFocus"
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard"
 import * as api from "@/services/api"
 import type { EnricherCatalogItem, EnrichmentSource } from "@/services/api"
+import { Ago } from "./Ago"
+import { useCatalogText } from "./catalogText"
+import { describeError, errorDetails, errorField as apiErrorField } from "./enrichmentErrors"
+import { useOrgName } from "./orgScope"
 
-// `Select` não encaminha `ref` — id explícito p/ focar o trigger via
-// `document.getElementById` (ver mesmo padrão em CreatePolicyModal).
-const ORG_SELECT_ID = "source-form-org"
+const CONFIG_ID = "enrich-source-config"
+
+type Field = "name" | "organizationId" | "secret" | "egressAck"
 
 interface SourceFormModalProps {
   open: boolean
@@ -27,7 +32,33 @@ interface SourceFormModalProps {
   /** Para escolher as filhas que também usam esta fonte (MSP). */
   organizations?: Array<{ id: number; name: string }>
   onClose: () => void
-  onSaved: (source: EnrichmentSource) => void
+  /** `tested` = aprovada no teste com exatamente os valores que foram salvos. */
+  onSaved: (source: EnrichmentSource, info: { tested: boolean }) => void
+}
+
+/** Igualdade de conteúdo. Vazio e ausente são a mesma coisa no formulário. */
+function fingerprint(config: Record<string, unknown>): string {
+  const entries = Object.entries(config)
+    .filter(([, v]) => v !== undefined && v !== null && v !== "")
+    .sort(([a], [b]) => a.localeCompare(b))
+  return JSON.stringify(entries)
+}
+
+/** Problemas por campo de configuração (`config.url` vira `url`). */
+function configErrorsOf(err: unknown, message: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  const problems = errorDetails(err).problems
+  const add = (field: unknown, text: unknown) => {
+    if (typeof field !== "string") return
+    const key = field.replace(/^config\./, "").split(".")[0]
+    if (key && key !== "config" && !out[key]) out[key] = typeof text === "string" && text ? text : message
+  }
+  if (Array.isArray(problems)) {
+    for (const p of problems) if (p && typeof p === "object") add((p as { field?: unknown }).field, (p as { message?: unknown }).message)
+  }
+  const field = apiErrorField(err)
+  if (field?.startsWith("config.")) add(field, message)
+  return out
 }
 
 /**
@@ -40,9 +71,9 @@ interface SourceFormModalProps {
  *
  * **A credencial é write-only.** Ela sobe em claro uma única vez, o servidor
  * cifra, e a API nunca a devolve — só `secret_configured`. Na edição, deixar o
- * campo vazio MANTÉM o segredo atual; não é possível lê-lo de volta pela UI,
- * porque o cofre não conhece organização e devolver a referência deixaria colá-la
- * noutra org.
+ * campo vazio MANTÉM o segredo atual, menos quando o endereço muda: a
+ * credencial guardada vale só para o endereço em que foi cadastrada, e o
+ * servidor pede que ela seja digitada de novo.
  */
 export const SourceFormModal: React.FC<SourceFormModalProps> = ({
   open,
@@ -54,7 +85,9 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
   onSaved,
 }) => {
   const { t } = useTranslation("enrichment")
+  const catalog = useCatalogText()
   const { organizations, selectedOrgId } = usePlatform()
+  const orgName = useOrgName(organizations)
   const isEdit = source != null
 
   const [name, setName] = useState("")
@@ -68,12 +101,16 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
   const [shareDescendants, setShareDescendants] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const errorId = "source-form-modal-error"
-  const { error, errorField, registerField, failField, failGeneral, clearError } = useFirstInvalidFocus<
-    "name" | "organizationId" | "secret" | "egressAck"
-  >()
+  const { error, errorField, registerField, failField, failGeneral, clearError } = useFirstInvalidFocus<Field>()
+  const [configErrors, setConfigErrors] = useState<Record<string, string>>({})
+  const focusConfig = useRef<string | null>(null)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<api.EnrichmentSourceTestResult | null>(null)
+  //: Valores com que o último teste passou. Mexeu em qualquer um, não vale mais.
+  const [passedWith, setPassedWith] = useState<string | null>(null)
   const [egressAck, setEgressAck] = useState(false)
+  const [touched, setTouched] = useState(false)
+  const guard = useUnsavedChangesGuard({ when: open && touched && !submitting })
 
   // Depende de `source?.id`, não de `source`: o pai recria o objeto a cada
   // recarga da lista, e depender da identidade resetaria o que está sendo
@@ -81,7 +118,9 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
   useEffect(() => {
     if (!open) return
     clearError()
+    setConfigErrors({})
     setSecret("")
+    setTouched(false)
     if (source) {
       setName(source.name)
       setEnricher(source.enricher)
@@ -93,16 +132,16 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
       setShareDescendants(source.share_with_descendants ?? false)
     } else {
       setName("")
-      setEnricher(enrichers[0]?.name ?? "")
+      setEnricher(preselectEnricher ?? enrichers[0]?.name ?? "")
       setDescription("")
       setConfig({})
       setEnabled(true)
-      setOrganizationId(selectedOrgId)
+      setOrganizationId(selectedOrgId ?? (organizations.length === 1 ? organizations[0].id : null))
       setSharedIds([])
       setShareDescendants(false)
-      if (preselectEnricher) setEnricher(preselectEnricher)
     }
     setTestResult(null)
+    setPassedWith(null)
     setEgressAck(source != null)
     // Só reseta o form ao ABRIR o modal ou trocar de fonte editada (por id) —
     // `enrichers`/`selectedOrgId`/`preselectEnricher` mudando com o modal já
@@ -113,6 +152,10 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
   const selected = useMemo(
     () => enrichers.find((e) => e.name === enricher),
     [enrichers, enricher],
+  )
+  const schema = useMemo(
+    () => (selected?.config_schema ? catalog.schema(selected.config_schema) : null),
+    [selected, catalog],
   )
   const needsSecret = (selected?.required_secrets?.length ?? 0) > 0
   /**
@@ -129,21 +172,62 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
    * uma autorização nova.
    */
   const sendsToThirdParty = selected?.egress === "third_party"
+  const label = selected ? catalog.label(selected) : enricher
+
+  /** O que um teste prova: o tipo, a organização, a configuração e a credencial. */
+  const testedValues = JSON.stringify([enricher, organizationId, fingerprint(config), secret.trim()])
+  const configChanged = isEdit && fingerprint(config) !== fingerprint(source.config ?? {})
+  const testsSaved = isEdit && !configChanged && !secret.trim()
+
+  /** Registra que há algo a perder. */
+  function change<T>(setter: (value: T) => void) {
+    return (value: T) => {
+      setter(value)
+      setTouched(true)
+    }
+  }
 
   function handleClose() {
     if (submitting) return
-    onClose()
+    guard.requestDiscard(onClose)
+  }
+
+  // Os campos ficam desabilitados durante o envio, e campo desabilitado recusa
+  // o foco: ele espera o formulário voltar.
+  useEffect(() => {
+    if (submitting || focusConfig.current === null) return
+    document.getElementById(`${CONFIG_ID}-${focusConfig.current}`)?.focus()
+    focusConfig.current = null
+  }, [submitting, configErrors])
+
+  /** Leva a recusa do servidor ao campo culpado. Devolve se encontrou um. */
+  function showFieldError(err: unknown): boolean {
+    const message = describeError(err, t)
+    const byConfig = configErrorsOf(err, message)
+    const first = Object.keys(byConfig)[0]
+    if (first) {
+      setConfigErrors(byConfig)
+      failGeneral(message)
+      focusConfig.current = first
+      return true
+    }
+    const field = apiErrorField(err)
+    if (field === "name" || field === "secret") {
+      failField(field, message)
+      return true
+    }
+    return false
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    setConfigErrors({})
     if (!name.trim()) {
       failField("name", t("sources.form.nameRequired"))
       return
     }
     if (organizationId == null) {
       failField("organizationId", t("sources.form.organizationRequired"))
-      document.getElementById(ORG_SELECT_ID)?.focus()
       return
     }
     if (!isEdit && needsSecret && !secret.trim()) {
@@ -157,69 +241,112 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
     setSubmitting(true)
     clearError()
     try {
+      const shared = {
+        description: description.trim() || null,
+        config,
+        // Vazio na edição = MANTER. Enviar "" apagaria a credencial.
+        ...(secret.trim() ? { secret: secret.trim() } : {}),
+        enabled,
+        shared_organization_ids: sharedIds,
+        share_with_descendants: shareDescendants,
+      }
       const saved = isEdit
-        ? await api.updateEnrichmentSource(source!.id, {
-            description: description.trim() || null,
-            config,
-            // Vazio na edição = MANTER. Enviar "" apagaria a credencial.
-            ...(secret.trim() ? { secret: secret.trim() } : {}),
-            enabled,
-            shared_organization_ids: sharedIds,
-            share_with_descendants: shareDescendants,
-          })
+        ? await api.updateEnrichmentSource(source.id, shared)
         : await api.createEnrichmentSource({
             name: name.trim(),
             enricher,
             organization_id: organizationId,
-            description: description.trim() || null,
-            config,
-            ...(secret.trim() ? { secret: secret.trim() } : {}),
-            enabled,
-            shared_organization_ids: sharedIds,
-            share_with_descendants: shareDescendants,
+            ...shared,
           })
       setSecret("")
-      onSaved(saved)
+      setTouched(false)
+      onSaved(saved, { tested: passedWith === testedValues })
     } catch (err) {
-      failGeneral(err instanceof Error ? err.message : String(err))
+      if (!showFieldError(err)) failGeneral(describeError(err, t))
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  async function handleTest() {
+    setTesting(true)
+    setTestResult(null)
+    setPassedWith(null)
+    setConfigErrors({})
+    clearError()
+    try {
+      // Editando sem mexer em nada que a consulta usa, a sondagem com o
+      // registro salvo é a mais fiel: é o que o worker usaria. Mexeu no
+      // endereço ou na credencial, vai pelo rascunho, que não grava nada.
+      const result = testsSaved
+        ? await api.testEnrichmentSource(source.id)
+        : await api.testEnrichmentSourceDraft({
+            enricher,
+            organization_id: organizationId,
+            config,
+            ...(secret.trim() ? { secret: secret.trim() } : {}),
+            ...(isEdit ? { source_id: source.id } : {}),
+          })
+      setTestResult(result)
+      if (result.ok) setPassedWith(testedValues)
+    } catch (err) {
+      showFieldError(err)
+      setTestResult({ ok: false, message: describeError(err, t) })
+    } finally {
+      setTesting(false)
     }
   }
 
   const orgOptions = organizations.map((o) => ({ value: o.id, label: o.name }))
   const enricherOptions = enrichers.map((e) => ({
     value: e.name,
-    label: `${e.label} (${e.name})`,
+    label: `${catalog.label(e)} (${e.name})`,
   }))
 
   return (
     <Modal
       open={open}
       onClose={handleClose}
-      title={isEdit ? t("sources.form.editTitle", { name: source?.name }) : t("sources.form.createTitle")}
+      title={isEdit ? t("sources.form.editTitle", { name: source.name }) : t("sources.form.createTitle")}
       size="lg"
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-        {error && <Notice id={errorId} variant="danger" title={error} live="assertive" />}
+        {error && errorField !== "organizationId" && (
+          <Notice id={errorId} variant="danger" title={error} live="assertive" />
+        )}
 
-        {!isEdit && (
+        {isEdit ? (
+          <p className="text-sm text-text-secondary" data-testid="source-form-organization">
+            {t("scope.owner", { org: orgName(source.organization_id) })}
+          </p>
+        ) : (
           <Select
-            id={ORG_SELECT_ID}
+            ref={registerField("organizationId")}
+            id="source-form-org"
             label={t("tables.form.organization")}
             value={organizationId ?? ""}
-            onValueChange={(v) => setOrganizationId(v === "" ? null : Number(v))}
+            onValueChange={(v) => change(setOrganizationId)(v === "" ? null : Number(v))}
             options={orgOptions}
             placeholder={t("tables.form.organizationPlaceholder")}
             error={errorField === "organizationId" ? error ?? undefined : undefined}
           />
         )}
 
+        {/* O motivo da última falha é o que traz o operador a este formulário. */}
+        {isEdit && source.last_test_ok === false && !testResult ? (
+          <Notice variant="danger" title={t("sources.test.lastFailed")} data-testid="source-last-failure">
+            <p className="break-words">{source.last_test_message}</p>
+            <p className="mt-1 text-xs">
+              <Ago value={source.last_test_at} />
+            </p>
+          </Notice>
+        ) : null}
+
         <Input
           ref={registerField("name")}
           label={t("sources.form.name")}
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => change(setName)(e.target.value)}
           disabled={isEdit}
           required
           placeholder="opencti-interno"
@@ -231,29 +358,38 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
         <Select
           label={t("sources.form.enricher")}
           value={enricher}
-          onValueChange={(v) => setEnricher(String(v))}
+          onValueChange={(v) => {
+            change(setEnricher)(String(v))
+            // Endereço e credencial são do provedor anterior.
+            setConfig({})
+            setSecret("")
+            setTestResult(null)
+          }}
           options={enricherOptions}
           disabled={isEdit}
+          helperText={selected && !isEdit ? catalog.description(selected) : undefined}
         />
 
         <Textarea
           label={t("sources.form.description")}
           value={description}
-          onChange={(e) => setDescription(e.target.value)}
+          onChange={(e) => change(setDescription)(e.target.value)}
           rows={2}
         />
 
-        {selected?.config_schema ? (
-          <fieldset className="space-y-3 rounded-lg border border-border p-4">
+        {schema ? (
+          <fieldset className="min-w-0 space-y-3 rounded-lg border border-border p-4">
             <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-text-tertiary">
               {t("sources.form.configLegend")}
             </legend>
             <JsonSchemaForm
-              schema={selected.config_schema}
+              schema={schema}
               values={config}
-              onChange={setConfig}
+              onChange={change(setConfig)}
               disabled={submitting}
-              idPrefix="enrich-source-config"
+              idPrefix={CONFIG_ID}
+              optionLabel={catalog.choice}
+              fieldErrors={configErrors}
             />
           </fieldset>
         ) : null}
@@ -264,18 +400,22 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
             label={t("sources.form.secret")}
             type="password"
             value={secret}
-            onChange={(e) => setSecret(e.target.value)}
+            onChange={(e) => change(setSecret)(e.target.value)}
             // SEC-02/SEC-10: ver comentário equivalente em EnrichmentConfigForm —
             // `off` não impede autofill em campo de senha nos navegadores.
             autoComplete="new-password"
             placeholder={
-              isEdit && source?.secret_configured
-                ? t("sources.form.secretKeepPlaceholder")
-                : undefined
+              isEdit && source.secret_configured ? t("sources.form.secretKeepPlaceholder") : undefined
             }
-            helperText={t("sources.form.secretHint", {
-              names: (selected?.required_secrets ?? []).join(", "),
-            })}
+            helperText={
+              isEdit
+                ? t("sources.form.secretHintEdit")
+                : t("sources.form.secretHint", {
+                    names: (selected?.required_secrets ?? [])
+                      .map((s) => t(`sources.form.secretName.${s}`, { defaultValue: s }))
+                      .join(", "),
+                  })
+            }
             aria-invalid={errorField === "secret" ? "true" : undefined}
             aria-describedby={errorField === "secret" ? errorId : undefined}
           />
@@ -294,17 +434,17 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
               type="checkbox"
               className="mt-0.5"
               checked={egressAck}
-              onChange={(e) => setEgressAck(e.target.checked)}
+              onChange={(e) => change(setEgressAck)(e.target.checked)}
               aria-invalid={errorField === "egressAck" ? "true" : undefined}
               aria-describedby={errorField === "egressAck" ? errorId : undefined}
             />
             <span>
               <span className="block text-sm font-medium">
-                {t("sources.form.egressAck", { name: selected?.label ?? enricher })}
+                {t("sources.form.egressAck", { name: label })}
               </span>
               <span className="mt-0.5 block text-xs text-text-tertiary">
                 {t("sources.form.egressAckHint", {
-                  kinds: (selected?.key_kinds ?? []).join(", "),
+                  kinds: (selected?.key_kinds ?? []).map(catalog.keyKind).join(", "),
                 })}
               </span>
             </span>
@@ -314,7 +454,7 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
         {/* Filhas que usam esta fonte. Só aparece quando há mais de uma org
             visível, e o backend recusa a lista sem a edição Enterprise. */}
         {(orgsProp?.length ?? 0) > 1 && organizationId != null && (
-          <fieldset className="space-y-2 rounded-lg border border-border p-4">
+          <fieldset className="min-w-0 space-y-2 rounded-lg border border-border p-4">
             <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-text-tertiary">
               {t("sources.form.sharedOrgs")}
             </legend>
@@ -327,7 +467,7 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
                 type="checkbox"
                 className="mt-0.5"
                 checked={shareDescendants}
-                onChange={(e) => setShareDescendants(e.target.checked)}
+                onChange={(e) => change(setShareDescendants)(e.target.checked)}
                 aria-describedby="source-share-descendants-hint"
               />
               <span>
@@ -337,7 +477,7 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
                 </span>
               </span>
             </label>
-            <div className="grid gap-1.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {(orgsProp ?? [])
                 .filter((o) => o.id !== organizationId)
                 .map((o) => (
@@ -346,10 +486,10 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
                       type="checkbox"
                       checked={sharedIds.includes(o.id)}
                       onChange={(e) =>
-                        setSharedIds((prev) =>
+                        change(setSharedIds)(
                           e.target.checked
-                            ? [...prev, o.id]
-                            : prev.filter((x) => x !== o.id),
+                            ? [...sharedIds, o.id]
+                            : sharedIds.filter((x) => x !== o.id),
                         )
                       }
                     />
@@ -364,70 +504,38 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
             que a chave está errada era gravar, esperar o ciclo e ler a aba de
             Execução — ou seja, o operador só sabia que errou depois de a
             credencial já estar no banco e a política já publicada. */}
-        {(
-          <div className="space-y-2 rounded-lg border border-border p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">
-                {t("sources.test.title")}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                loading={testing}
-                onClick={async () => {
-                  setTesting(true)
-                  setTestResult(null)
-                  try {
-                    // Editando uma fonte SEM mexer na credencial, a sondagem
-                    // com o registro salvo é a mais fiel: usa exatamente o que
-                    // o worker usaria. Em qualquer outro caso (criação, ou
-                    // credencial recém-digitada) vai pelo rascunho, que não
-                    // grava nada.
-                    const usaGravada = isEdit && !secret.trim()
-                    setTestResult(
-                      usaGravada
-                        ? await api.testEnrichmentSource(source!.id)
-                        : await api.testEnrichmentSourceDraft({
-                            enricher,
-                            organization_id: organizationId,
-                            config,
-                            ...(secret.trim() ? { secret: secret.trim() } : {}),
-                            ...(isEdit && source ? { source_id: source.id } : {}),
-                          }),
-                    )
-                  } catch (err) {
-                    setTestResult({
-                      ok: false,
-                      message: err instanceof Error ? err.message : String(err),
-                    })
-                  } finally {
-                    setTesting(false)
-                  }
-                }}
-              >
-                {t("sources.test.run")}
-              </Button>
-            </div>
-            <p className="text-xs text-text-tertiary">
-              {isEdit && !secret.trim()
-                ? t("sources.test.hint")
-                : t("sources.test.hintDraft")}
-            </p>
-            {testResult && (
-              <Notice
-                variant={testResult.ok ? "success" : "danger"}
-                title={testResult.message}
-              >
-                {testResult.sample_count != null
-                  ? t("sources.test.sampleCount", { count: testResult.sample_count })
-                  : null}
-              </Notice>
-            )}
+        <div className="space-y-2 rounded-lg border border-border p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">
+              {t("sources.test.title")}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={testing}
+              onClick={() => void handleTest()}
+            >
+              {t("sources.test.run")}
+            </Button>
           </div>
-        )}
+          <p className="text-xs text-text-tertiary">
+            {testsSaved ? t("sources.test.hint") : t("sources.test.hintDraft")}
+          </p>
+          {testResult && (
+            <Notice
+              variant={testResult.ok ? "success" : "danger"}
+              title={testResult.message}
+              announce="action"
+            >
+              {testResult.ok && testResult.sample_count != null
+                ? t("sources.test.sampleCount", { count: testResult.sample_count })
+                : null}
+            </Notice>
+          )}
+        </div>
 
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex flex-wrap justify-end gap-2 pt-2">
           <Button type="button" variant="outline" onClick={handleClose} disabled={submitting}>
             {t("common:actions.cancel")}
           </Button>
@@ -436,6 +544,7 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
           </Button>
         </div>
       </form>
+      {guard.dialog}
     </Modal>
   )
 }

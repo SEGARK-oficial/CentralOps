@@ -8,10 +8,11 @@
  */
 
 import { render, screen, fireEvent, within } from "@testing-library/react"
-import { describe, it, expect, vi, beforeAll } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { SourcesTable } from "@/components/enrichment/SourcesTable"
 import type { EnricherCatalogItem, EnrichmentSource } from "@/services/api"
 import i18n from "@/i18n"
+import { mockDesktopViewport } from "@/test/desktopViewport"
 
 beforeAll(async () => {
   await i18n.changeLanguage("pt")
@@ -73,6 +74,12 @@ function src(over: Partial<EnrichmentSource> = {}): EnrichmentSource {
     ...over,
   }
 }
+
+let restoreViewport = () => {}
+beforeEach(() => {
+  restoreViewport = mockDesktopViewport()
+})
+afterEach(() => restoreViewport())
 
 const noop = () => {}
 

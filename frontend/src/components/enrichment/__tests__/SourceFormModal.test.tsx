@@ -19,6 +19,7 @@ import { SourceFormModal } from "@/components/enrichment/SourceFormModal"
 import * as api from "@/services/api"
 import type { EnricherCatalogItem, EnrichmentSource } from "@/services/api"
 import i18n from "@/i18n"
+import { apiError } from "@/test/apiError"
 
 beforeAll(async () => {
   await i18n.changeLanguage("pt")
@@ -183,7 +184,7 @@ describe("SourceFormModal", () => {
     const onSaved = mount()
 
     // A consequência é nomeada: não "egresso", mas quais tipos de indicador.
-    expect(screen.getByTestId("egress-ack")).toHaveTextContent(/ip, file_hash/)
+    expect(screen.getByTestId("egress-ack")).toHaveTextContent(/Endereço IP, Hash de arquivo/)
 
     fireEvent.change(screen.getByLabelText(/^Nome/i), { target: { value: "vt-prod" } })
     fireEvent.change(screen.getByLabelText(/^Credencial/i), {
@@ -208,7 +209,7 @@ describe("SourceFormModal", () => {
     // `fireEvent.change` não dispara nada e o teste passaria medindo o
     // enricher anterior.
     fireEvent.click(screen.getByLabelText(/^Enricher/i))
-    fireEvent.click(await screen.findByRole("option", { name: /Tabela CIDR/i }))
+    fireEvent.click(await screen.findByRole("option", { name: /table_cidr/i }))
     await waitFor(() => {
       expect(screen.queryByTestId("egress-ack")).not.toBeInTheDocument()
     })
@@ -284,5 +285,123 @@ describe("SourceFormModal — toda a subárvore", () => {
       "s1",
       expect.objectContaining({ share_with_descendants: true, shared_organization_ids: [2, 3] }),
     )
+  })
+})
+
+describe("SourceFormModal: endereço, credencial e recusas", () => {
+  const comEndereco = enricher({
+    name: "opencti",
+    label: "OpenCTI",
+    egress: "internal",
+    config_schema: {
+      type: "object",
+      required: ["url"],
+      properties: {
+        url: { type: "string", title: "Url" },
+        requests_per_minute: { type: "integer", title: "Requests Per Minute", default: 60 },
+      },
+    },
+  } as Partial<EnricherCatalogItem>)
+  const fonte: EnrichmentSource = {
+    ...fonteSalva,
+    name: "cti",
+    enricher: "opencti",
+    config: { url: "https://cti.example.com" },
+  }
+
+  function abre(source: EnrichmentSource | null = fonte) {
+    const onSaved = vi.fn()
+    render(
+      <SourceFormModal
+        open
+        source={source}
+        enrichers={[comEndereco]}
+        organizations={[{ id: 1, name: "Cliente A" }]}
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />,
+    )
+    return onSaved
+  }
+
+  it("campo da fonte tem rótulo e ajuda, não o nome técnico do servidor", () => {
+    abre()
+    expect(screen.getByLabelText(/^Endereço/i)).toHaveValue("https://cti.example.com")
+    expect(screen.queryByText("Requests Per Minute")).not.toBeInTheDocument()
+  })
+
+  it("mudar o endereço sem redigitar a credencial leva o foco ao campo dela", async () => {
+    mockedApi.updateEnrichmentSource.mockRejectedValue(
+      apiError(422, "enrichment.secret_required_for_new_address", "Digite a credencial de novo.", {
+        field: "secret",
+      }),
+    )
+    const onSaved = abre()
+    fireEvent.change(screen.getByLabelText(/^Endereço/i), {
+      target: { value: "https://outro.example.com" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
+
+    await waitFor(() => expect(screen.getByLabelText(/^Credencial/i)).toHaveFocus())
+    expect(screen.getByLabelText(/^Credencial/i)).toHaveAttribute("aria-invalid", "true")
+    expect(screen.getByRole("alert")).toHaveTextContent("Digite a credencial de novo.")
+    expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it("endereço mexido não é testado com a fonte gravada", async () => {
+    mockedApi.testEnrichmentSourceDraft.mockResolvedValue({ ok: true, message: "ok" })
+    abre()
+    fireEvent.change(screen.getByLabelText(/^Endereço/i), {
+      target: { value: "https://outro.example.com" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Testar" }))
+
+    await waitFor(() => expect(mockedApi.testEnrichmentSourceDraft).toHaveBeenCalled())
+    expect(mockedApi.testEnrichmentSource).not.toHaveBeenCalled()
+  })
+
+  it("configuração recusada marca o campo culpado", async () => {
+    mockedApi.updateEnrichmentSource.mockRejectedValue(
+      apiError(422, "enrichment.invalid_source_config", "Configuração inválida.", {
+        field: "config.url",
+        problems: [{ field: "config.url", message: "Use http ou https." }],
+      }),
+    )
+    abre()
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
+
+    expect(await screen.findByText("Use http ou https.")).toBeInTheDocument()
+    const campo = screen.getByLabelText(/^Endereço/i)
+    expect(campo).toHaveAttribute("aria-invalid", "true")
+    expect(campo).toHaveFocus()
+  })
+
+  it("avisa quem chamou que os valores salvos foram os que passaram no teste", async () => {
+    mockedApi.testEnrichmentSourceDraft.mockResolvedValue({ ok: true, message: "ok" })
+    mockedApi.updateEnrichmentSource.mockResolvedValue(fonte)
+    const onSaved = abre()
+    fireEvent.change(screen.getByLabelText(/^Credencial/i), { target: { value: "nova" } })
+    fireEvent.click(screen.getByRole("button", { name: "Testar" }))
+    await screen.findByText("ok")
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(fonte, { tested: true }))
+  })
+
+  it("editar mostra por que o último teste falhou", () => {
+    abre({
+      ...fonte,
+      last_test_ok: false,
+      last_test_at: new Date().toISOString(),
+      last_test_message: "401: credencial recusada",
+    })
+    expect(screen.getByTestId("source-last-failure")).toHaveTextContent("401: credencial recusada")
+  })
+
+  it("rede fora não aparece como mensagem do navegador", async () => {
+    mockedApi.updateEnrichmentSource.mockRejectedValue(new TypeError("Failed to fetch"))
+    abre()
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
+    expect(await screen.findByRole("alert")).not.toHaveTextContent("Failed to fetch")
   })
 })
