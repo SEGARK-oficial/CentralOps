@@ -50,6 +50,7 @@ from .cache import (
 from .contract import NOT_APPLICABLE, EnrichContext, EnricherRegistration, LookupTable
 from .dsl import CompiledEnrichRule, CompiledPolicy, compile_policy
 from .errors import error_reason, error_text
+from .radix import embedded_ipv4
 from .shared import SharedState
 from .sizing import measure_table_bytes
 from .tables import Served, TableRequest
@@ -217,7 +218,14 @@ class TableResolution:
         table = self._tables.get(rule_id)
         if table is None:
             return False, None  # regra remota vista pelo seam local — não é miss
-        return True, table.lookup(key)
+        value = table.lookup(key)
+        if value is None:
+            # Equipamento de pilha dupla registra o IPv4 como IPv6. Só depois da forma
+            # literal: uma linha escrita assim na tabela é escolha de quem a escreveu.
+            ipv4 = embedded_ipv4(key)
+            if ipv4 is not None:
+                value = table.lookup(ipv4)
+        return True, value
 
 
 class BulkResolution:

@@ -27,7 +27,7 @@ from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from .sizing import measure_table_bytes
 
-__all__ = ["RadixTree", "parse_network", "ip_to_bits"]
+__all__ = ["RadixTree", "embedded_ipv4", "parse_network", "ip_to_bits"]
 
 #: Sentinela de rede ausente. ``None`` não serve: uma entrada pode legitimamente
 #: mapear para ``None``, e confundir "sem prefixo aqui" com "prefixo mapeado para
@@ -61,6 +61,17 @@ def ip_to_bits(text: str) -> Optional[Tuple[int, int]]:
     except (ValueError, AttributeError):
         return None
     return int(addr), addr.version
+
+
+def embedded_ipv4(key: str) -> Optional[str]:
+    """``"::ffff:10.0.5.7"`` → ``"10.0.5.7"``; ``None`` se a chave não for isso."""
+    if ":ffff:" not in key.lower():
+        return None
+    try:
+        mapped = ipaddress.IPv6Address(key.strip()).ipv4_mapped
+    except ValueError:
+        return None
+    return None if mapped is None else str(mapped)
 
 
 class RadixTree:
