@@ -200,7 +200,8 @@ _SPEC: Dict[str, Dict[str, Any]] = {
     "collector_bytes_added_total": {"kind": "counter", "unit": "By", "labels": ("destination_id", "reason")},
     # Eventos que passaram pelo aplicador e receberam ao menos um campo.
     "collector_enrich_events_total": {"kind": "counter", "unit": "1", "labels": ("org_id", "rule_id")},
-    # Desfecho por regra. ``outcome`` ∈ {hit, miss, skipped, error, degraded}.
+    # Desfecho por enricher. ``outcome`` ∈ {hit, miss, skipped, error, degraded}:
+    # ``degraded`` é o evento que seguiu SEM resposta (prazo, cota, fonte fora do ar).
     # É a série que responde "meu enriquecimento está funcionando?" — um
     # miss_rate de 100% é indistinguível de "regra nunca avaliada" sem ela.
     "collector_enrich_lookups_total": {"kind": "counter", "unit": "1", "labels": ("enricher", "outcome")},
@@ -214,9 +215,11 @@ _SPEC: Dict[str, Dict[str, Any]] = {
         "kind": "histogram", "unit": "s", "labels": ("enricher",),
         "buckets": (0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5),
     },
-    # Erros com causa. ``reason`` ∈ {timeout, http, auth, rate_limit, budget,
-    # circuit_open, parse}. ``budget`` é o desabilitador de runtime que protege
-    # o laço de um enricher "local" que mentiu sobre não fazer I/O.
+    # Consultas e cargas sem resposta, pela causa. Lista fechada (``enrich/errors.py``
+    # e o runtime): auth, budget_exhausted, busy, config, http, loading, parse,
+    # rate_limit, table_too_big, timeout, unanswered, unknown. ``quota`` e ``capped``
+    # são o que ficou de fora pelo limite configurado na própria fonte, sem consulta;
+    # ``breaker_open``, o que nem saiu porque a fonte está em quarentena.
     "collector_enrich_errors_total": {"kind": "counter", "unit": "1", "labels": ("enricher", "reason")},
     # Bytes residentes das tabelas carregadas, por enricher. É a métrica que o
     # HPA NÃO enxerga (escala só por CPU) — logo é a única forma de ver a

@@ -311,7 +311,9 @@ def test_every_facade_maps_to_spec_and_vice_versa():
     # collector_integration_info. 70 → 76.
     # +4: agente de borda — collector_edge_agent_events_total e os instantes
     # last_seen, last_drop e checked. 82 → 86.
-    assert len(facade_names) == 86
+    # 86 → 89. +3 (enriquecimento): falhas do Redis, consultas tardias e idade da
+    # tabela de feed.
+    assert len(facade_names) == 89
     # O catálogo tem as síncronas + ao menos o observável collector_up.
     assert "collector_up" in otel_metrics._SPEC
     assert "collector_up" not in facade_names

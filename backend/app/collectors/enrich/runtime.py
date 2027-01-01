@@ -1635,8 +1635,13 @@ def _table_len(table) -> Optional[int]:
         return None
 
 
-def emit_apply_stats(stats: ApplyStats, org_id: int) -> None:
+def emit_apply_stats(
+    stats: ApplyStats, org_id: int, *, policy: Optional[CompiledPolicy] = None
+) -> None:
     """Traduz o que o aplicador acumulou em métricas. Chamado 1×/ciclo.
+
+    ``policy`` diz qual enricher cada regra usa: é ele o rótulo da métrica, e não o id
+    da regra, que cada organização inventa.
 
     **Dois destinos, de propósito.** OTel serve painel (Grafana), mas é NO-OP com
     ``OTEL_ENABLED`` desligado, que é o default: numa instalação típica esses
@@ -1651,6 +1656,7 @@ def emit_apply_stats(stats: ApplyStats, org_id: int) -> None:
     try:
         from .. import metrics
 
+        enricher_of = {r.rule_id: r.enricher for r in policy.rules} if policy else {}
         for rule_id, n in stats.hits.items():
             metrics.ENRICH_EVENTS.labels(org_id=str(org_id), rule_id=rule_id).inc(n)
         for bucket, outcome in (
@@ -1661,7 +1667,9 @@ def emit_apply_stats(stats: ApplyStats, org_id: int) -> None:
             (stats.degraded, "degraded"),
         ):
             for rule_id, n in bucket.items():
-                metrics.ENRICH_LOOKUPS.labels(enricher=rule_id, outcome=outcome).inc(n)
+                metrics.ENRICH_LOOKUPS.labels(
+                    enricher=enricher_of.get(rule_id, "unknown"), outcome=outcome
+                ).inc(n)
     except Exception:  # noqa: BLE001
         logger.debug("enrich: falha ao emitir stats de aplicação", exc_info=True)
 

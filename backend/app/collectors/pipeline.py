@@ -2294,7 +2294,9 @@ class StreamProcessor:
         # 500 tasks (celery_app.py:239) e vê organizações sortidas.
         if self._enrich_stats is not None and self._emit_enrich_stats is not None:
             try:
-                self._emit_enrich_stats(self._enrich_stats, self.organization_id)
+                self._emit_enrich_stats(
+                    self._enrich_stats, self.organization_id, policy=self._enrich_policy
+                )
             except Exception:  # noqa: BLE001 — métrica nunca mascara o erro em voo
                 logger.debug("enrich: falha ao emitir stats", exc_info=True)
         if self._enrich_runtime is not None:
