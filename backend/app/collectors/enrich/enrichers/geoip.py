@@ -14,7 +14,13 @@ aponta a fonte para o NOME do arquivo — nunca um caminho: a config é escrita 
 admin de organização via API, e um caminho livre seria ler qualquer arquivo do
 worker que o parser mmdb aceitasse.
 
-**Memória.** O reader abre o arquivo por ``mmap``: as páginas residentes são
+**Cópia própria.** O arquivo do operador nunca é mapeado direto: quem atualiza a base
+com ``cp`` por cima encurta o arquivo em uso, e ler uma página que deixou de existir
+mata o processo inteiro com SIGBUS. Cada versão é copiada uma vez para um diretório do
+worker, que os processos compartilham, e é essa cópia que se mapeia. A troca da base é
+percebida pelo arquivo, sem reiniciar nada.
+
+**Memória.** O reader abre a cópia por ``mmap``: as páginas residentes são
 page cache do SO, compartilhadas entre os N forks do worker, não heap por fork.
 Por isso ``approx_bytes`` declara um resident estimado pequeno, e não os 70 MB
 do GeoLite2-City — declarar o tamanho do arquivo faria o teto por fork
@@ -29,8 +35,14 @@ um custo que ela não tem.
 
 from __future__ import annotations
 
+import asyncio
+import fcntl
+import hashlib
 import logging
 import os
+import shutil
+import stat
+import tempfile
 from typing import Any, Dict, Hashable, Mapping, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -122,7 +134,7 @@ def flatten_record(record: Any, kind: str) -> Optional[Dict[str, Any]]:
 
 class _MmdbLookupTable:
     """:class:`~..contract.LookupTable` sobre o reader mmdb. Pura: ``get`` é
-    leitura de memória mapeada, nunca I/O de rede, nunca levanta."""
+    leitura de memória mapeada, nunca I/O de rede."""
 
     __slots__ = ("_reader", "_kind", "_entries", "_bytes")
 
@@ -134,9 +146,12 @@ class _MmdbLookupTable:
 
     def lookup(self, key: str) -> Optional[Mapping[str, Any]]:
         try:
-            return flatten_record(self._reader.get(key), self._kind)
-        except Exception:  # noqa: BLE001 — IP inválido/IPv6 malformado = miss, nunca erro
-            return None
+            record = self._reader.get(key)
+        except ValueError:
+            return None  # não é IP, ou é IPv6 numa base só de IPv4: miss
+        # Base corrompida SOBE (``InvalidDatabaseError``): vira erro contado e evento
+        # marcado. Como miss, pareceria que nenhum IP do mundo tem país.
+        return flatten_record(record, self._kind)
 
     @property
     def entry_count(self) -> int:
@@ -153,11 +168,81 @@ def _geoip_dir() -> str:
     return str(getattr(settings, "ENRICH_GEOIP_DIR", "") or "/var/lib/centralops/geoip")
 
 
+class _BeingWritten(OSError):
+    """A base mudou durante a cópia: alguém a está gravando agora."""
+
+
+def _copies_dir() -> str:
+    """Diretório das cópias, só deste usuário."""
+    path = os.path.join(tempfile.gettempdir(), f"centralops-geoip-{os.geteuid()}")
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
+        raise PermissionError(f"{path} não é um diretório só do worker")
+    return path
+
+
+def _private_copy(path: str) -> str:
+    """Cópia desta versão da base, feita uma vez por máquina."""
+    base = hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
+    folder = _copies_dir()
+    # A trava é do sistema e cai com o processo: os outros workers esperam a cópia em
+    # vez de cada um fazer a sua.
+    with open(os.path.join(folder, f"{base}.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        before = os.stat(path)
+        name = f"{base}-{before.st_ino}-{before.st_size}-{before.st_mtime_ns}.mmdb"
+        target = os.path.join(folder, name)
+        if not os.path.exists(target):
+            partial = f"{target}.part"
+            try:
+                shutil.copyfile(path, partial)
+                after = os.stat(path)
+                if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
+                    raise _BeingWritten(
+                        "a base está sendo gravada agora; nova tentativa em instantes"
+                    )
+                os.replace(partial, target)
+            finally:
+                if os.path.exists(partial):
+                    os.remove(partial)
+        for other in os.listdir(folder):
+            # Quem ainda usa a anterior não a perde: o mapeamento mantém o arquivo vivo.
+            if other.startswith(f"{base}-") and other != name:
+                os.remove(os.path.join(folder, other))
+    return target
+
+
 def _open_reader(path: str) -> Any:
     """Isolado para os testes trocarem o leitor sem um .mmdb real no disco."""
     import maxminddb
 
-    return maxminddb.open_database(path, maxminddb.MODE_AUTO)
+    for _ in range(3):
+        try:
+            return maxminddb.open_database(_private_copy(path), maxminddb.MODE_AUTO)
+        except FileNotFoundError:
+            # Outro processo trocou a versão e apagou a cópia antes de a abrirmos.
+            if not os.path.exists(path):
+                raise
+        except _BeingWritten:
+            raise
+        except OSError as exc:
+            # Sem onde copiar (disco cheio, só leitura): a base inteira vai para a
+            # memória deste processo. É seguro, só que cerca de dez vezes mais lento.
+            logger.warning(
+                "enrich: sem espaço para a cópia da base GeoIP (%s); usando a memória, "
+                "com consulta mais lenta", type(exc).__name__,
+                extra={"event": "enrich.geoip.in_memory"},
+            )
+            return maxminddb.open_database(path, maxminddb.MODE_MEMORY)
+    raise OSError("a base GeoIP mudou várias vezes durante a abertura")
+
+
+def _reader_bytes(reader: Any, path: str) -> int:
+    from maxminddb.reader import Reader
+
+    # Este leitor só aparece na abertura em memória, e aí a base É heap do processo.
+    return os.path.getsize(path) if isinstance(reader, Reader) else _MMAP_RESIDENT_ESTIMATE
 
 
 def base_version(ctx: EnrichContext) -> Hashable:
@@ -178,8 +263,6 @@ class GeoIPEnricher:
         self._cfg = GeoIPConfig(**dict(config or {}))
 
     async def load(self, ctx: EnrichContext) -> _MmdbLookupTable:
-        import asyncio
-
         path = os.path.join(_geoip_dir(), self._cfg.file)
         if not os.path.isfile(path):
             # Fail-LOUD na carga (vira ``config`` na métrica e no ring): uma
@@ -208,7 +291,7 @@ class GeoIPEnricher:
         return _MmdbLookupTable(
             reader, self._cfg.kind,
             entries=int(getattr(meta, "node_count", 0) or 0),
-            approx_bytes=_MMAP_RESIDENT_ESTIMATE,
+            approx_bytes=_reader_bytes(reader, path),
         )
 
 
