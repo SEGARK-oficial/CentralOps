@@ -509,7 +509,7 @@ describe("PolicyRuleEditor: escolhas que evitam regra muda", () => {
 
   it("trocar o enricher não leva junto a tabela do anterior", () => {
     const onChange = monta(baseRule({ table: "rede-corp" }))
-    fireEvent.click(screen.getByLabelText("Enricher"))
+    fireEvent.click(screen.getByLabelText("Consulta"))
     fireEvent.click(screen.getByRole("option", { name: /VirusTotal/ }))
     const [next] = onChange.mock.calls[0][0]
     expect(next.table).toBeNull()

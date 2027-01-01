@@ -214,7 +214,6 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
     server: EnrichmentConfig | null
     retry: (baseVersion: string) => Promise<void>
   } | null>(null)
-  const errorId = "enrichment-config-error"
   // R4-8.4: `error` cobre TANTO falha de API (load/toggle/save, sem campo
   // específico — `failGeneral`) QUANTO validação de campo (`failField`),
   // mesmo padrão já usado em outros forms da posse.
@@ -433,7 +432,8 @@ export const EnrichmentConfigForm: React.FC<Props> = ({ onSaved }) => {
       {/* R2-8.3/R2-8.2: reação direta ao clique em "Salvar"/"Habilitar" —
           mantém assertive explícito (o padrão do Notice virou polite).
           R4-8.4: agora também cobre erro POR CAMPO (`failField`). */}
-      {error && <Notice id={errorId} variant="danger" title={error} live="assertive" />}
+      {/* Com campo culpado, a mensagem aparece nele, uma vez só. */}
+      {error && !errorField && <Notice variant="danger" title={error} live="assertive" />}
       {feedback && <Notice variant="success" title={feedback} />}
       {conflict && (
         <StaleBaseNotice

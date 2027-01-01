@@ -349,7 +349,7 @@ describe("TableVersionsModal: o que fica de fora e quem publicou no meio", () =>
     expect(aviso).toHaveTextContent(/v9/)
     expect(aviso).toHaveTextContent(/Ana/)
     expect(aviso).toHaveTextContent(/ajuste urgente/)
-    await waitFor(() => expect(aviso).toHaveTextContent(/adicionou 1, alterou 0 e removeu 0/))
+    await waitFor(() => expect(aviso).toHaveTextContent(/1 a mais, 0 alteradas, 0 a menos/))
     expect(screen.getByLabelText(/Ou cole o conteúdo/i)).toHaveValue("chave;dono\nservidor-01;infra")
     expect(screen.getByLabelText("Mensagem do commit")).toHaveValue("minha")
 

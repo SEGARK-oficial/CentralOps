@@ -535,6 +535,27 @@ describe("EnrichmentPage — fontes configuradas", () => {
       "/enrichment/policies/p1?add=virustotal&source=vt-prod",
     )
   })
+
+  it("fonte que já tem regra não manda criar outra depois do teste", async () => {
+    mockLoad({
+      sources: [
+        {
+          ...source,
+          used_by: [
+            { policy_id: "p1", policy_name: "contexto-de-ativo", organization_id: 1, enabled: true, rules: ["rep"] },
+          ],
+        },
+      ],
+      policies: [policy],
+    })
+    mockedApi.testEnrichmentSource.mockResolvedValue({ ok: true, message: "ok" })
+    render(<EnrichmentPage />, "/enrichment/sources")
+    await screen.findByTestId("source-row-vt-prod")
+    fireEvent.click(screen.getByRole("button", { name: "Testar a fonte vt-prod" }))
+    const aviso = await screen.findByTestId("source-notice")
+    expect(aviso).toHaveTextContent("vt-prod")
+    expect(within(aviso).queryByRole("button", { name: /Criar/ })).not.toBeInTheDocument()
+  })
 })
 
 describe("EnrichmentPage — a aba é endereço", () => {

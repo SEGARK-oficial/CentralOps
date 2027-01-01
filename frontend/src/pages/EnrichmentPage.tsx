@@ -396,7 +396,9 @@ export function EnrichmentPage(): React.ReactElement {
                     onDismiss={() => setSourceNotice(null)}
                     data-testid="source-notice"
                   >
-                    {sourceNotice.kind === "tested" ? (
+                    {sourceNotice.kind === "saved" ? (
+                      t("sources.savedBody")
+                    ) : sourceNotice.source.used_by?.length || sourceNotice.source.used_elsewhere ? null : (
                       <NextStep
                         rule={{ enricher: sourceNotice.source.enricher, source: sourceNotice.source.name }}
                         organizationId={selectedOrgId ?? sourceNotice.source.organization_id}
@@ -411,8 +413,6 @@ export function EnrichmentPage(): React.ReactElement {
                           })
                         }
                       />
-                    ) : (
-                      t("sources.savedBody")
                     )}
                   </Notice>
                 ) : null}

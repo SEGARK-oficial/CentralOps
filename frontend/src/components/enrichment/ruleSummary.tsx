@@ -52,7 +52,7 @@ export function labelForPath(path: string | undefined, t: TFunction): string {
 
 /** Último segmento do destino, sem o prefixo obrigatório. */
 function outputLabel(target: string): string {
-  return target.replace(/^_centralops\.enrichment\./, "") || target
+  return target.replace(/^_centralops\.enrichment\./, "")
 }
 
 export interface RuleSummaryParts {

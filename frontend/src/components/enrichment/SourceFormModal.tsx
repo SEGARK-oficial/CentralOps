@@ -528,7 +528,8 @@ export const SourceFormModal: React.FC<SourceFormModalProps> = ({
               title={testResult.message}
               announce="action"
             >
-              {testResult.ok && testResult.sample_count != null
+              {/* Zero é o normal: o indicador de teste não está na lista. */}
+              {testResult.ok && testResult.sample_count
                 ? t("sources.test.sampleCount", { count: testResult.sample_count })
                 : null}
             </Notice>

@@ -420,7 +420,39 @@ describe("EnrichmentPolicyPage: publicar, conflito e situação", () => {
     await waitFor(() =>
       expect(screen.getAllByLabelText("Origem da chave")[0]).toHaveAttribute("aria-invalid", "true"),
     )
-    expect(screen.getByTestId("publish-bar")).toHaveTextContent(/caminho inválido/)
+    // A causa é dita no campo, uma vez só; perto do botão fica o resumo.
+    expect(screen.getAllByText(/caminho inválido/)).toHaveLength(1)
+    expect(screen.getByTestId("publish-bar")).toHaveTextContent(/Não publicado/)
+  })
+
+  it("política em vigor que não roda diz o que impede", async () => {
+    mockedApi.listEnrichmentPolicies.mockResolvedValue([policy({ enabled: true, is_active: true })])
+    mockedApi.getEnrichmentReadiness.mockResolvedValue({
+      organization_id: 1,
+      ready: false,
+      state: "blocked",
+      steps: [
+        { key: "policy", status: "ok", title: "Política em vigor", detail: "1 regra.", blocking: false },
+        { key: "cache_l2", status: "blocked", title: "Cache dedicado (Redis)", detail: "Não configurado.", blocking: true },
+      ],
+    } as never)
+    mount()
+
+    const aviso = await screen.findByTestId("active-blocked")
+    expect(aviso).toHaveTextContent("Cache dedicado (Redis): Não configurado.")
+    expect(aviso).not.toHaveTextContent("1 regra.")
+    expect(within(aviso).getByRole("link")).toHaveAttribute("href", "/enrichment")
+    expect(mockedApi.getEnrichmentReadiness).toHaveBeenCalledWith({ organization_id: 1 })
+  })
+
+  it("falha sem campo culpado leva o foco ao aviso, e não ao começo da página", async () => {
+    mockedApi.commitEnrichmentPolicyVersion.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    mount()
+    await adicionaEDescreve()
+    fireEvent.click(screen.getByRole("button", { name: /^Publicar v4/i }))
+
+    const aviso = await screen.findByText(/Não foi possível falar com o servidor/i)
+    await waitFor(() => expect(document.activeElement).toContainElement(aviso))
   })
 
   it("?add= abre com a regra pronta para a tabela publicada, uma vez só", async () => {

@@ -189,8 +189,12 @@ describe("ReadinessPanel", () => {
     expect(falhas).not.toHaveTextContent(/Nenhuma falha/i)
 
     // Tentar de novo age só no bloco que falhou.
-    fireEvent.click(within(falhas).getByRole("button", { name: /Tentar novamente/i }))
+    const retry = within(falhas).getByRole("button", { name: /Tentar novamente/i })
+    retry.focus()
+    fireEvent.click(retry)
     await waitFor(() => expect(falhas).toHaveTextContent(/Nenhuma falha/i))
+    // O botão sumiu com o aviso; quem usa teclado continua no mesmo bloco.
+    expect(within(falhas).getByRole("heading")).toHaveFocus()
     expect(mockedApi.getEnrichmentReadiness).toHaveBeenCalledTimes(1)
   })
 

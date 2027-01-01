@@ -1,7 +1,7 @@
 import type React from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { ArrowLeftIcon, HistoryIcon } from "lucide-react"
 import { PageHeader } from "@/components/ui/PageHeader/PageHeader"
 import { Badge } from "@/components/ui/Badge/Badge"
@@ -40,6 +40,7 @@ import type {
   EnricherCatalogItem,
   EnrichmentPolicy,
   EnrichmentPolicyVersion,
+  EnrichmentReadinessStep,
   EnrichmentRule,
   EnrichmentSourceOption,
   EnrichmentTable,
@@ -130,11 +131,14 @@ export function EnrichmentPolicyPage(): React.ReactElement {
   const [actionError, setActionError] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  /** O que impede a política em vigor de rodar, segundo a prontidão. */
+  const [blockers, setBlockers] = useState<EnrichmentReadinessStep[]>([])
   const [showHistory, setShowHistory] = useState(false)
   const [duplicateOpen, setDuplicateOpen] = useState(false)
 
   const commitRef = useRef<HTMLInputElement>(null)
   const resultRef = useRef<HTMLDivElement>(null)
+  const publishErrorRef = useRef<HTMLDivElement>(null)
 
   useBreadcrumbLabel(policy?.name)
 
@@ -396,6 +400,26 @@ export function EnrichmentPolicyPage(): React.ReactElement {
 
   const nextVersion = Math.max(0, current.number ?? 0, ...versions.map((v) => v.version_number)) + 1
 
+  // "Em vigor" sozinho mentia: sem o cache dedicado, por exemplo, a política
+  // publicada não consulta nada, e só a visão geral dizia isso.
+  const activeOrgId = policy?.is_active ? policy.organization_id : null
+  useEffect(() => {
+    let alive = true
+    setBlockers([])
+    if (activeOrgId == null) return
+    void (async () => {
+      try {
+        const readiness = await api.getEnrichmentReadiness({ organization_id: activeOrgId })
+        if (alive) setBlockers(readiness?.steps.filter((step) => step.blocking) ?? [])
+      } catch {
+        // Complemento: sem a prontidão, o editor continua valendo.
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [activeOrgId, current.id])
+
   async function publish(mode: "publish" | "enable", baseId: string | null = base.id) {
     if (!policy || !dirty) return
     setPublishError(null)
@@ -455,9 +479,18 @@ export function EnrichmentPolicyPage(): React.ReactElement {
       }
       const found = ruleProblemsOf(err)
       setProblems(found)
-      setPublishError({ field: null, message: describeError(err, t) })
       const first = found.find((p) => p.ruleIndex != null)
+      // O campo culpado já diz a causa; aqui fica só o resumo, ou o leitor de
+      // tela ouve a mesma frase duas vezes.
+      setPublishError({
+        field: null,
+        message: first
+          ? t("policies.page.notPublished", { count: found.length })
+          : describeError(err, t),
+      })
       if (first?.ruleIndex != null) focusRule(first.ruleIndex, true)
+      // O botão ficou desabilitado durante o envio e perdeu o foco.
+      else requestAnimationFrame(() => publishErrorRef.current?.focus())
     } finally {
       setPublishing(null)
     }
@@ -684,6 +717,20 @@ export function EnrichmentPolicyPage(): React.ReactElement {
           {t("policies.page.draftRestoredBody")}
         </Notice>
       )}
+      {blockers.length > 0 && (
+        <Notice variant="danger" title={t("policies.page.activeBlocked")} data-testid="active-blocked">
+          <ul className="list-disc space-y-0.5 pl-4">
+            {blockers.map((step) => (
+              <li key={step.key}>
+                {step.title}: {step.detail}
+              </li>
+            ))}
+          </ul>
+          <Link to="/enrichment" className="mt-1 inline-block rounded underline focus-ring">
+            {t("policies.page.activeBlockedLink")}
+          </Link>
+        </Notice>
+      )}
       {!policy.current_version_id && (
         <Notice variant="warning" title={t("policies.versions.needsVersionToEnable")} />
       )}
@@ -799,15 +846,17 @@ export function EnrichmentPolicyPage(): React.ReactElement {
       >
         <div className="mx-auto max-w-[1600px] space-y-2">
           {publishError && publishError.field === null && (
-            <Notice variant="danger" title={publishError.message} announce="action">
-              {problems.length > 1 ? (
-                <ul className="list-disc space-y-0.5 pl-4">
-                  {problems.slice(1).map((p, i) => (
-                    <li key={`${p.ruleIndex}-${p.field}-${i}`}>{p.message}</li>
-                  ))}
-                </ul>
-              ) : null}
-            </Notice>
+            <div ref={publishErrorRef} tabIndex={-1} className="rounded-md focus-ring">
+              <Notice variant="danger" title={publishError.message} announce="action">
+                {problems.length > 1 ? (
+                  <ul className="list-disc space-y-0.5 pl-4">
+                    {problems.map((p, i) => (
+                      <li key={`${p.ruleIndex}-${p.field}-${i}`}>{p.message}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </Notice>
+            </div>
           )}
           <div className="flex flex-wrap items-center gap-3">
             {current.rules ? <PolicyDiff published={published} draft={rules} /> : null}

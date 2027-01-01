@@ -208,7 +208,7 @@ describe("SourceFormModal", () => {
     // O Select do design system é botão + listbox, não `<select>` nativo:
     // `fireEvent.change` não dispara nada e o teste passaria medindo o
     // enricher anterior.
-    fireEvent.click(screen.getByLabelText(/^Enricher/i))
+    fireEvent.click(screen.getByLabelText(/^Provedor/i))
     fireEvent.click(await screen.findByRole("option", { name: /table_cidr/i }))
     await waitFor(() => {
       expect(screen.queryByTestId("egress-ack")).not.toBeInTheDocument()

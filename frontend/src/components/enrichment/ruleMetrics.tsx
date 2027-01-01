@@ -117,7 +117,7 @@ export const FailureReason: React.FC<{ entry: EnrichmentActivityEntry }> = ({ en
   const text = entry.message || (entry.detail ? null : t("execution.failedUnknown"))
   return (
     <>
-      {text && <p className="mt-0.5 break-words text-xs text-text-primary">{text}</p>}
+      {text && <p className="mt-0.5 break-words text-xs text-text">{text}</p>}
       {entry.detail && (
         <p className="mt-0.5 break-words font-mono text-xs text-danger-500">{entry.detail}</p>
       )}
