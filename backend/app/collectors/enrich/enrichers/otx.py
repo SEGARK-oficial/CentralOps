@@ -136,7 +136,7 @@ class OTXEnricher:
         async def fetch(session: aiohttp.ClientSession, key: str) -> Optional[Mapping[str, Any]]:
             url = f"{_API_BASE}/{_type_for(cfg.key_kind, key)}/{quote(key, safe='')}/general"
             async with session.get(url) as resp:
-                body = await read_json(resp, name="otx", key=key)
+                body = await read_json(resp, name="otx")
             if not isinstance(body, Mapping):
                 return None
             return flatten(body, max_pulses=cfg.max_pulses)

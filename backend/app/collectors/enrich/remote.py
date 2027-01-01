@@ -9,33 +9,31 @@ seja corrigido UMA vez, não quatro:
 * **cota ANTES da requisição** (token-bucket por processo, identidade = digest
   da chave + nome do provedor): chave além da cota fica AUSENTE do mapa, que o
   runtime trata como UNKNOWN e repergunta no próximo ciclo — nunca como MISS;
-* **429 trava o bucket** pelo ``Retry-After`` e as demais chaves do lote nem
-  saem; se NADA foi resolvido, a exceção sobe (breaker + log de atividade); com
-  resultado parcial o lote segue;
+* **429 trava o bucket** pelo ``Retry-After`` e as demais chaves do lote nem saem;
 * **401/403 é ``ProviderUnauthorized``** (classificado ``auth`` na métrica, não
   ``unknown`` — o operador precisa saber que é a credencial);
+* **falha nunca parece sucesso**: se nenhuma chave consultada teve resposta, a
+  exceção sobe (breaker, métrica, log de atividade); com resultado parcial o lote
+  segue e ``BulkResult.failed`` diz quantas falharam e por quê;
 * **IP privado/loopback/link-local NÃO sai** para o provedor: é cota queimada e
   dado interno vazando para um terceiro em troca de um 422 ou de lixo. Fica
   ausente do mapa, sem contar como consulta;
 * **teto por lote** com log do que ficou de fora — truncar em silêncio faria a
   cobertura parecer total.
-
-O VirusTotal antecede este módulo e mantém o próprio código (é o modelo de onde
-isto saiu); os três novos o usam por inteiro.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import ipaddress
 import logging
-from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Sequence
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence
 
 import aiohttp
 from pydantic import BaseModel, Field
 
-from .contract import EnrichContext
+from ...core.network_guard import is_public_address
+from .contract import BulkResult, EnrichContext
 from .ratelimit import buckets_for
 
 logger = logging.getLogger(__name__)
@@ -73,15 +71,37 @@ class RemoteBatchConfig(BaseModel):
 
 
 def is_public_ip(value: str) -> bool:
-    """Só IP público sai para um provedor. Inválido também não sai."""
-    try:
-        ip = ipaddress.ip_address(str(value).strip())
-    except ValueError:
-        return False
-    return not (
-        ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
-        or ip.is_reserved or ip.is_unspecified
-    )
+    """Só IP público sai para um provedor. Inválido também não sai.
+
+    A regra é a de ``core.network_guard``: CGNAT (100.64.0.0/10), IPv4 embutido em
+    IPv6 e túneis também são rede do cliente."""
+    return is_public_address(str(value).strip())
+
+
+def error_reason(exc: BaseException) -> str:
+    """Classifica a exceção numa causa de cardinalidade FECHADA.
+
+    String livre virando label de métrica é explosão de cardinalidade no OTLP, que
+    não tem TTL — o mesmo raciocínio de ``SAVING_REASONS``.
+    """
+    name = type(exc).__name__.lower()
+    if isinstance(exc, TimeoutError) or "timeout" in name:
+        return "timeout"
+    if isinstance(exc, PermissionError) or "auth" in name or "forbidden" in name:
+        return "auth"
+    if "ratelimit" in name or "toomany" in name or "quota" in name:
+        return "rate_limit"
+    # Tipo EXATO: ``KeyError``/``IndexError`` também são ``LookupError``, e ali o
+    # problema é a resposta, não o cadastro.
+    if type(exc) in (LookupError, FileNotFoundError):
+        return "config"
+    if any(t in name for t in ("json", "decode", "parse", "value", "database")):
+        return "parse"
+    if isinstance(exc, (aiohttp.ClientError, OSError)) or any(
+        t in name for t in ("http", "connect", "network")
+    ):
+        return "http"
+    return "unknown"
 
 
 async def resolve_api_key(ctx: EnrichContext) -> Optional[str]:
@@ -109,12 +129,12 @@ async def resolve_bulk(
     headers: Mapping[str, str],
     fetch: Fetch,
     only_public_ips: bool = False,
-) -> Dict[str, Optional[Mapping[str, Any]]]:
+) -> BulkResult:
     """Resolve ``keys`` com cota, teto por lote, concorrência limitada e a
     semântica de 429 descrita no módulo. ``fetch(session, key)`` devolve a linha
-    (HIT), ``None`` (MISS) ou levanta ``RemoteQuotaExceeded`` /
-    ``ProviderUnauthorized``; qualquer outra exceção vira UNKNOWN da chave."""
-    out: Dict[str, Optional[Mapping[str, Any]]] = {}
+    (HIT), ``None`` (MISS) ou levanta. Exceção numa chave deixa só ela sem
+    resposta (``failed``); em todas, sobe."""
+    out = BulkResult()
     wanted = list(keys)
     if only_public_ips:
         skipped_private = [k for k in wanted if not is_public_ip(k)]
@@ -123,7 +143,8 @@ async def resolve_bulk(
                 "%s: %d chave(s) não-públicas não consultadas (privado/loopback/inválido)",
                 name, len(skipped_private),
             )
-            wanted = [k for k in wanted if is_public_ip(k)]
+            out.not_applicable.update(skipped_private)
+            wanted = [k for k in wanted if k not in out.not_applicable]
     selected = wanted[: cfg.max_keys_per_batch]
     if len(wanted) > len(selected):
         logger.info(
@@ -132,6 +153,7 @@ async def resolve_bulk(
             name, len(wanted), len(selected),
             extra={"event": f"enrich.{name}.capped", "dropped": len(wanted) - len(selected)},
         )
+        out.failed.update(dict.fromkeys(wanted[cfg.max_keys_per_batch:], "capped"))
     if not selected:
         return out
 
@@ -146,7 +168,12 @@ async def resolve_bulk(
             f"{name}: Retry-After do provedor ainda vigente por {blocked:.0f}s",
             retry_after_s=blocked,
         )
-    within_quota = [k for k in selected if quota.try_acquire()]
+    within_quota: List[str] = []
+    for k in selected:
+        if quota.try_acquire():
+            within_quota.append(k)
+        else:
+            out.failed[k] = "quota"
     deferred = len(selected) - len(within_quota)
     if deferred:
         logger.info(
@@ -160,46 +187,61 @@ async def resolve_bulk(
 
     sem = asyncio.Semaphore(cfg.concurrency)
     timeout = aiohttp.ClientTimeout(total=cfg.timeout_s)
+    errors: Dict[str, Exception] = {}
+    rejected: List[ProviderUnauthorized] = []
 
     async with aiohttp.ClientSession(timeout=timeout, headers=dict(headers)) as session:
 
         async def one(key: str) -> None:
             async with sem:
-                remaining = quota.minute.blocked_remaining()
-                if remaining > 0:
-                    raise RemoteQuotaExceeded(
-                        f"{name}: Retry-After vigente por {remaining:.0f}s", retry_after_s=remaining
-                    )
                 try:
+                    # Credencial recusada ou 429 numa chave anterior deste MESMO
+                    # lote: as seguintes nem saem.
+                    if rejected:
+                        raise rejected[0]
+                    remaining = quota.minute.blocked_remaining()
+                    if remaining > 0:
+                        raise RemoteQuotaExceeded(
+                            f"{name}: Retry-After vigente por {remaining:.0f}s",
+                            retry_after_s=remaining,
+                        )
                     out[key] = await fetch(session, key)
+                    return
                 except RemoteQuotaExceeded as exc:
                     quota.block_for(exc.retry_after_s)
-                    raise
-                except ProviderUnauthorized:
-                    raise
-                except Exception as exc:  # noqa: BLE001 — UNKNOWN desta chave
-                    logger.debug("%s: falha em %s: %s", name, key, exc, exc_info=True)
+                    errors[key] = exc
+                except ProviderUnauthorized as exc:
+                    rejected.append(exc)
+                    errors[key] = exc
+                except Exception as exc:  # noqa: BLE001 — só ESTA chave fica sem resposta
+                    logger.debug(
+                        "%s: falha em uma chave: %s", name, type(exc).__name__, exc_info=True
+                    )
+                    errors[key] = exc
 
-        results = await asyncio.gather(*(one(k) for k in within_quota), return_exceptions=True)
+        await asyncio.gather(*(one(k) for k in within_quota))
 
-    unauthorized = [r for r in results if isinstance(r, ProviderUnauthorized)]
-    if unauthorized:
+    out.failed.update({k: error_reason(exc) for k, exc in errors.items()})
+    if rejected:
         # Credencial errada é erro do lote inteiro, não de uma chave: subir é o
         # que leva o 401 ao log de atividade em vez de "miss de 100%".
-        raise unauthorized[0]
-    quota_hits = [r for r in results if isinstance(r, RemoteQuotaExceeded)]
-    if quota_hits:
+        raise rejected[0]
+    if errors:
+        quota_hit = next((e for e in errors.values() if isinstance(e, RemoteQuotaExceeded)), None)
         logger.warning(
-            "%s: cota esgotada (429) durante o lote — %d de %d chaves resolvidas. "
-            "Restrinja o `when` da regra ou suba a cota da chave.",
-            name, len(out), len(within_quota), extra={"event": f"enrich.{name}.quota"},
+            "%s: %d de %d chaves sem resposta no lote%s.",
+            name, len(errors), len(within_quota),
+            " (cota esgotada, 429: restrinja o `when` da regra ou suba a cota da chave)"
+            if quota_hit is not None else "",
+            extra={"event": f"enrich.{name}.{'quota' if quota_hit is not None else 'failed'}"},
         )
         if not out:
-            raise quota_hits[0]
+            # O 429 primeiro: é ele que carrega o Retry-After para o breaker.
+            raise quota_hit or next(iter(errors.values()))
     return out
 
 
-async def read_json(resp: aiohttp.ClientResponse, *, name: str, key: str) -> Any:
+async def read_json(resp: aiohttp.ClientResponse, *, name: str) -> Any:
     """Status → semântica comum. 404 = ``None`` (desconhecido). Devolve o JSON."""
     from .ratelimit import parse_retry_after
 
@@ -207,7 +249,7 @@ async def read_json(resp: aiohttp.ClientResponse, *, name: str, key: str) -> Any
         return None
     if resp.status == 429:
         raise RemoteQuotaExceeded(
-            f"{name}: 429 em {key}", retry_after_s=parse_retry_after(resp.headers.get("Retry-After")),
+            f"{name}: 429 (cota esgotada)", retry_after_s=parse_retry_after(resp.headers.get("Retry-After")),
         )
     if resp.status in (401, 403):
         raise ProviderUnauthorized(f"{name} recusou a credencial (HTTP {resp.status})")

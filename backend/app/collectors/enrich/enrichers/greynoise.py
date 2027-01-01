@@ -134,7 +134,7 @@ class GreyNoiseEnricher:
             else:
                 url = f"{_API_BASE}/v3/community/{key}"
             async with session.get(url) as resp:
-                body = await read_json(resp, name="greynoise", key=key)
+                body = await read_json(resp, name="greynoise")
             if not isinstance(body, Mapping):
                 return None
             return flatten_enterprise(body) if cfg.tier == "enterprise" else flatten_community(body)

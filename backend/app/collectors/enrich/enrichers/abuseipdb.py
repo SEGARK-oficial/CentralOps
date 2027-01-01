@@ -91,7 +91,7 @@ class AbuseIPDBEnricher:
             async with session.get(f"{_API_BASE}/check", params=params) as resp:
                 if resp.status == 422:
                     return None  # IP inválido/privado para o provedor
-                body = await read_json(resp, name="abuseipdb", key=key)
+                body = await read_json(resp, name="abuseipdb")
             if body is None:
                 return None
             return flatten((body or {}).get("data") or {}, min_score=cfg.min_confidence_score)

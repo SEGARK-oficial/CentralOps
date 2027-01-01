@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Sequence, Tuple
 
@@ -31,6 +31,7 @@ from .applier import ApplyStats, apply, evaluate_when, extract_key
 from .cache import CacheState, EnrichCache, L1Cache, build_redis_client, cache_key
 from .contract import EnrichContext, EnricherRegistration, LookupTable
 from .dsl import CompiledEnrichRule, CompiledPolicy, compile_policy
+from .remote import error_reason
 from . import registry
 
 logger = logging.getLogger(__name__)
@@ -767,6 +768,14 @@ class EnrichRuntime:
                     negative_ttl_s=nttl,
                 )
 
+            unanswered = Counter(
+                getattr(resolved, "failed", {}).get(k, "unanswered")
+                for k in owned
+                if k not in resolved and k not in getattr(resolved, "not_applicable", ())
+            )
+            for reason, n in unanswered.items():
+                _count_error(rule.enricher, reason, n)
+
             # `entries` conta o que o provedor DE FATO respondeu, não o que foi
             # perguntado: consulta que volta com 0 de 40 chaves é sucesso de
             # transporte e sintoma de coleção/filtro errado, e o operador precisa
@@ -776,6 +785,7 @@ class EnrichRuntime:
                 rule_id=rule.rule_id, enricher=rule.enricher, source=rule.source,
                 keys=len(owned), entries=sum(1 for k in owned if k in resolved),
                 latency_ms=(time.monotonic() - started) * 1000.0,
+                detail=_unanswered_detail(unanswered),
             )
 
         return BulkResolution(rows)
@@ -1184,11 +1194,11 @@ def _count_cache(enricher: str, layer: str, result: str, n: int) -> None:
         logger.debug("enrich: falha ao emitir ENRICH_CACHE", exc_info=True)
 
 
-def _count_error(enricher: str, reason: str) -> None:
+def _count_error(enricher: str, reason: str, n: int = 1) -> None:
     try:
         from .. import metrics
 
-        metrics.ENRICH_ERRORS.labels(enricher=enricher, reason=reason).inc()
+        metrics.ENRICH_ERRORS.labels(enricher=enricher, reason=reason).inc(n)
     except Exception:  # noqa: BLE001 — métrica nunca quebra a coleta
         logger.debug("enrich: falha ao emitir ENRICH_ERRORS", exc_info=True)
 
@@ -1225,24 +1235,7 @@ def _set_table_gauges(enricher: str, org_id: int, table: LookupTable) -> None:
         logger.debug("enrich: falha ao emitir gauges de tabela", exc_info=True)
 
 
-def _error_reason(exc: BaseException) -> str:
-    """Classifica a exceção numa causa de cardinalidade FECHADA.
-
-    String livre virando label de métrica é explosão de cardinalidade no OTLP, que
-    não tem TTL — o mesmo raciocínio de ``SAVING_REASONS``.
-    """
-    name = type(exc).__name__.lower()
-    if "timeout" in name:
-        return "timeout"
-    if "auth" in name or "unauthor" in name or "forbidden" in name:
-        return "auth"
-    if "ratelimit" in name or "toomany" in name or "quota" in name:
-        return "rate_limit"
-    if "json" in name or "decode" in name or "parse" in name or "value" in name:
-        return "parse"
-    if "http" in name or "connect" in name or "network" in name:
-        return "http"
-    return "unknown"
+_error_reason = error_reason
 
 
 async def _activity(org_id, kind, **kw) -> None:
@@ -1261,6 +1254,14 @@ async def _activity(org_id, kind, **kw) -> None:
         await asyncio.to_thread(lambda: record(org_id, kind, **kw))
     except Exception:  # noqa: BLE001
         logger.debug("enrich: falha ao registrar atividade", exc_info=True)
+
+
+def _unanswered_detail(unanswered: Mapping[str, int]) -> Optional[str]:
+    """Parcial no log de atividade: quantas chaves ficaram sem resposta, e por quê."""
+    if not unanswered:
+        return None
+    por_razao = ", ".join(f"{k}={v}" for k, v in sorted(unanswered.items()))
+    return f"{sum(unanswered.values())} chave(s) sem resposta: {por_razao}"
 
 
 def _table_len(table) -> Optional[int]:

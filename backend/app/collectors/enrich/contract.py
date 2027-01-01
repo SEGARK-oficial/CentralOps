@@ -23,6 +23,7 @@ from typing import (
     Optional,
     Protocol,
     Sequence,
+    Set,
     Tuple,
     runtime_checkable,
 )
@@ -188,14 +189,36 @@ class LocalEnricher(Protocol):
         ...
 
 
+class BulkResult(dict):
+    """Retorno de ``resolve``: ``{chave: linha | None}`` mais o porquê do que falta.
+
+    É um ``dict`` comum (quem devolve ``{}`` puro continua valendo); o que ele
+    acrescenta é a diferença entre "falhou", que degrada o evento, e "não se
+    aplica" (IP interno que não sai para terceiro), que não é falha nenhuma.
+    """
+
+    def __init__(
+        self,
+        rows: Mapping[str, Optional[Mapping[str, Any]]] = {},
+        *,
+        failed: Optional[Mapping[str, str]] = None,
+        not_applicable: Iterable[str] = (),
+    ) -> None:
+        super().__init__(rows)
+        #: chave → razão (vocabulário fechado de ``remote.error_reason``, mais
+        #: ``quota`` e ``capped`` para o que ficou fora da cota ou do teto).
+        self.failed: Dict[str, str] = dict(failed or {})
+        self.not_applicable: Set[str] = set(not_applicable)
+
+
 class RemoteEnricher(Protocol):
     """Enricher que exige I/O por chave desconhecida.
 
-    ``resolve`` recebe as chaves DISTINTAS do lote e devolve um mapa. Uma chave
-    ausente do retorno é *miss confirmado*; uma chave mapeada para ``None`` também.
-    A distinção entre "miss confirmado" e "não consegui resolver" é feita levantando
-    exceção (não resolvido ⇒ o runtime registra ``error`` e o applier degrada por
-    ``on_error``), nunca omitindo silenciosamente.
+    ``resolve`` recebe as chaves DISTINTAS do lote e devolve um mapa. Chave com
+    ``None`` é *miss confirmado*: o provedor respondeu e não conhece o indicador.
+    Chave AUSENTE é *não resolvida* (cota, erro daquela chave): não vira miss nem
+    entra no cache. Quando nenhuma chave consultada teve resposta, levanta: é o que
+    leva a falha ao disjuntor, à métrica e ao log de atividade.
     """
 
     caps: EnricherCapabilities
