@@ -9,17 +9,17 @@ import { Textarea } from "@/components/ui/Textarea/Textarea"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { usePlatform } from "@/contexts/PlatformContext"
 import { useFirstInvalidFocus } from "@/hooks/useFirstInvalidFocus"
+import { useCatalogText } from "./catalogText"
+import { describeError, errorField as errorFieldOf } from "./enrichmentErrors"
 import * as api from "@/services/api"
 import type { EnrichmentTable } from "@/services/api"
-
-// `Select` não encaminha `ref` — id explícito p/ focar o trigger (mesmo
-// padrão de CreatePolicyModal/SourceFormModal).
-const ORG_SELECT_ID = "create-table-org"
 
 interface CreateTableModalProps {
   open: boolean
   onClose: () => void
   onCreated: (table: EnrichmentTable) => void
+  /** Formato já decidido por quem abriu (o cartão do catálogo). */
+  initialMatchMode?: "exact" | "cidr"
 }
 
 /**
@@ -31,16 +31,19 @@ export const CreateTableModal: React.FC<CreateTableModalProps> = ({
   open,
   onClose,
   onCreated,
+  initialMatchMode = "exact",
 }) => {
   const { t } = useTranslation("enrichment")
   const { organizations, selectedOrgId } = usePlatform()
+  const catalog = useCatalogText()
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
-  const [matchMode, setMatchMode] = useState<"exact" | "cidr">("exact")
+  const [matchMode, setMatchMode] = useState<"exact" | "cidr">(initialMatchMode)
   const [keyKind, setKeyKind] = useState("ip")
-  const [organizationId, setOrganizationId] = useState<number | null>(selectedOrgId)
+  // Uma organização só não é escolha: já vem preenchida.
+  const startOrg = selectedOrgId ?? (organizations.length === 1 ? organizations[0].id : null)
+  const [organizationId, setOrganizationId] = useState<number | null>(startOrg)
   const [submitting, setSubmitting] = useState(false)
-  const errorId = "create-table-modal-error"
   const { error, errorField, registerField, failField, failGeneral, clearError } = useFirstInvalidFocus<
     "name" | "organizationId"
   >()
@@ -48,7 +51,9 @@ export const CreateTableModal: React.FC<CreateTableModalProps> = ({
   // Acompanha o filtro global ao abrir o modal — não sobrescreve uma escolha
   // que o usuário já fez dentro do próprio formulário.
   useEffect(() => {
-    if (open) setOrganizationId(selectedOrgId)
+    if (!open) return
+    setOrganizationId(startOrg)
+    setMatchMode(initialMatchMode)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
@@ -78,7 +83,6 @@ export const CreateTableModal: React.FC<CreateTableModalProps> = ({
       // Não existe recurso de enriquecimento global — sem org selecionada
       // não há para onde publicar (ADR-LOCAL-0002 §0.8).
       failField("organizationId", t("tables.form.organizationRequired"))
-      document.getElementById(ORG_SELECT_ID)?.focus()
       return
     }
     setSubmitting(true)
@@ -89,12 +93,14 @@ export const CreateTableModal: React.FC<CreateTableModalProps> = ({
         organization_id: organizationId,
         description: description.trim() || null,
         match_mode: matchMode,
-        key_kind: keyKind,
+        // Faixa de rede só casa IP; o campo nem aparece nesse formato.
+        key_kind: matchMode === "cidr" ? "ip" : keyKind,
       })
       reset()
       onCreated(table)
     } catch (err) {
-      failGeneral(err instanceof Error ? err.message : String(err))
+      if (errorFieldOf(err) === "name") failField("name", describeError(err, t))
+      else failGeneral(describeError(err, t))
     } finally {
       setSubmitting(false)
     }
@@ -103,10 +109,11 @@ export const CreateTableModal: React.FC<CreateTableModalProps> = ({
   return (
     <Modal open={open} onClose={handleClose} title={t("tables.form.createTitle")} size="md">
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-        {error && <Notice id={errorId} variant="danger" title={error} live="assertive" />}
+        {error && !errorField && <Notice variant="danger" title={error} live="assertive" />}
 
         <Select
-          id={ORG_SELECT_ID}
+          ref={registerField("organizationId")}
+          id="create-table-org"
           label={t("tables.form.organization")}
           value={organizationId ?? ""}
           onValueChange={(v) => setOrganizationId(v === "" ? null : Number(v))}
@@ -123,8 +130,7 @@ export const CreateTableModal: React.FC<CreateTableModalProps> = ({
           required
           autoFocus
           placeholder="rede-corporativa"
-          aria-invalid={errorField === "name" ? "true" : undefined}
-          aria-describedby={errorField === "name" ? errorId : undefined}
+          error={errorField === "name" ? error ?? undefined : undefined}
         />
 
         <Textarea
@@ -159,7 +165,7 @@ export const CreateTableModal: React.FC<CreateTableModalProps> = ({
               "mac",
               "user",
               "container_id",
-            ].map((k) => ({ value: k, label: k }))}
+            ].map((k) => ({ value: k, label: catalog.keyKind(k) }))}
           />
         )}
 

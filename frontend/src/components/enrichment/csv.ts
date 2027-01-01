@@ -21,6 +21,13 @@ export interface ParsedCsv {
   headers: string[]
   /** Uma entrada por linha de dados, já alinhada aos cabeçalhos. */
   rows: Array<Record<string, string>>
+  /** Linha de cada entrada no ARQUIVO (1 é o cabeçalho), contando as vazias. */
+  lines?: number[]
+}
+
+/** Linha do arquivo de onde saiu a entrada `idx`. */
+export function fileLine(parsed: ParsedCsv, idx: number): number {
+  return parsed.lines?.[idx] ?? idx + 2
 }
 
 /**
@@ -93,12 +100,15 @@ export function parseCsv(text: string, delimiter?: Delimiter): ParsedCsv {
   // lista de opções — um dos jeitos mais comuns de este fluxo falhar sem erro.
   const clean = text.replace(/^﻿/, "")
   const d = delimiter ?? detectDelimiter(clean)
-  const lines = clean.split(/\r?\n/).filter((l) => l.trim() !== "")
-  if (lines.length === 0) return { delimiter: d, headers: [], rows: [] }
+  const filled = clean
+    .split(/\r?\n/)
+    .map((text, i) => ({ text, line: i + 1 }))
+    .filter((l) => l.text.trim() !== "")
+  if (filled.length === 0) return { delimiter: d, headers: [], rows: [] }
 
-  const headers = splitLine(lines[0], d).map((h) => h.replace(/^"|"$/g, ""))
+  const headers = splitLine(filled[0].text, d).map((h) => h.replace(/^"|"$/g, ""))
   const rows: Array<Record<string, string>> = []
-  for (const line of lines.slice(1)) {
+  for (const { text: line } of filled.slice(1)) {
     const cells = splitLine(line, d)
     const row: Record<string, string> = {}
     headers.forEach((h, i) => {
@@ -106,7 +116,7 @@ export function parseCsv(text: string, delimiter?: Delimiter): ParsedCsv {
     })
     rows.push(row)
   }
-  return { delimiter: d, headers, rows }
+  return { delimiter: d, headers, rows, lines: filled.slice(1).map((l) => l.line) }
 }
 
 // ── validação de chave ──────────────────────────────────────────────────────
@@ -177,7 +187,7 @@ export function buildRows(
   const seen = new Set<string>()
 
   parsed.rows.forEach((row, idx) => {
-    const line = idx + 2 // +1 pelo cabeçalho, +1 porque humanos contam de 1
+    const line = fileLine(parsed, idx)
     const key = (row[keyColumn] ?? "").trim()
     if (!key) {
       issues.push({ line, key, reason: "empty_key" })
@@ -199,20 +209,34 @@ export function buildRows(
     rows[key] = value
   })
 
-  const currentKeys = new Set(Object.keys(current))
-  const nextKeys = new Set(Object.keys(rows))
-  const added = [...nextKeys].filter((k) => !currentKeys.has(k))
-  const removed = [...currentKeys].filter((k) => !nextKeys.has(k))
-  const changed = [...nextKeys].filter(
-    (k) =>
-      currentKeys.has(k) &&
-      JSON.stringify(current[k] ?? {}) !== JSON.stringify(rows[k]),
-  )
-
-  return { rows, issues, added, removed, changed }
+  return { rows, issues, ...diffRows(current, rows) }
 }
 
-/** Estimativa do tamanho residente, para comparar com o teto por tabela. */
+type Rows = Record<string, Record<string, unknown>>
+
+/** O que entra, muda e sai quando `next` substitui `current`. */
+export function diffRows(
+  current: Rows,
+  next: Rows,
+): { added: string[]; changed: string[]; removed: string[] } {
+  const currentKeys = new Set(Object.keys(current))
+  const nextKeys = new Set(Object.keys(next))
+  // Campo por campo: a mesma linha com as colunas em outra ordem não mudou.
+  const same = (a: Record<string, unknown> = {}, b: Record<string, unknown> = {}) => {
+    const fields = new Set([...Object.keys(a), ...Object.keys(b)])
+    return [...fields].every((f) => JSON.stringify(a[f]) === JSON.stringify(b[f]))
+  }
+  return {
+    added: [...nextKeys].filter((k) => !currentKeys.has(k)),
+    changed: [...nextKeys].filter((k) => currentKeys.has(k) && !same(current[k], next[k])),
+    removed: [...currentKeys].filter((k) => !nextKeys.has(k)),
+  }
+}
+
+/**
+ * Tamanho do conteúdo em JSON. É um PISO: na memória do coletor ele ocupa mais,
+ * e quem decide pela conta do motor é o servidor, na publicação.
+ */
 export function approxBytes(rows: Record<string, Record<string, string>>): number {
   return new Blob([JSON.stringify(rows)]).size
 }

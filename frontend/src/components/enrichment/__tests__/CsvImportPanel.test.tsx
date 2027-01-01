@@ -136,4 +136,42 @@ describe("CsvImportPanel", () => {
 
     expect(await screen.findByTestId("csv-row-2")).not.toHaveTextContent(/inválida/i)
   })
+
+  it("o filtro traz as inválidas primeiro, mesmo atrás de dezenas de novas", async () => {
+    // Num arquivo grande elas ficavam fora da prévia de 8 linhas, e eram
+    // justamente as que o operador precisava corrigir.
+    const linhas = Array.from({ length: 30 }, (_, i) => `10.1.${i}.0/24;s${i}`)
+    mount()
+    cola(["cidr;site", ...linhas, "10.0.300.0/24;bh"].join("\n"))
+    expect(screen.queryByTestId("csv-row-32")).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /Só o que muda ou falha/i }))
+    const visiveis = await screen.findAllByTestId(/^csv-row-/)
+    expect(visiveis[0]).toHaveAttribute("data-testid", "csv-row-32")
+    expect(screen.getByRole("button", { name: /Só o que muda ou falha/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+  })
+
+  it("entrega também quantas linhas ficaram de fora", async () => {
+    const onChange = mount()
+    cola(CSV)
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith(expect.anything(), { discarded: 1, hasContent: true }),
+    )
+  })
+
+  it("o número da linha conta as linhas em branco do arquivo", async () => {
+    mount()
+    cola("cidr;site\n\n10.0.0.0/16;matriz\n\n10.0.300.0/24;bh")
+    expect(await screen.findByTestId("csv-row-5")).toHaveTextContent("10.0.300.0/24")
+  })
+
+  it("sem a versão vigente não classifica como nova nem afirma remoção", async () => {
+    mount({ comparable: false })
+    cola(CSV)
+    expect(await screen.findByTestId("csv-row-2")).not.toHaveTextContent(/nova/i)
+    expect(screen.getByTestId("csv-summary")).not.toHaveTextContent(/nova|removida/i)
+  })
 })

@@ -63,10 +63,11 @@ describe("CreateTableModal", () => {
     fireEvent.change(screen.getByLabelText(/Nome/i), { target: { value: "rede-corp" } })
     fireEvent.click(screen.getByRole("button", { name: "Nova tabela" }))
 
-    // R2-8.3: a mensagem aparece DUAS vezes de propósito — banner (assertive)
-    // + junto ao próprio Select (que também recebe o foco).
-    const matches = await screen.findAllByText(/não existe tabela de enriquecimento global/i)
-    expect(matches.length).toBeGreaterThanOrEqual(2)
+    // Uma vez só, no campo que falhou: aviso no topo E no campo fazia o leitor
+    // de tela anunciar a mesma frase duas vezes.
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /não existe tabela de enriquecimento global/i,
+    )
     expect(mockedApi.createEnrichmentTable).not.toHaveBeenCalled()
     expect(document.activeElement).toHaveAttribute("id", "create-table-org")
   })
