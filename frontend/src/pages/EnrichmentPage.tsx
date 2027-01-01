@@ -1,53 +1,55 @@
 import type React from "react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
-import {
-  SparklesIcon,
-  RefreshCcwIcon,
-  PlusIcon,
-} from "lucide-react"
+import { useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { PlusIcon, RefreshCcwIcon, SparklesIcon } from "lucide-react"
 import { PageHeader } from "@/components/ui/PageHeader/PageHeader"
 import { Button } from "@/components/ui/Button/Button"
-import { Card } from "@/components/ui/Card/Card"
-import { Badge } from "@/components/ui/Badge/Badge"
-import { EmptyState } from "@/components/ui/EmptyState/EmptyState"
 import { SkeletonCard } from "@/components/ui/Skeleton"
 import { ErrorState } from "@/components/ui/ErrorState"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { Tabs, TabsList, TabsTrigger, TabsPanel } from "@/components/ui/Tabs/Tabs"
-import { ExecutionPanel } from "@/components/enrichment/ExecutionPanel"
-import { ReadinessPanel } from "@/components/enrichment/ReadinessPanel"
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog/ConfirmDialog"
-import { CreateTableModal } from "@/components/enrichment/CreateTableModal"
-import { TableVersionsModal } from "@/components/enrichment/TableVersionsModal"
 import { CreatePolicyModal } from "@/components/enrichment/CreatePolicyModal"
-import { PolicyVersionsModal } from "@/components/enrichment/PolicyVersionsModal"
-import { usePlatform } from "@/contexts/PlatformContext"
-import { TileGallery } from "@/components/shared/TileGallery"
+import { CreateTableModal } from "@/components/enrichment/CreateTableModal"
+import { describeError } from "@/components/enrichment/enrichmentErrors"
+import { ExecutionPanel } from "@/components/enrichment/ExecutionPanel"
+import { NextStep } from "@/components/enrichment/NextStep"
+import { PoliciesList } from "@/components/enrichment/PoliciesList"
+import { ReadinessPanel } from "@/components/enrichment/ReadinessPanel"
 import { SourceFormModal } from "@/components/enrichment/SourceFormModal"
 import { SourcesTable } from "@/components/enrichment/SourcesTable"
 import { TablesTable } from "@/components/enrichment/TablesTable"
+import { TableVersionsModal } from "@/components/enrichment/TableVersionsModal"
+import { useCatalogText } from "@/components/enrichment/catalogText"
 import {
   type EnrichmentTab,
   enrichmentTabPath,
   isEnrichmentTab,
 } from "@/components/enrichment/enrichmentTabs"
+import { newRulePath, type NewRule } from "@/components/enrichment/newRule"
+import { inScope, useOrgName } from "@/components/enrichment/orgScope"
+import { TileGallery } from "@/components/shared/TileGallery"
+import { usePlatform } from "@/contexts/PlatformContext"
+import { useAsyncResource, type AsyncResourceState } from "@/hooks/useAsyncResource"
+import { numberParam, stringParam, useUrlState } from "@/hooks/useUrlState"
 import {
   deleteEnrichmentSource,
   deleteEnrichmentTable,
-  getEnrichmentConfig,
-  getEnrichmentPolicyVersion,
   testEnrichmentSource,
   listEnrichers,
   listEnrichmentPolicies,
   listEnrichmentSources,
   listEnrichmentTables,
-  type EnricherCatalogItem as Enricher,
-  type EnrichmentPolicy as EnrichPolicy,
-  type EnrichmentSource as EnrichSource,
-  type EnrichmentTable as EnrichTable,
+  type EnrichmentSource,
+  type EnrichmentTable,
 } from "@/services/api"
+
+const LIST_SCHEMA = {
+  q: stringParam(),
+  filter: stringParam("all"),
+  page: numberParam(1, { min: 1, integer: true }),
+}
 
 /**
  * Enriquecimento em stream (ADR-LOCAL-0002).
@@ -61,19 +63,14 @@ import {
  * consentimento de privacidade, e por isso aparece no card, não escondido num
  * formulário de configuração.
  *
- * Escrita (criar tabela/política, publicar versão, dry-run, habilitar,
- * rollback) é feita nos modais em `components/enrichment/` — esta página só
- * lista e abre os modais certos.
+ * Cada lista carrega e falha sozinha: um erro em Fontes não pode esconder a
+ * prontidão. O filtro de organização do topo vale para todas as abas.
  */
-
-
-
 export function EnrichmentPage(): React.ReactElement {
-  // R3-8.1: `PolicyVersionsModal` → `PolicyRuleEditor` → `JMESPathInput` (ns
-  // `mappings`) — declarar aqui carrega o namespace junto da rota, então
-  // abrir o modal de versões de política não suspende nada.
-  const { t } = useTranslation(["enrichment", "mappings"])
+  const { t } = useTranslation("enrichment")
+  const catalog = useCatalogText()
   const { organizations, selectedOrgId } = usePlatform()
+  const orgName = useOrgName(organizations)
   const navigate = useNavigate()
   // A aba vive na URL (`/enrichment/<aba>`), não em estado local: recarregar,
   // voltar do editor ou colar o link precisa cair no mesmo lugar. Antes a aba
@@ -83,7 +80,8 @@ export function EnrichmentPage(): React.ReactElement {
   const [searchParams] = useSearchParams()
   const tab: EnrichmentTab = isEnrichmentTab(tabParam) ? tabParam : "overview"
   const setTab = useCallback(
-    (next: EnrichmentTab) => navigate(enrichmentTabPath(next)),
+    (next: EnrichmentTab) =>
+      navigate(enrichmentTabPath(next), { state: { preserveFocus: true } }),
     [navigate],
   )
   // `?tab=` é o formato antigo (links já salvos, versões anteriores da
@@ -98,72 +96,87 @@ export function EnrichmentPage(): React.ReactElement {
       navigate("/enrichment", { replace: true })
     }
   }, [legacyTab, tabParam, navigate])
-  const [enrichers, setEnrichers] = useState<Enricher[]>([])
-  const [tables, setTables] = useState<EnrichTable[]>([])
-  const [policies, setPolicies] = useState<EnrichPolicy[]>([])
-  const [sources, setSources] = useState<EnrichSource[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
 
-  // ── Modais ──────────────────────────────────────────────────────────────
-  const [createTableOpen, setCreateTableOpen] = useState(false)
-  const [tableVersionsFor, setTableVersionsFor] = useState<EnrichTable | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<EnrichTable | null>(null)
-  const [deleting, setDeleting] = useState(false)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
+  // Busca, filtro e página da lista aberta. Trocar de aba troca o caminho, e
+  // com ele a query: cada lista começa sem o filtro da outra.
+  const [listState, setListState] = useUrlState(LIST_SCHEMA)
+  const listProps = { listState, onListStateChange: setListState }
 
-  const [catalogPick, setCatalogPick] = useState<string>("")
-  const [sourcePreselect, setSourcePreselect] = useState<string | null>(null)
-  const [sourceFormOpen, setSourceFormOpen] = useState(false)
-  const [sourceEditing, setSourceEditing] = useState<EnrichSource | null>(null)
-  const [sourceDeleteTarget, setSourceDeleteTarget] = useState<EnrichSource | null>(null)
-  const [sourceDeleting, setSourceDeleting] = useState(false)
-  const [sourceDeleteError, setSourceDeleteError] = useState<string | null>(null)
+  const enrichersRes = useAsyncResource(() => listEnrichers(), [])
+  const policiesRes = useAsyncResource(() => listEnrichmentPolicies(), [])
+  const sourcesRes = useAsyncResource(() => listEnrichmentSources(), [])
+  const tablesRes = useAsyncResource(() => listEnrichmentTables(), [])
 
-  //: Fonte sendo sondada agora. O resultado é PERSISTIDO pelo backend, então a
-  //: lista recarregada já mostra o veredito na coluna — não é preciso guardar a
-  //: resposta aqui.
-  const [testingSourceId, setTestingSourceId] = useState<string | null>(null)
+  const enrichers = useMemo(() => enrichersRes.data ?? [], [enrichersRes.data])
+  const allPolicies = useMemo(() => policiesRes.data ?? [], [policiesRes.data])
+  const policies = useMemo(
+    () => allPolicies.filter((p) => inScope(p, selectedOrgId)),
+    [allPolicies, selectedOrgId],
+  )
+  const sources = useMemo(
+    () => (sourcesRes.data ?? []).filter((s) => inScope(s, selectedOrgId)),
+    [sourcesRes.data, selectedOrgId],
+  )
+  const tables = useMemo(
+    () => (tablesRes.data ?? []).filter((tb) => inScope(tb, selectedOrgId)),
+    [tablesRes.data, selectedOrgId],
+  )
+
   //: Incrementado pelo "Atualizar" do cabeçalho. Faz o comando alcançar os
   //: painéis que têm carregamento próprio, sem duplicar o botão na tela.
   const [refreshToken, setRefreshToken] = useState(0)
-  //: Teto por tabela, vindo da configuração da instalação. Sem ele a barra de
-  //: proporção compararia contra um número fixo aqui, que sairia de sincronia
-  //: na primeira vez que alguém editasse o limite no console.
-  const [maxTableBytes, setMaxTableBytes] = useState<number | undefined>(undefined)
+  //: Organização escolhida nos painéis de UMA organização quando o topo está em
+  //: "todas". Mora aqui para valer na visão geral e na execução.
+  const [pickedOrgId, setPickedOrgId] = useState<number | null>(null)
 
-  const [createPolicyOpen, setCreatePolicyOpen] = useState(false)
-  const [policyVersionsFor, setPolicyVersionsFor] = useState<EnrichPolicy | null>(null)
+  // ── Modais ──────────────────────────────────────────────────────────────
+  const [createTable, setCreateTable] = useState<{ matchMode?: "exact" | "cidr" } | null>(null)
+  const [tableOpen, setTableOpen] = useState<EnrichmentTable | null>(null)
+  const [tableToDelete, setTableToDelete] = useState<EnrichmentTable | null>(null)
+  const [sourceForm, setSourceForm] = useState<{
+    source: EnrichmentSource | null
+    enricher?: string
+  } | null>(null)
+  const [sourceToDelete, setSourceToDelete] = useState<EnrichmentSource | null>(null)
+  const [createPolicy, setCreatePolicy] = useState<{
+    organizationId?: number
+    rule?: NewRule
+  } | null>(null)
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const [e, tb, p, src] = await Promise.all([
-        listEnrichers(),
-        listEnrichmentTables(),
-        listEnrichmentPolicies(),
-        listEnrichmentSources(),
-      ])
-      setEnrichers(e)
-      setTables(tb)
-      setPolicies(p)
-      setSources(src)
-      // Só admin global lê a configuração; para os demais a barra de proporção
-      // cai no default do componente, que é o mesmo do servidor.
-      getEnrichmentConfig()
-        .then((cfg) => setMaxTableBytes(cfg.max_table_bytes))
-        .catch(() => setMaxTableBytes(undefined))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const [testingSourceId, setTestingSourceId] = useState<string | null>(null)
+  const [testErrors, setTestErrors] = useState<Record<string, string>>({})
+  //: Fonte que acabou de ser salva ou aprovada: a tela oferece o próximo passo.
+  const [sourceNotice, setSourceNotice] = useState<{
+    source: EnrichmentSource
+    kind: "saved" | "tested"
+  } | null>(null)
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  const refreshSources = sourcesRes.refetch
+
+  /**
+   * Sonda a fonte e atualiza a linha.
+   *
+   * O veredito é gravado pelo servidor, então a recarga silenciosa da lista o
+   * traz sem apagar a busca nem o foco. Quando o teste nem chega a dar veredito
+   * (rede fora, erro 500) nada foi gravado, e a linha precisa dizer isso.
+   */
+  const testSource = useCallback(
+    async (src: EnrichmentSource) => {
+      setTestingSourceId(src.id)
+      setSourceNotice(null)
+      setTestErrors(({ [src.id]: _previous, ...others }) => others)
+      try {
+        const result = await testEnrichmentSource(src.id)
+        await refreshSources({ silent: true })
+        if (result?.ok) setSourceNotice({ source: src, kind: "tested" })
+      } catch (err) {
+        setTestErrors((prev) => ({ ...prev, [src.id]: describeError(err, t) }))
+      } finally {
+        setTestingSourceId(null)
+      }
+    },
+    [refreshSources, t],
+  )
 
   // Tiles do catálogo. Continua 100% plugin-driven: o que a galeria mostra vem
   // do registry do backend, então um enricher novo não toca este arquivo.
@@ -173,13 +186,13 @@ export function EnrichmentPage(): React.ReactElement {
         .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label))
         .map((e) => ({
           id: e.name,
-          label: e.label,
+          label: catalog.label(e),
           // O modo entra na descrição, não em badge: o tile só tem um badge e
           // ele é do egresso. Ainda assim precisa aparecer na ESCOLHA, porque
           // enricher por lote não alimenta a detecção em voo e tem orçamento
           // de tempo por lote, o que muda o que se pode esperar dele.
-          description: `${t(`catalog.mode.${e.mode}`)} · ${e.description}`,
-          category: e.category,
+          description: `${t(`catalog.mode.${e.mode}`)} · ${catalog.description(e)}`,
+          category: catalog.category(e.category),
           icon: <SparklesIcon size={18} className="text-stage-enrich" aria-hidden />,
           // O selo de egresso vira badge do tile: é consentimento de privacidade
           // e precisa estar visível na ESCOLHA, não escondido depois.
@@ -195,90 +208,57 @@ export function EnrichmentPage(): React.ReactElement {
               ? "primary"
               : "success") as "warning" | "primary" | "success",
         })),
-    [enrichers, t],
+    [enrichers, catalog, t],
   )
-
-  /**
-   * Quais REGRAS citam cada tabela, para a coluna "quem usa".
-   *
-   * Sai do `rule_count`/`summary` que a listagem de políticas já traz? Não: o
-   * resumo não carrega o campo `table`. Como a tela já tem as políticas em
-   * memória e o dado exato mora na versão vigente de cada uma, a lista é
-   * montada sob demanda a partir do que o editor busca — e degrada para vazio
-   * se a busca falhar, porque "não sei quem usa" é melhor que derrubar a aba.
-   */
-  const [tablesCitedBy, setTablesCitedBy] = useState<Record<string, string[]>>({})
-
-  useEffect(() => {
-    // Só a política EM VIGOR importa: regra de política desabilitada não roda,
-    // e contá-la faria a tabela parecer em uso quando não está.
-    const active = policies.find((p) => p.is_active)
-    if (!active?.current_version_id) {
-      setTablesCitedBy({})
-      return
-    }
-    let cancelled = false
-    getEnrichmentPolicyVersion(active.id, active.current_version_id)
-      .then((v) => {
-        if (cancelled) return
-        const map: Record<string, string[]> = {}
-        for (const r of v.rules ?? []) {
-          if (!r.table) continue
-          ;(map[r.table] ??= []).push(r.id)
-        }
-        setTablesCitedBy(map)
-      })
-      .catch(() => {
-        if (!cancelled) setTablesCitedBy({})
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [policies])
 
   const thirdPartyCount = useMemo(
     () => enrichers.filter((e) => e.egress === "third_party").length,
     [enrichers],
   )
 
-  async function handleDeleteConfirm() {
-    if (!deleteTarget) return
-    setDeleting(true)
-    setDeleteError(null)
-    try {
-      await deleteEnrichmentTable(deleteTarget.id)
-      setDeleteTarget(null)
-      void load()
-    } catch (err) {
-      // 422 "tabela em uso" chega aqui como mensagem legível — não escondemos
-      // atrás de um erro genérico, é a informação que o operador precisa para
-      // agir (qual política referencia a tabela).
-      setDeleteError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setDeleting(false)
+  /** Lista, erro próprio ou carga: cada aba responde por si. */
+  function resourceView<T>(res: AsyncResourceState<T>, view: () => React.ReactNode): React.ReactNode {
+    if (res.data === null) {
+      if (res.error) {
+        return (
+          <ErrorState
+            title={t("errorTitle")}
+            message={describeError(res.error, t)}
+            onRetry={() => void res.refetch()}
+          />
+        )
+      }
+      return (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <SkeletonCard />
+          <SkeletonCard />
+          <SkeletonCard />
+        </div>
+      )
     }
+    return (
+      <div className="space-y-4">
+        {res.error ? (
+          <Notice variant="warning" title={t("loadFailure.stale")}>
+            <Button variant="outline" size="xs" className="mt-2" onClick={() => void res.refetch()}>
+              {t("loadFailure.retry")}
+            </Button>
+          </Notice>
+        ) : null}
+        {view()}
+      </div>
+    )
   }
 
-  // Uma ação primária por aba, no header. Antes ela vivia numa segunda linha
-  // abaixo das abas, e as duas linhas de botão empilhavam sem hierarquia.
-  /**
-   * Ação primária ESTÁVEL: sempre "Nova política", em todas as abas.
-   *
-   * Antes ela mudava de nome conforme a aba ("Nova fonte", "Nova tabela",
-   * "Nova política") e sumia em duas delas. O mesmo lugar do cabeçalho fazia
-   * três coisas diferentes e às vezes nenhuma, então o operador tinha de LER o
-   * botão antes de clicar — que é o oposto do que uma ação primária serve para
-   * ser.
-   *
-   * Política é a escolha certa para fixar: é a única entidade que faz o
-   * enriquecimento acontecer. Fonte e tabela são insumos dela, e criar as duas
-   * sem política não produz efeito nenhum. Elas continuam com botão próprio no
-   * estado vazio e no cabeçalho da lista, onde o contexto já é aquele.
-   */
-  const primaryAction = {
-    label: t("policies.form.create"),
-    onClick: () => setCreatePolicyOpen(true),
-  }
+  /** Sem a lista carregada, a aba não afirma "0". */
+  const tabLabel = (key: "policies" | "sources" | "tables" | "catalog", res: { data: unknown }, n: number) =>
+    res.data === null ? t(`tabs.${key}Plain`) : t(`tabs.${key}`, { count: n })
+
+  const openTable = tableOpen
+    ? (tablesRes.data?.find((tb) => tb.id === tableOpen.id) ?? tableOpen)
+    : null
+
+  const isList = tab === "sources" || tab === "tables" || tab === "policies"
 
   return (
     <div className="space-y-6">
@@ -288,22 +268,26 @@ export function EnrichmentPage(): React.ReactElement {
         icon={<SparklesIcon size={20} className="text-stage-enrich" aria-hidden />}
         actions={
           <>
-            {primaryAction && (
-              <Button
-                variant="primary"
-                onClick={primaryAction.onClick}
-                leftIcon={<PlusIcon size={16} />}
-              >
-                {primaryAction.label}
-              </Button>
-            )}
+            {/*
+              Ação primária ESTÁVEL: sempre "Nova política", em todas as abas.
+              Antes ela mudava de nome conforme a aba e sumia em duas delas,
+              então o operador tinha de LER o botão antes de clicar. Política é
+              a escolha certa para fixar: é a única entidade que faz o
+              enriquecimento acontecer. Fonte e tabela têm botão próprio na lista.
+            */}
+            <Button
+              variant="primary"
+              onClick={() => setCreatePolicy({})}
+              leftIcon={<PlusIcon size={16} />}
+            >
+              {t("policies.form.create")}
+            </Button>
             <Button
               variant="secondary"
               onClick={() => {
                 setRefreshToken((n) => n + 1)
-                void load()
+                for (const res of [enrichersRes, policiesRes, sourcesRes, tablesRes]) void res.refetch()
               }}
-              disabled={loading}
               leftIcon={<RefreshCcwIcon size={16} />}
             >
               {t("actions.refresh")}
@@ -312,333 +296,329 @@ export function EnrichmentPage(): React.ReactElement {
         }
       />
 
-      {error ? (
-        <ErrorState title={t("errorTitle")} message={error} onRetry={() => void load()} />
-      ) : (
-        <>
-          <Tabs value={tab} onValueChange={(v) => { if (isEnrichmentTab(v)) setTab(v) }}>
-            <TabsList ariaLabel={t("title")}>
-              {/* Primeira porque é a pergunta que traz o operador até aqui. */}
-              <TabsTrigger value="overview">{t("tabs.overview")}</TabsTrigger>
-              <TabsTrigger value="policies">
-                {t("tabs.policies", { count: policies.length })}
-              </TabsTrigger>
-              <TabsTrigger value="sources">
-                {t("tabs.sources", { count: sources.length })}
-              </TabsTrigger>
-              <TabsTrigger value="tables">
-                {t("tabs.tables", { count: tables.length })}
-              </TabsTrigger>
-              {/* O catálogo é leitura de apoio: quem chega nele está criando
-                  uma fonte, e esse fluxo começa no botão de Fontes. */}
-              <TabsTrigger value="catalog">
-                {t("tabs.catalog", { count: enrichers.length })}
-              </TabsTrigger>
-              {/* Última porque é onde se volta DEPOIS de configurar, para
-                  conferir se a consulta está de pé. */}
-              <TabsTrigger value="execution">{t("tabs.execution")}</TabsTrigger>
-            </TabsList>
+      <Tabs
+        value={tab}
+        onValueChange={(v) => {
+          if (isEnrichmentTab(v)) setTab(v)
+        }}
+      >
+        <TabsList ariaLabel={t("title")}>
+          {/* Primeira porque é a pergunta que traz o operador até aqui. */}
+          <TabsTrigger value="overview">{t("tabs.overview")}</TabsTrigger>
+          <TabsTrigger value="policies">{tabLabel("policies", policiesRes, policies.length)}</TabsTrigger>
+          <TabsTrigger value="sources">{tabLabel("sources", sourcesRes, sources.length)}</TabsTrigger>
+          <TabsTrigger value="tables">{tabLabel("tables", tablesRes, tables.length)}</TabsTrigger>
+          {/* O catálogo é leitura de apoio: quem chega nele está criando
+              uma fonte, e esse fluxo começa no botão de Fontes. */}
+          <TabsTrigger value="catalog">{tabLabel("catalog", enrichersRes, enrichers.length)}</TabsTrigger>
+          {/* Última porque é onde se volta DEPOIS de configurar, para
+              conferir se a consulta está de pé. */}
+          <TabsTrigger value="execution">{t("tabs.execution")}</TabsTrigger>
+        </TabsList>
 
-          {/* Escopo: o resolver do Core é FLAT (core/tenant.py), então um token
-              escopado enxerga UMA organização. Sem este aviso, um MSP olha uma
-              lista curta e conclui que perdeu dado.
-              
-              Só nas abas em que a LISTA é o conteúdo, e onde uma lista curta
-              pode ser mal interpretada. Repeti-lo na visão geral, no catálogo
-              (que é global) e na execução (que já tem seletor de organização)
-              transformava o aviso em moldura permanente — e moldura permanente
-              é exatamente o que treina o olho a não ver avisos. */}
-          {!loading &&
-            organizations.length <= 1 &&
-            (tab === "sources" || tab === "tables" || tab === "policies") && (
-            <Notice variant="info" title={t("scope.title")}>
-              {t("scope.body")}
-            </Notice>
-          )}
+        {/* Escopo: o resolver do Core é FLAT (core/tenant.py), então um token
+            escopado enxerga UMA organização. Sem este aviso, um MSP olha uma
+            lista curta e conclui que perdeu dado. Só nas abas em que a LISTA é
+            o conteúdo: repetido em todas, vira moldura que ninguém lê. */}
+        {isList && organizations.length <= 1 && (
+          <Notice variant="info" title={t("scope.title")}>
+            {t("scope.body")}
+          </Notice>
+        )}
+        {isList && selectedOrgId != null && organizations.length > 1 && (
+          <p className="text-sm text-text-secondary" data-testid="scope-filter">
+            {t("scope.filtered", { org: orgName(selectedOrgId) })}
+          </p>
+        )}
 
-          {/*
-            R4-8.1: as abas montavam o conteúdo via `tab === "x" ? ... : ...`
-            manual, sem NENHUM `<TabsPanel>` — o `aria-controls` de cada
-            `TabsTrigger` sempre apontava pra um id inexistente no DOM.
-            `value={tab}` (o próprio estado que decide o ternário abaixo)
-            garante que o painel montado SEMPRE corresponde à aba ativa —
-            um só `TabsPanel` troca de identidade em vez de 6 instâncias
-            fixas, porque o conteúdo já era mutuamente exclusivo.
-          */}
-          <TabsPanel value={tab}>
-          {loading ? (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <SkeletonCard />
-              <SkeletonCard />
-              <SkeletonCard />
-            </div>
-          ) : tab === "overview" ? (
+        {/* R4-8.1: um só `TabsPanel` que troca de identidade com a aba. O
+            conteúdo é mutuamente exclusivo, e o `aria-controls` de cada aba
+            precisa apontar para um painel que existe. */}
+        <TabsPanel value={tab}>
+          {tab === "overview" ? (
             <ReadinessPanel
               organizations={organizations}
               selectedOrgId={selectedOrgId}
+              pickedOrgId={pickedOrgId}
+              onPickOrg={setPickedOrgId}
               refreshToken={refreshToken}
-              onNavigateTab={(next) => { if (isEnrichmentTab(next)) setTab(next) }}
-            />
-          ) : tab === "catalog" ? (
-            <div className="space-y-4">
-              {thirdPartyCount > 0 ? (
-                <Notice variant="warning" title={t("egress.warning", { count: thirdPartyCount })} />
-              ) : null}
-
-              {/* Mesma galeria das integrações e dos destinos. O catálogo é
-                  escolha de fonte, não leitura: com galeria o operador busca,
-                  filtra por categoria e SELECIONA, e o card selecionado abre o
-                  cadastro já com o enricher preenchido. */}
-              <TileGallery
-                tiles={catalogTiles}
-                value={catalogPick}
-                onChange={(id) => {
-                  setCatalogPick(id)
-                  setSourceEditing(null)
-                  setSourcePreselect(id)
-                  setSourceFormOpen(true)
-                }}
-                showSearch
-                searchPlaceholder={t("catalog.searchPlaceholder")}
-                ariaLabel={t("tabs.catalog", { count: enrichers.length })}
-                emptyLabel={t("catalog.empty")}
-                columns={3}
-              />
-            </div>
-          ) : tab === "sources" ? (
-            <SourcesTable
-              sources={sources}
-              enrichers={enrichers}
-              organizations={organizations}
-              testingId={testingSourceId}
-              onCreate={() => {
-                setSourceEditing(null)
-                setSourceFormOpen(true)
-              }}
-              onEdit={(src) => {
-                setSourceEditing(src)
-                setSourceFormOpen(true)
-              }}
-              onDelete={(src) => {
-                setSourceDeleteError(null)
-                setSourceDeleteTarget(src)
-              }}
-              onTest={async (src) => {
-                setTestingSourceId(src.id)
-                try {
-                  // O veredito é gravado pelo backend; recarregar a lista faz a
-                  // coluna refletir o resultado sem estado duplicado aqui.
-                  await testEnrichmentSource(src.id)
-                } catch {
-                  // Falha de rede também vira veredito gravado no servidor; o
-                  // reload abaixo mostra o que de fato ficou registrado.
-                } finally {
-                  setTestingSourceId(null)
-                  void load()
-                }
-              }}
-            />
-          ) : tab === "tables" ? (
-            <TablesTable
-              tables={tables}
-              citedBy={tablesCitedBy}
-              maxTableBytes={maxTableBytes}
-              onCreate={() => setCreateTableOpen(true)}
-              onOpen={(tb) => setTableVersionsFor(tb)}
-              onDelete={(tb) => {
-                setDeleteError(null)
-                setDeleteTarget(tb)
+              onNavigateTab={(next) => {
+                if (isEnrichmentTab(next)) setTab(next)
               }}
             />
           ) : tab === "execution" ? (
-            <ExecutionPanel organizations={organizations} selectedOrgId={selectedOrgId} />
-          ) : policies.length === 0 ? (
-            <EmptyState
-              icon={<SparklesIcon size={28} aria-hidden />}
-              title={t("policies.emptyTitle")}
-              description={t("policies.emptyDescription")}
-              action={
-                <Button
-                  variant="primary"
-                  onClick={() => setCreatePolicyOpen(true)}
-                  leftIcon={<PlusIcon size={14} />}
-                >
-                  {t("policies.form.create")}
-                </Button>
-              }
+            <ExecutionPanel
+              organizations={organizations}
+              selectedOrgId={selectedOrgId}
+              pickedOrgId={pickedOrgId}
+              onPickOrg={setPickedOrgId}
+              refreshToken={refreshToken}
             />
+          ) : tab === "catalog" ? (
+            resourceView(enrichersRes, () => (
+              <>
+                {thirdPartyCount > 0 ? (
+                  <Notice variant="warning" title={t("egress.warning", { count: thirdPartyCount })} />
+                ) : null}
+                {/* Mesma galeria das integrações e dos destinos: o operador
+                    busca, filtra por categoria e SELECIONA, e o card abre o
+                    cadastro já com o enricher preenchido. Tabela do cliente não
+                    é fonte: o cadastro dela é outro. */}
+                <TileGallery
+                  tiles={catalogTiles}
+                  value=""
+                  onChange={(id) => {
+                    if (id.startsWith("table_")) {
+                      setCreateTable({ matchMode: id === "table_cidr" ? "cidr" : "exact" })
+                    } else {
+                      setSourceForm({ source: null, enricher: id })
+                    }
+                  }}
+                  showSearch
+                  searchPlaceholder={t("catalog.searchPlaceholder")}
+                  ariaLabel={t("tabs.catalog", { count: enrichers.length })}
+                  emptyLabel={t("catalog.empty")}
+                  columns={3}
+                />
+              </>
+            ))
+          ) : tab === "sources" ? (
+            resourceView(sourcesRes, () => (
+              <>
+                {sourceNotice ? (
+                  <Notice
+                    variant="success"
+                    announce="action"
+                    title={t(
+                      sourceNotice.kind === "tested" ? "sources.testedTitle" : "sources.savedTitle",
+                      { name: sourceNotice.source.name },
+                    )}
+                    onDismiss={() => setSourceNotice(null)}
+                    data-testid="source-notice"
+                  >
+                    {sourceNotice.kind === "tested" ? (
+                      <NextStep
+                        rule={{ enricher: sourceNotice.source.enricher, source: sourceNotice.source.name }}
+                        organizationId={selectedOrgId ?? sourceNotice.source.organization_id}
+                        policies={allPolicies}
+                        onCreatePolicy={() =>
+                          setCreatePolicy({
+                            organizationId: selectedOrgId ?? sourceNotice.source.organization_id,
+                            rule: {
+                              enricher: sourceNotice.source.enricher,
+                              source: sourceNotice.source.name,
+                            },
+                          })
+                        }
+                      />
+                    ) : (
+                      t("sources.savedBody")
+                    )}
+                  </Notice>
+                ) : null}
+                <SourcesTable
+                  {...listProps}
+                  sources={sources}
+                  enrichers={enrichers}
+                  organizations={organizations}
+                  refreshing={sourcesRes.isRefreshing}
+                  testingId={testingSourceId}
+                  testErrors={testErrors}
+                  onCreate={() => setSourceForm({ source: null })}
+                  onEdit={(source) => setSourceForm({ source })}
+                  onDelete={setSourceToDelete}
+                  onTest={(source) => void testSource(source)}
+                />
+              </>
+            ))
+          ) : tab === "tables" ? (
+            resourceView(tablesRes, () => (
+              <TablesTable
+                {...listProps}
+                tables={tables}
+                organizations={organizations}
+                refreshing={tablesRes.isRefreshing}
+                onCreate={() => setCreateTable({})}
+                onOpen={setTableOpen}
+                onDelete={setTableToDelete}
+              />
+            ))
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {policies.map((p) => (
-                // A11Y-10: era um `Card` com `onClick` — inalcançável e
-                // inativável por teclado (nenhum papel/foco de interativo).
-                // Padrão "stretched link": o `<Link>` cobre o card inteiro
-                // (`absolute inset-0`) e carrega o nome acessível; o resto do
-                // conteúdo fica por cima, só decorativo/visual.
-                <Card
-                  key={p.id}
-                  className="relative flex flex-col gap-3 p-4 transition-colors hover:border-primary-300 focus-within:border-primary-300"
-                  data-testid={`policy-card-${p.name}`}
-                >
-                  <Link
-                    to={`/enrichment/policies/${p.id}`}
-                    className="absolute inset-0 rounded-lg focus-ring"
-                    aria-label={p.name}
-                  />
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="truncate font-medium">{p.name}</h3>
-                      <p className="text-xs text-text-tertiary">
-                        {t("policies.rules", { count: p.rule_count })}
-                      </p>
-                    </div>
-                    <Badge variant={p.is_active ? "success" : p.enabled ? "warning" : "default"}>
-                      {p.is_active
-                        ? t("policies.active")
-                        : p.enabled
-                          ? t("policies.shadowed")
-                          : t("policies.disabled")}
-                    </Badge>
-                  </div>
-                  {p.description ? (
-                    <p className="text-sm text-text-tertiary">{p.description}</p>
-                  ) : null}
-                  {!p.current_version_id ? (
-                    <Badge variant="warning">{t("policies.noVersion")}</Badge>
-                  ) : null}
-                </Card>
-              ))}
-            </div>
+            resourceView(policiesRes, () => (
+              <PoliciesList
+                {...listProps}
+                policies={policies}
+                organizations={organizations}
+                onCreate={() => setCreatePolicy({})}
+              />
+            ))
           )}
-          </TabsPanel>
-          </Tabs>
-        </>
-      )}
+        </TabsPanel>
+      </Tabs>
 
       {/* ── Modais de tabela ────────────────────────────────────────────── */}
       <CreateTableModal
-        open={createTableOpen}
-        onClose={() => setCreateTableOpen(false)}
+        open={createTable !== null}
+        initialMatchMode={createTable?.matchMode}
+        onClose={() => setCreateTable(null)}
         onCreated={(table) => {
-          setCreateTableOpen(false)
-          void load()
-          setTableVersionsFor(table)
+          setCreateTable(null)
+          void tablesRes.refetch()
+          setTableOpen(table)
         }}
       />
       <TableVersionsModal
-        open={tableVersionsFor != null}
-        table={tableVersionsFor}
-        onClose={() => setTableVersionsFor(null)}
-        onChanged={() => void load()}
-      />
-      <ConfirmDialog
-        open={deleteTarget != null}
-        title={t("tables.deleteConfirm.title")}
-        description={
-          <div className="space-y-2">
-            <p>{t("tables.deleteConfirm.description", { name: deleteTarget?.name ?? "" })}</p>
-            {deleteError && <Notice variant="danger" title={deleteError} />}
-          </div>
+        open={openTable !== null}
+        table={openTable}
+        organizationName={openTable ? orgName(openTable.organization_id) : undefined}
+        onClose={() => setTableOpen(null)}
+        onChanged={() => void tablesRes.refetch()}
+        nextStep={
+          openTable ? (
+            <NextStep
+              rule={{
+                enricher: openTable.match_mode === "cidr" ? "table_cidr" : "table_exact",
+                table: openTable.name,
+              }}
+              organizationId={openTable.organization_id}
+              policies={allPolicies}
+              onCreatePolicy={() => {
+                setCreatePolicy({
+                  organizationId: openTable.organization_id,
+                  rule: {
+                    enricher: openTable.match_mode === "cidr" ? "table_cidr" : "table_exact",
+                    table: openTable.name,
+                  },
+                })
+                setTableOpen(null)
+              }}
+            />
+          ) : null
         }
-        confirmVariant="danger"
-        confirmLabel={t("common:actions.delete")}
-        loading={deleting}
-        onConfirm={handleDeleteConfirm}
-        onClose={() => {
-          setDeleteTarget(null)
-          setDeleteError(null)
-        }}
+      />
+      <DeleteDialog
+        target={tableToDelete}
+        title={t("tables.deleteConfirm.title")}
+        description={(name) => t("tables.deleteConfirm.description", { name })}
+        organizationName={tableToDelete ? orgName(tableToDelete.organization_id) : ""}
+        onDelete={(target) => deleteEnrichmentTable(target.id)}
+        onDeleted={() => void tablesRes.refetch()}
+        onClose={() => setTableToDelete(null)}
       />
 
       {/* ── Modais de fonte configurada ─────────────────────────────────── */}
       <SourceFormModal
-        open={sourceFormOpen}
-        source={sourceEditing}
-        preselectEnricher={sourcePreselect}
+        open={sourceForm !== null}
+        source={sourceForm?.source ?? null}
+        preselectEnricher={sourceForm?.enricher ?? null}
         enrichers={enrichers}
         organizations={organizations}
         onClose={() => {
-          setSourceFormOpen(false)
-          setSourceEditing(null)
-          setSourcePreselect(null)
-          setCatalogPick("")
+          setSourceForm(null)
+          // O formulário de edição testa a fonte gravada, e o veredito fica no
+          // servidor mesmo que a pessoa feche sem salvar.
+          void sourcesRes.refetch({ silent: true })
         }}
-        onSaved={() => {
-          setSourceFormOpen(false)
-          setSourceEditing(null)
-          setSourcePreselect(null)
-          setCatalogPick("")
-          void load()
+        onSaved={(saved, { tested }) => {
+          setSourceForm(null)
+          void sourcesRes.refetch()
+          if (tab !== "sources") setTab("sources")
+          // Aprovada no formulário com exatamente estes valores: grava o
+          // veredito na fonte em vez de listá-la como "nunca testada".
+          if (tested) void testSource(saved)
+          else setSourceNotice({ source: saved, kind: "saved" })
         }}
       />
-      <ConfirmDialog
-        open={sourceDeleteTarget != null}
+      <DeleteDialog
+        target={sourceToDelete}
         title={t("sources.deleteConfirm.title")}
-        description={
-          <div className="space-y-2">
-            <p>
-              {t("sources.deleteConfirm.description", {
-                name: sourceDeleteTarget?.name ?? "",
-              })}
-            </p>
-            {sourceDeleteError && <Notice variant="danger" title={sourceDeleteError} />}
-          </div>
-        }
-        confirmVariant="danger"
-        confirmLabel={t("common:actions.delete")}
-        loading={sourceDeleting}
-        onConfirm={async () => {
-          if (!sourceDeleteTarget) return
-          setSourceDeleting(true)
-          setSourceDeleteError(null)
-          try {
-            await deleteEnrichmentSource(sourceDeleteTarget.id)
-            setSourceDeleteTarget(null)
-            void load()
-          } catch (err) {
-            setSourceDeleteError(err instanceof Error ? err.message : String(err))
-          } finally {
-            setSourceDeleting(false)
-          }
-        }}
-        onClose={() => {
-          setSourceDeleteTarget(null)
-          setSourceDeleteError(null)
-        }}
+        description={(name) => t("sources.deleteConfirm.description", { name })}
+        organizationName={sourceToDelete ? orgName(sourceToDelete.organization_id) : ""}
+        onDelete={(target) => deleteEnrichmentSource(target.id)}
+        onDeleted={() => void sourcesRes.refetch()}
+        onClose={() => setSourceToDelete(null)}
       />
 
-      {/* ── Modais de política ──────────────────────────────────────────── */}
+      {/* ── Modal de política ───────────────────────────────────────────── */}
       <CreatePolicyModal
-        open={createPolicyOpen}
-        onClose={() => setCreatePolicyOpen(false)}
+        open={createPolicy !== null}
+        initialOrganizationId={createPolicy?.organizationId}
+        onClose={() => setCreatePolicy(null)}
         onCreated={(policy) => {
-          setCreatePolicyOpen(false)
+          const rule = createPolicy?.rule
+          setCreatePolicy(null)
           // Direto ao editor: criar uma política sem versão e sem regra não
           // faz nada sozinho, e voltar para a lista esconderia o passo que
           // falta.
-          navigate(`/enrichment/policies/${policy.id}`)
-        }}
-      />
-      <PolicyVersionsModal
-        open={policyVersionsFor != null}
-        policy={policyVersionsFor}
-        enrichers={enrichers}
-        tables={tables}
-        sources={sources}
-        onClose={() => setPolicyVersionsFor(null)}
-        onChanged={() => {
-          void load()
-          // Reflete enabled/current_version_id atualizados no modal aberto,
-          // sem esperar o usuário fechar e reabrir.
-          if (policyVersionsFor) {
-            listEnrichmentPolicies().then((all) => {
-              const fresh = all.find((x) => x.id === policyVersionsFor.id)
-              if (fresh) setPolicyVersionsFor(fresh)
-            })
-          }
+          navigate(rule ? newRulePath(policy.id, rule) : `/enrichment/policies/${policy.id}`)
         }}
       />
     </div>
+  )
+}
+
+interface DeleteTarget {
+  id: string
+  name: string
+}
+
+/** Confirmação de exclusão. O motivo da recusa (quem usa) fica no diálogo. */
+function DeleteDialog<T extends DeleteTarget>({
+  target,
+  title,
+  description,
+  organizationName,
+  onDelete,
+  onDeleted,
+  onClose,
+}: {
+  target: T | null
+  title: string
+  description: (name: string) => string
+  organizationName: string
+  onDelete: (target: T) => Promise<unknown>
+  onDeleted: () => void
+  onClose: () => void
+}): React.ReactElement {
+  const { t } = useTranslation(["enrichment", "common"])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  function close() {
+    setError(null)
+    onClose()
+  }
+  return (
+    <ConfirmDialog
+      open={target !== null}
+      title={title}
+      description={
+        <div className="space-y-2">
+          <p>{description(target?.name ?? "")}</p>
+          <p>{t("enrichment:scope.owner", { org: organizationName })}</p>
+          {error && <Notice variant="danger" title={error} announce="action" />}
+        </div>
+      }
+      confirmVariant="danger"
+      confirmLabel={t("common:actions.delete")}
+      loading={busy}
+      onConfirm={async () => {
+        if (!target) return
+        setBusy(true)
+        setError(null)
+        try {
+          await onDelete(target)
+          close()
+          onDeleted()
+        } catch (err) {
+          // "Em uso por..." chega como mensagem legível: é a informação que o
+          // operador precisa para agir, e fechar o diálogo a esconderia.
+          setError(describeError(err, t))
+        } finally {
+          setBusy(false)
+        }
+      }}
+      onClose={close}
+    />
   )
 }
 

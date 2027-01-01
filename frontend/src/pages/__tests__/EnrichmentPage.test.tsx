@@ -7,12 +7,13 @@
  * - Aba tabelas: estado vazio com ação de criar; card abre o modal de versões;
  *   apagar tabela passa pelo ConfirmDialog e chama a API.
  * - Aba políticas: estado vazio com ação de criar; card abre o modal de versões.
- * - Estado de erro mostra ErrorState com retry.
+ * - Cada lista falha sozinha, com o próprio "tentar novamente".
+ * - Filtro de organização do topo, busca na URL e testar fonte sem recarregar tudo.
  */
 
 import { render as rtlRender, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import EnrichmentPage from "@/pages/EnrichmentPage"
 import * as api from "@/services/api"
 import type {
@@ -22,6 +23,7 @@ import type {
   EnrichmentTable,
 } from "@/services/api"
 import i18n from "@/i18n"
+import { mockDesktopViewport } from "@/test/desktopViewport"
 
 beforeAll(async () => {
   await i18n.changeLanguage("pt")
@@ -165,7 +167,13 @@ function mockLoad({
   mockedApi.listEnrichmentSources.mockResolvedValue(sources)
 }
 
+let restoreViewport = () => {}
+afterEach(() => restoreViewport())
+
 beforeEach(() => {
+  restoreViewport = mockDesktopViewport()
+  platformContextValue.organizations = [{ id: 1, name: "Acme Corp" }]
+  platformContextValue.selectedOrgId = 1
   vi.clearAllMocks()
   mockedApi.listEnrichmentKeySources.mockResolvedValue({
     organization_id: 1,
@@ -222,7 +230,7 @@ const aguardaCarregar = () => screen.findByTestId("readiness-panel")
 const abreCatalogo = async () => {
   await aguardaCarregar()
   fireEvent.click(screen.getByRole("tab", { name: /Catálogo/i }))
-  return screen.findByText("Tabela CIDR")
+  return screen.findByText("Tabela do cliente (faixas de rede, CIDR)")
 }
 
 describe("EnrichmentPage", () => {
@@ -281,7 +289,7 @@ describe("EnrichmentPage", () => {
     // A lista substituiu o grid de cards: `table-row-*` é o botão do NOME, e o
     // de apagar é a coluna de ação da mesma linha.
     const linha = (await screen.findByTestId("table-row-rede-corp")).closest("tr")!
-    fireEvent.click(within(linha).getByRole("button", { name: "Apagar tabela" }))
+    fireEvent.click(within(linha).getByRole("button", { name: "Apagar a tabela rede-corp" }))
 
     expect(screen.queryByRole("dialog", { name: "Versões de rede-corp" })).not.toBeInTheDocument()
     const confirmDialog = await screen.findByRole("alertdialog", { name: "Apagar tabela" })
@@ -302,7 +310,7 @@ describe("EnrichmentPage", () => {
     // A lista substituiu o grid de cards: `table-row-*` é o botão do NOME, e o
     // de apagar é a coluna de ação da mesma linha.
     const linha = (await screen.findByTestId("table-row-rede-corp")).closest("tr")!
-    fireEvent.click(within(linha).getByRole("button", { name: "Apagar tabela" }))
+    fireEvent.click(within(linha).getByRole("button", { name: "Apagar a tabela rede-corp" }))
     const confirmDialog = await screen.findByRole("alertdialog", { name: "Apagar tabela" })
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Excluir" }))
 
@@ -362,21 +370,73 @@ describe("EnrichmentPage", () => {
     expect(document.activeElement).toBe(link)
   })
 
-  it("mostra ErrorState com retry quando o carregamento falha", async () => {
-    mockedApi.listEnrichers.mockRejectedValue(new Error("falha ao carregar enrichers"))
-    mockedApi.listEnrichmentTables.mockResolvedValue([])
-    mockedApi.listEnrichmentPolicies.mockResolvedValue([])
-    mockedApi.listEnrichmentSources.mockResolvedValue([])
+  it("uma lista que falha não derruba as outras abas, e tenta de novo sozinha", async () => {
+    // As quatro listas vinham num `Promise.all` só: um 500 no catálogo apagava
+    // a prontidão, as políticas e as tabelas da tela inteira.
+    mockLoad({ tables: [table] })
+    mockedApi.listEnrichers.mockRejectedValueOnce(new Error("falha ao carregar enrichers"))
     render(<EnrichmentPage />)
+    await aguardaCarregar()
 
+    fireEvent.click(screen.getByRole("tab", { name: /Tabelas/i }))
+    expect(await screen.findByTestId("table-row-rede-corp")).toBeInTheDocument()
+
+    // Sem a lista, a aba não afirma "0".
+    const catalogo = screen.getByRole("tab", { name: /Catálogo/i })
+    expect(catalogo).not.toHaveTextContent("0")
+    fireEvent.click(catalogo)
     expect(await screen.findByText(/falha ao carregar enrichers/i)).toBeInTheDocument()
 
-    mockLoad({ tables: [table] })
+    const politicas = mockedApi.listEnrichmentPolicies.mock.calls.length
     fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+    expect(await screen.findByText("VirusTotal")).toBeInTheDocument()
+    expect(mockedApi.listEnrichmentPolicies.mock.calls.length).toBe(politicas)
+  })
+})
 
-    // Depois do retry a página volta para a aba de entrada; o catálogo está a
-    // um clique dali.
-    expect(await abreCatalogo()).toBeInTheDocument()
+describe("EnrichmentPage: de qual cliente é cada coisa", () => {
+  const doisClientes = () => {
+    platformContextValue.organizations = [
+      { id: 1, name: "Cliente A" },
+      { id: 2, name: "Cliente B" },
+    ]
+    mockLoad({
+      tables: [table, { ...table, id: "t2", organization_id: 2 }],
+      policies: [policy, { ...policy, id: "p2", organization_id: 2 }],
+    })
+  }
+
+  it("com 'todas as organizações', duas políticas de mesmo nome dizem de quem são", async () => {
+    doisClientes()
+    platformContextValue.selectedOrgId = null
+    render(<EnrichmentPage />, "/enrichment/policies")
+    const cards = await screen.findAllByTestId("policy-card-contexto-de-ativo")
+    expect(cards).toHaveLength(2)
+    expect(cards[0]).toHaveTextContent("Cliente A")
+    expect(cards[1]).toHaveTextContent("Cliente B")
+  })
+
+  it("o filtro do topo vale para as listas e para os contadores das abas", async () => {
+    doisClientes()
+    platformContextValue.selectedOrgId = 2
+    render(<EnrichmentPage />, "/enrichment/policies")
+    expect(await screen.findAllByTestId("policy-card-contexto-de-ativo")).toHaveLength(1)
+    expect(screen.getByTestId("scope-filter")).toHaveTextContent("Cliente B")
+    expect(screen.getByRole("tab", { name: /Políticas/i })).toHaveTextContent("1")
+    expect(screen.getByRole("tab", { name: /Tabelas/i })).toHaveTextContent("1")
+  })
+
+  it("a busca vive na URL e recarregar a mantém", async () => {
+    doisClientes()
+    platformContextValue.selectedOrgId = null
+    render(<EnrichmentPage />, "/enrichment/policies?q=Cliente%20B")
+    const cards = await screen.findAllByTestId("policy-card-contexto-de-ativo")
+    expect(cards).toHaveLength(1)
+    expect(cards[0]).toHaveTextContent("Cliente B")
+
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nada-disso" } })
+    expect(await screen.findByText(/Nenhum/i)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("q=nada-disso"))
   })
 })
 
@@ -437,6 +497,43 @@ describe("EnrichmentPage — fontes configuradas", () => {
     expect(
       await screen.findByRole("dialog", { name: /Editar fonte/i }),
     ).toBeInTheDocument()
+  })
+
+  it("testar recarrega só as fontes, e o 500 do teste aparece na linha", async () => {
+    // O clique recarregava a página inteira e o erro sumia em silêncio.
+    mockLoad({ sources: [source] })
+    mockedApi.testEnrichmentSource.mockRejectedValueOnce(
+      Object.assign(new Error("boom"), { statusCode: 500 }),
+    )
+    render(<EnrichmentPage />, "/enrichment/sources")
+    await screen.findByTestId("source-row-vt-prod")
+    const politicas = mockedApi.listEnrichmentPolicies.mock.calls.length
+
+    const testar = screen.getByRole("button", { name: "Testar a fonte vt-prod" })
+    fireEvent.click(testar)
+    expect(await screen.findByRole("alert")).toHaveTextContent(/500/)
+
+    mockedApi.testEnrichmentSource.mockResolvedValue({ ok: true, message: "ok" })
+    fireEvent.click(screen.getByRole("button", { name: "Testar a fonte vt-prod" }))
+    const aviso = await screen.findByTestId("source-notice")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(mockedApi.listEnrichmentPolicies.mock.calls.length).toBe(politicas)
+    expect(mockedApi.listEnrichmentSources.mock.calls.length).toBeGreaterThan(1)
+    // Próximo passo com a fonte já escolhida.
+    expect(aviso).toHaveTextContent("vt-prod")
+  })
+
+  it("fonte testada com política existente leva à regra pronta no editor", async () => {
+    mockLoad({ sources: [source], policies: [policy] })
+    mockedApi.testEnrichmentSource.mockResolvedValue({ ok: true, message: "ok" })
+    render(<EnrichmentPage />, "/enrichment/sources")
+    await screen.findByTestId("source-row-vt-prod")
+    fireEvent.click(screen.getByRole("button", { name: "Testar a fonte vt-prod" }))
+    const aviso = await screen.findByTestId("source-notice")
+    fireEvent.click(within(aviso).getByRole("button", { name: /Criar regra em contexto-de-ativo/ }))
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/enrichment/policies/p1?add=virustotal&source=vt-prod",
+    )
   })
 })
 

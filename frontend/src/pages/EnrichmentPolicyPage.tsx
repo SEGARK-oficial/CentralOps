@@ -1,33 +1,47 @@
 import type React from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { useNavigate, useParams } from "react-router-dom"
-import { ArrowLeftIcon, HistoryIcon, PlayIcon } from "lucide-react"
+import { useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { ArrowLeftIcon, HistoryIcon } from "lucide-react"
 import { PageHeader } from "@/components/ui/PageHeader/PageHeader"
 import { Badge } from "@/components/ui/Badge/Badge"
 import { Button } from "@/components/ui/Button/Button"
 import { Card } from "@/components/ui/Card/Card"
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog/ConfirmDialog"
 import { ErrorState } from "@/components/ui/ErrorState"
 import { Input } from "@/components/ui/Input/Input"
 import { Notice } from "@/components/ui/Notice/Notice"
-import { Select } from "@/components/ui/Select/Select"
 import { SkeletonCard } from "@/components/ui/Skeleton"
-import { Textarea } from "@/components/ui/Textarea/Textarea"
-import { JsonViewer } from "@/components/shared/JsonViewer"
 import { PolicyRuleEditor } from "@/components/enrichment/PolicyRuleEditor"
 import { PolicyDiff } from "@/components/enrichment/PolicyDiff"
+import { PolicyHistory } from "@/components/enrichment/PolicyHistory"
+import { DryRunPanel } from "@/components/enrichment/DryRunPanel"
+import { LoadFailure } from "@/components/enrichment/LoadFailure"
+import { StaleBaseNotice } from "@/components/enrichment/StaleBaseNotice"
 import { RuleSummary } from "@/components/enrichment/ruleSummary"
+import { useCatalogText } from "@/components/enrichment/catalogText"
+import {
+  describeError,
+  ruleProblemsOf,
+  staleBaseOf,
+  type RuleProblem,
+} from "@/components/enrichment/enrichmentErrors"
+import { newRuleFromSearch } from "@/components/enrichment/newRule"
+import { useOrgName } from "@/components/enrichment/orgScope"
+import { clearDraft, readDraft, writeDraft } from "@/components/enrichment/policyDraft"
+import { sameRules } from "@/components/enrichment/ruleDiff"
+import { blankRule, nextRuleId } from "@/components/enrichment/ruleShape"
 import { DuplicatePolicyModal } from "@/components/enrichment/DuplicatePolicyModal"
 import { EnrichmentPolicyTemplatePanel } from "@/ee/enrichmentPolicySlots"
 import { usePlatform } from "@/contexts/PlatformContext"
+import { useBreadcrumbLabel } from "@/hooks/useBreadcrumbLabel"
 import * as api from "@/services/api"
 import type {
   EnricherCatalogItem,
-  EnrichmentDryRunResponse,
   EnrichmentPolicy,
   EnrichmentPolicyVersion,
   EnrichmentRule,
-  EnrichmentSource,
+  EnrichmentSourceOption,
   EnrichmentTable,
 } from "@/services/api"
 
@@ -52,53 +66,28 @@ import type {
  * seria refazer trabalho bom para ganhar aparência.
  */
 
-/** Chave do rascunho. Por POLÍTICA: dois rascunhos não podem se misturar. */
-function draftKey(policyId: string): string {
-  return `centralops:enrich:policy-draft:${policyId}`
+/** Uma versão publicada, com as regras dela. `id: null` = nada publicado. */
+interface Snapshot {
+  id: string | null
+  number: number | null
+  /** `null` = não deu para ler: a tela não pode inventar a comparação. */
+  rules: EnrichmentRule[] | null
 }
 
-interface StoredDraft {
-  rules: EnrichmentRule[]
-  /** Versão a partir da qual o rascunho foi feito. */
-  baseVersionId: string | null
-  savedAt: number
+const NOTHING: Snapshot = { id: null, number: null, rules: [] }
+
+/** O que o editor oferece para escolher. Falha à parte das regras. */
+interface Options {
+  enrichers: EnricherCatalogItem[]
+  tables: EnrichmentTable[]
+  sources: EnrichmentSourceOption[]
 }
 
-function readDraft(policyId: string): StoredDraft | null {
-  try {
-    const raw = window.localStorage.getItem(draftKey(policyId))
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as StoredDraft
-    if (!Array.isArray(parsed.rules)) return null
-    return parsed
-  } catch {
-    // Armazenamento indisponível (janela privada, cota) não pode impedir a
-    // edição: sem rascunho o editor volta a se comportar como o modal antigo.
-    return null
-  }
-}
-
-function writeDraft(policyId: string, draft: StoredDraft): void {
-  try {
-    window.localStorage.setItem(draftKey(policyId), JSON.stringify(draft))
-  } catch {
-    /* idem */
-  }
-}
-
-function clearDraft(policyId: string): void {
-  try {
-    window.localStorage.removeItem(draftKey(policyId))
-  } catch {
-    /* idem */
-  }
-}
-
-const SAMPLE_PLACEHOLDER = `{
-  "_centralops": { "organization_id": 1 },
-  "normalized": { "src_endpoint": { "ip": "10.0.5.7" } },
-  "raw": {}
-}`
+type Pending =
+  | { kind: "rollback"; version: EnrichmentPolicyVersion }
+  | { kind: "load"; version: EnrichmentPolicyVersion }
+  | { kind: "disable" }
+  | { kind: "discard" }
 
 export function EnrichmentPolicyPage(): React.ReactElement {
   // R3-8.1: `PolicyRuleEditor` → `JMESPathInput` (ns `mappings`) — declarar
@@ -106,124 +95,172 @@ export function EnrichmentPolicyPage(): React.ReactElement {
   const { t } = useTranslation(["enrichment", "mappings"])
   const { id: policyId = "" } = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { organizations } = usePlatform()
+  const orgName = useOrgName(organizations)
+  const catalog = useCatalogText()
 
   const [policy, setPolicy] = useState<EnrichmentPolicy | null>(null)
-  const [enrichers, setEnrichers] = useState<EnricherCatalogItem[]>([])
-  const [tables, setTables] = useState<EnrichmentTable[]>([])
-  const [sources, setSources] = useState<EnrichmentSource[]>([])
+  /** Política que já vale nesta organização, quando não é esta. */
+  const [otherActive, setOtherActive] = useState<string | null>(null)
   const [versions, setVersions] = useState<EnrichmentPolicyVersion[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const [options, setOptions] = useState<Options | null>(null)
+  const [optionsError, setOptionsError] = useState<string | null>(null)
+  const [optionsAttempt, setOptionsAttempt] = useState(0)
+  const [tableFields, setTableFields] = useState<Record<string, string[]>>({})
+
   /** Regras no editor. */
   const [rules, setRules] = useState<EnrichmentRule[]>([])
-  /** Regras da versão VIGENTE, congeladas — é contra elas que o diff compara. */
-  const [publishedRules, setPublishedRules] = useState<EnrichmentRule[]>([])
-  const [loadedVersionNumber, setLoadedVersionNumber] = useState<number | null>(null)
+  /** O que vale agora, e a versão de onde o rascunho partiu. */
+  const [current, setCurrent] = useState<Snapshot>(NOTHING)
+  const [base, setBase] = useState<Snapshot>(NOTHING)
   const [restoredDraft, setRestoredDraft] = useState(false)
 
   const [keySources, setKeySources] = useState<string[]>([])
   const [keySourcesFromMappings, setKeySourcesFromMappings] = useState(false)
 
   const [commitMessage, setCommitMessage] = useState("")
-  const [publishing, setPublishing] = useState(false)
-  const [publishError, setPublishError] = useState<string | null>(null)
-  const [publishedNotice, setPublishedNotice] = useState<string | null>(null)
-  const [togglingEnabled, setTogglingEnabled] = useState(false)
-  const [toggleError, setToggleError] = useState<string | null>(null)
-  const [rollingBackId, setRollingBackId] = useState<string | null>(null)
+  const [publishing, setPublishing] = useState<"publish" | "enable" | null>(null)
+  const [publishError, setPublishError] = useState<{ field: "commit" | null; message: string } | null>(null)
+  const [problems, setProblems] = useState<RuleProblem[]>([])
+  const [done, setDone] = useState<{ title: string; body?: string } | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [pending, setPending] = useState<Pending | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [duplicateOpen, setDuplicateOpen] = useState(false)
 
-  const [sampleText, setSampleText] = useState(SAMPLE_PLACEHOLDER)
-  const [sampleLabel, setSampleLabel] = useState<string | null>(null)
-  /**
-   * Origens de amostra real: o reservoir é indexado por vendor + tipo de
-   * evento, não é um feed genérico de "últimos eventos". Listar os mapeamentos
-   * ATIVOS é o que transforma isso numa escolha curta e verdadeira, em vez de
-   * uma caixa onde o operador teria que adivinhar o par certo.
-   */
-  const [sampleSources, setSampleSources] = useState<
-    Array<{ vendor: string; event_type: string }>
-  >([])
-  const [samplePick, setSamplePick] = useState("")
-  const [loadingSample, setLoadingSample] = useState(false)
-  const [dryRunning, setDryRunning] = useState(false)
-  const [dryRunError, setDryRunError] = useState<string | null>(null)
-  const [dryRunResult, setDryRunResult] = useState<EnrichmentDryRunResponse | null>(null)
+  const commitRef = useRef<HTMLInputElement>(null)
+  const resultRef = useRef<HTMLDivElement>(null)
+
+  useBreadcrumbLabel(policy?.name)
+
+  const published = useMemo(() => current.rules ?? [], [current])
+  const dirty = useMemo(() => !sameRules(rules, published), [rules, published])
+  // Derivado, não lembrado: recarregar a página com um rascunho antigo cai no
+  // mesmo aviso de quem levou o 409 ao publicar.
+  const stale = dirty && base.id !== current.id
+
+  const snapshot = useCallback(
+    async (id: string | null, number: number | null): Promise<Snapshot> => {
+      if (!id) return NOTHING
+      const v = await api.getEnrichmentPolicyVersion(policyId, id)
+      return { id, number: v.version_number ?? number, rules: v.rules ?? [] }
+    },
+    [policyId],
+  )
+
+  /** Situação da política e histórico, sem as regras. */
+  const fetchStatus = useCallback(async () => {
+    const policies = await api.listEnrichmentPolicies()
+    const found = policies.find((p) => p.id === policyId) ?? null
+    if (!found) return null
+    const list = (await api.listEnrichmentPolicyVersions(found.id)) ?? []
+    setPolicy(found)
+    setOtherActive(
+      policies.find(
+        (p) => p.organization_id === found.organization_id && p.id !== found.id && p.enabled,
+      )?.name ?? null,
+    )
+    setVersions(list)
+    return { found, list }
+  }, [policyId])
+
+  /** O mesmo, mais a versão vigente. Não toca no que está sendo escrito. */
+  const fetchServer = useCallback(async () => {
+    const status = await fetchStatus()
+    if (!status) return null
+    const live = await snapshot(status.found.current_version_id ?? null, null)
+    setCurrent(live)
+    return { ...status, live }
+  }, [fetchStatus, snapshot])
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const [policies, cat, tbs, srcs, maps] = await Promise.all([
-        api.listEnrichmentPolicies(),
-        api.listEnrichers(),
-        api.listEnrichmentTables(),
-        api.listEnrichmentSources(),
-        // Falhar aqui só tira o atalho de amostra real; o teste com JSON
-        // colado segue funcionando.
-        api.listMappings({ only_active: true }).catch(() => []),
-      ])
-      const found = policies.find((p) => p.id === policyId) ?? null
-      setPolicy(found)
-      setEnrichers(cat)
-      setTables(tbs)
-      setSources(srcs)
-      const origens = maps.map((m) => ({ vendor: m.vendor, event_type: m.event_type }))
-      setSampleSources(origens)
-      if (origens.length > 0) {
-        setSamplePick(`${origens[0].vendor}|${origens[0].event_type}`)
-      }
-      if (!found) {
+      const server = await fetchServer()
+      if (!server) {
+        setPolicy(null)
         setError(t("policies.page.notFound"))
         return
       }
-
-      const vs = await api.listEnrichmentPolicyVersions(found.id)
-      setVersions(vs)
-
-      let current: EnrichmentRule[] = []
-      let currentNumber: number | null = null
-      if (found.current_version_id) {
-        const v = await api.getEnrichmentPolicyVersion(found.id, found.current_version_id)
-        current = v.rules ?? []
-        currentNumber = v.version_number
-      }
-      setPublishedRules(current)
-      setLoadedVersionNumber(currentNumber)
-
-      // Rascunho vence a versão publicada — foi o que o operador escreveu por
-      // último. Só é adotado quando parte da MESMA versão: um rascunho feito
-      // sobre a v2 e aplicado por cima da v3 apagaria o que a v3 trouxe.
-      const draft = readDraft(found.id)
-      if (draft && draft.baseVersionId === (found.current_version_id ?? null)) {
-        setRules(draft.rules)
-        setRestoredDraft(true)
-      } else {
-        if (draft) clearDraft(found.id)
-        setRules(current)
+      const { live, list } = server
+      const draft = readDraft(policyId)
+      if (!draft || sameRules(draft.rules, live.rules ?? [])) {
+        if (draft) clearDraft(policyId)
+        setRules(live.rules ?? [])
+        setBase(live)
+        setCommitMessage("")
         setRestoredDraft(false)
+        return
+      }
+      // O rascunho volta mesmo quando a versão vigente já é outra: o aviso de
+      // conflito mostra o que mudou e a pessoa decide. Apagar aqui jogava fora
+      // trabalho sem dizer nada.
+      setRules(draft.rules)
+      setCommitMessage(draft.commitMessage ?? "")
+      setRestoredDraft(true)
+      if (draft.baseVersionId === live.id) {
+        setBase(live)
+      } else {
+        const number = list.find((v) => v.id === draft.baseVersionId)?.version_number ?? null
+        setBase(
+          await snapshot(draft.baseVersionId, number).catch(() => ({
+            id: draft.baseVersionId,
+            number,
+            rules: null,
+          })),
+        )
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(describeError(err, t))
     } finally {
       setLoading(false)
     }
-  }, [policyId, t])
+  }, [policyId, fetchServer, snapshot, t])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  // Sugestões de caminho vêm da org DA POLÍTICA: um admin global editando a
-  // política do cliente X tem que ver os campos do X.
+  const organizationId = policy?.organization_id ?? null
+
+  // As opções vêm da organização DA POLÍTICA: um admin global editando a
+  // política do cliente X não pode escolher a tabela do cliente Y.
   useEffect(() => {
-    if (!policy) return
+    if (organizationId == null) return
+    let cancelled = false
+    setOptionsError(null)
+    Promise.all([
+      api.listEnrichers(),
+      api.listEnrichmentTables(),
+      api.listEnrichmentSourceOptions({ organization_id: organizationId }),
+    ])
+      .then(([enrichers, tables, sources]) => {
+        if (cancelled) return
+        setOptions({
+          enrichers: enrichers ?? [],
+          tables: (tables ?? []).filter((tb) => tb.organization_id === organizationId),
+          sources: sources ?? [],
+        })
+      })
+      .catch((err) => {
+        if (!cancelled) setOptionsError(describeError(err, t))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [organizationId, optionsAttempt, t])
+
+  useEffect(() => {
+    if (organizationId == null) return
     let cancelled = false
     api
-      .listEnrichmentKeySources({ organization_id: policy.organization_id })
+      .listEnrichmentKeySources({ organization_id: organizationId })
       .then((res) => {
         if (cancelled) return
         setKeySources(res.suggestions.map((s) => s.path))
@@ -238,194 +275,253 @@ export function EnrichmentPolicyPage(): React.ReactElement {
     return () => {
       cancelled = true
     }
-  }, [policy])
+  }, [organizationId])
 
-  const dirty = useMemo(
-    () => JSON.stringify(rules) !== JSON.stringify(publishedRules),
-    [rules, publishedRules],
+  // Colunas reais das tabelas citadas, para sugerir e conferir o "campo do
+  // resultado". Uma leitura por tabela, só das que aparecem nas regras.
+  const askedFields = useRef(new Set<string>())
+  useEffect(() => {
+    for (const name of new Set(rules.map((r) => r.table))) {
+      const table = options?.tables.find((tb) => tb.name === name)
+      if (!table?.current_version_id || askedFields.current.has(table.id)) continue
+      askedFields.current.add(table.id)
+      void (async () => {
+        try {
+          const res = await api.getEnrichmentTableFields(table.id)
+          if (res?.fields) setTableFields((prev) => ({ ...prev, [table.name]: res.fields }))
+        } catch {
+          // Sem a lista só some a sugestão; a próxima abertura tenta de novo.
+          askedFields.current.delete(table.id)
+        }
+      })()
+    }
+  }, [rules, options])
+
+  const editRules = useCallback(
+    (next: EnrichmentRule[]) => {
+      // O erro do servidor fala da regra como ela estava: editou, não vale mais.
+      setProblems((prev) =>
+        prev.filter((p) => p.ruleIndex != null && next[p.ruleIndex] === rules[p.ruleIndex]),
+      )
+      setDone(null)
+      setRules(next)
+    },
+    [rules],
   )
+
+  const focusRule = useCallback((index: number, invalid = false) => {
+    requestAnimationFrame(() => {
+      const card = document.getElementById(`rule-${index}`)
+      const field = invalid ? card?.querySelector<HTMLElement>('[aria-invalid="true"]') : null
+      const target = field ?? card
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView?.({ block: "center" })
+    })
+  }, [])
+
+  // `?add=` (próximo passo depois da tabela ou da fonte) e `?rule=` (atalho da
+  // visão geral). Consumidos uma vez e tirados do endereço: recarregar a página
+  // não pode criar a mesma regra de novo.
+  const wanted = searchParams.get("rule")
+  const addition = searchParams.get("add")
+  // O roteador troca o endereço com prioridade menor que o estado da página:
+  // sem a marca, este efeito rodaria de novo com o pedido já atendido.
+  const servedRequest = useRef<string | null>(null)
+  useEffect(() => {
+    if (loading || !policy || !options || (!wanted && !addition)) return
+    const request = `${policy.id}?${searchParams.toString()}`
+    if (servedRequest.current === request) return
+    servedRequest.current = request
+    const add = newRuleFromSearch(searchParams)
+    if (add) {
+      const enricher = options.enrichers.find((e) => e.name === add.enricher)
+      if (enricher) {
+        const rule = blankRule(nextRuleId(rules, t("policies.versions.newRuleId")), enricher, options)
+        setRules([
+          ...rules,
+          { ...rule, table: add.table ?? rule.table, source: add.source ?? rule.source },
+        ])
+        focusRule(rules.length)
+      }
+    } else {
+      const index = rules.findIndex((r) => r.id === wanted)
+      if (index >= 0) focusRule(index)
+      else setActionError(t("policies.page.ruleNotFound", { rule: wanted }))
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        for (const key of ["rule", "add", "table", "source"]) next.delete(key)
+        return next
+      },
+      { replace: true },
+    )
+  }, [loading, policy, options, wanted, addition, searchParams, rules, t, focusRule, setSearchParams])
 
   // Grava o rascunho a cada mudança. Em efeito e com guarda de "sujo": gravar
   // um rascunho idêntico ao publicado faria a página anunciar alterações que
   // não existem toda vez que ela abrisse.
-  const skipFirstSave = useRef(true)
   useEffect(() => {
-    if (!policy) return
-    if (skipFirstSave.current) {
-      skipFirstSave.current = false
-      return
-    }
+    if (!policy || loading) return
     if (dirty) {
       writeDraft(policy.id, {
         rules,
-        baseVersionId: policy.current_version_id ?? null,
+        baseVersionId: base.id,
+        commitMessage,
         savedAt: Date.now(),
       })
     } else {
       clearDraft(policy.id)
       setRestoredDraft(false)
     }
-  }, [rules, dirty, policy])
+  }, [rules, commitMessage, dirty, policy, loading, base])
 
-  async function handleUseRealSample() {
-    if (!policy) return
-    setLoadingSample(true)
-    setDryRunError(null)
-    try {
-      // O reservoir de amostras já existe e alimenta o editor de mapeamento.
-      // Usá-lo aqui elimina o erro mais comum do teste: inventar o evento e
-      // errar o caminho do campo, que faz a regra parecer quebrada quando
-      // quem estava errado era o exemplo.
-      const [vendor, eventType] = samplePick.split("|")
-      if (!vendor || !eventType) {
-        setDryRunError(t("policies.page.noSamples"))
-        return
-      }
-      // `org_id` explícito: o reservoir é escopado por organização e um admin
-      // GLOBAL tem `organization_id` nulo — sem o parâmetro, a resposta volta
-      // vazia e pareceria "não há evento", quando o que faltou foi o escopo.
-      const res = await api.getMappingSamples({
-        vendor,
-        event_type: eventType,
-        limit: 1,
-        org_id: policy.organization_id,
-      })
-      const first = res.items?.[0]
-      if (!first) {
-        setDryRunError(t("policies.page.noSamples"))
-        return
-      }
-      // O dry-run recebe o envelope como o pipeline o monta: o evento do
-      // fornecedor entra sob `raw`, e o caminho da chave da regra aponta para
-      // `normalized`, que o mapeamento produz. Mandar o bruto na raiz faria a
-      // regra "não casar" por um motivo que não é o dela.
-      setSampleText(
-        JSON.stringify(
-          {
-            _centralops: { organization_id: policy.organization_id },
-            normalized: (first as Record<string, unknown>).normalized ?? {},
-            raw: first,
-          },
-          null,
-          2,
-        ),
-      )
-      setSampleLabel(`${vendor} · ${eventType}`)
-    } catch (err) {
-      setDryRunError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setLoadingSample(false)
-    }
-  }
-
-  async function handleDryRun() {
-    setDryRunError(null)
-    setDryRunResult(null)
-    if (rules.length === 0) {
-      setDryRunError(t("policies.versions.dryRun.needsRules"))
-      return
-    }
-    let sample: Record<string, unknown>
-    try {
-      sample = JSON.parse(sampleText)
-    } catch {
-      setDryRunError(t("policies.versions.dryRun.invalidSample"))
-      return
-    }
-    setDryRunning(true)
-    try {
-      setDryRunResult(await api.dryRunEnrichment({ rules, sample }))
-    } catch (err) {
-      setDryRunError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setDryRunning(false)
-    }
-  }
-
-  async function handlePublish(e: React.FormEvent) {
-    e.preventDefault()
-    if (!policy) return
+  /** Aplica uma versão no editor e passa a trabalhar sobre ela. */
+  function startFrom(version: Snapshot) {
+    setRules(version.rules ?? [])
+    setBase(version)
+    setProblems([])
     setPublishError(null)
+    setCommitMessage("")
+    setRestoredDraft(false)
+    clearDraft(policyId)
+  }
+
+  function announce(title: string, body?: string) {
+    setDone({ title, body })
+    // O botão usado some ou desabilita depois da ação; sem isto o foco vai para
+    // o <body> e o teclado recomeça do topo.
+    requestAnimationFrame(() => resultRef.current?.focus())
+  }
+
+  const nextVersion = Math.max(0, current.number ?? 0, ...versions.map((v) => v.version_number)) + 1
+
+  async function publish(mode: "publish" | "enable", baseId: string | null = base.id) {
+    if (!policy || !dirty) return
+    setPublishError(null)
+    setProblems([])
+    setDone(null)
+    setActionError(null)
     if (rules.length === 0) {
-      setPublishError(t("policies.versions.rulesEmpty"))
+      setPublishError({ field: null, message: t("policies.versions.rulesEmpty") })
       return
     }
     if (!commitMessage.trim()) {
-      setPublishError(t("tables.versions.commitMessageRequired"))
+      setPublishError({ field: "commit", message: t("tables.versions.commitMessageRequired") })
+      commitRef.current?.focus()
       return
     }
-    setPublishing(true)
+    setPublishing(mode)
     try {
       const result = await api.commitEnrichmentPolicyVersion(policy.id, {
         rules,
         commit_message: commitMessage.trim(),
+        base_version_id: baseId,
       })
-      setPublishedNotice(
-        t("policies.versions.publishedDetail", { count: result.summary?.rule_count ?? 0 }),
-      )
-      // O que acabou de ser publicado vira a nova base do diff, e o rascunho
-      // deixa de existir: mantê-lo faria a página anunciar alterações
-      // pendentes segundos depois de publicá-las.
-      setPublishedRules(rules)
-      setLoadedVersionNumber(result.version_number ?? null)
-      // Redundante e deliberado: ao igualar `publishedRules` a `rules`, o efeito
-      // de rascunho já vê "não sujo" e limpa. Manter a chamada aqui mantém a
-      // garantia dentro do fluxo de publicação, em vez de fazê-la depender das
-      // dependências de um efeito que alguém pode reescrever depois. A mutação
-      // deste par mostra o dobro: remover QUALQUER um dos dois deixa a
-      // propriedade de pé — que é a definição de defesa em profundidade.
+      // O que acabou de ser publicado vira a base, e o rascunho deixa de
+      // existir: mantê-lo faria a página anunciar alterações pendentes segundos
+      // depois de publicá-las.
+      const live: Snapshot = { id: result.id, number: result.version_number ?? null, rules }
+      setCurrent(live)
+      setBase(live)
       clearDraft(policy.id)
       setRestoredDraft(false)
       setCommitMessage("")
-      const [fresh, vs] = await Promise.all([
-        api.listEnrichmentPolicies(),
-        api.listEnrichmentPolicyVersions(policy.id),
-      ])
-      setPolicy(fresh.find((p) => p.id === policy.id) ?? policy)
-      setVersions(vs)
+      const count = result.summary?.rule_count ?? rules.length
+      let title = t("policies.versions.publishedVersion", { version: live.number ?? nextVersion })
+      if (mode === "enable") {
+        try {
+          await api.setEnrichmentPolicyEnabled(policy.id, true)
+          title = t("policies.versions.publishedAndEnabled", { version: live.number ?? nextVersion })
+        } catch (err) {
+          // Publicou e não ligou: dizer só "erro" faria a pessoa publicar de novo.
+          setActionError(t("policies.versions.publishedNotEnabled", { reason: describeError(err, t) }))
+        }
+      }
+      announce(
+        title,
+        mode === "publish" && !policy.enabled
+          ? t("policies.versions.publishedStillOff", { count })
+          : t("policies.versions.publishedDetail", { count }),
+      )
+      // Falhar aqui não desfaz a publicação, e não pode parecer que desfez.
+      await fetchStatus().catch(() => undefined)
     } catch (err) {
-      setPublishError(err instanceof Error ? err.message : String(err))
+      if (staleBaseOf(err)) {
+        // O aviso sai do próprio estado: a base daqui não é mais a vigente.
+        await fetchServer().catch(() => setActionError(describeError(err, t)))
+        requestAnimationFrame(() => resultRef.current?.focus())
+        return
+      }
+      const found = ruleProblemsOf(err)
+      setProblems(found)
+      setPublishError({ field: null, message: describeError(err, t) })
+      const first = found.find((p) => p.ruleIndex != null)
+      if (first?.ruleIndex != null) focusRule(first.ruleIndex, true)
     } finally {
-      setPublishing(false)
+      setPublishing(null)
     }
   }
 
-  async function handleToggleEnabled() {
-    if (!policy) return
-    setTogglingEnabled(true)
-    setToggleError(null)
+  async function act(id: string, run: () => Promise<void>) {
+    setBusy(id)
+    setActionError(null)
+    setDone(null)
     try {
-      await api.setEnrichmentPolicyEnabled(policy.id, !policy.enabled)
-      const fresh = await api.listEnrichmentPolicies()
-      setPolicy(fresh.find((p) => p.id === policy.id) ?? policy)
+      await run()
     } catch (err) {
-      setToggleError(err instanceof Error ? err.message : String(err))
+      const changed = staleBaseOf(err)
+      if (changed) await fetchServer().catch(() => undefined)
+      setActionError(
+        changed ? t("conflict.rollback", { version: changed.versionNumber }) : describeError(err, t),
+      )
+      requestAnimationFrame(() => resultRef.current?.focus())
     } finally {
-      setTogglingEnabled(false)
+      setBusy(null)
+      setPending(null)
     }
   }
 
-  async function handleRollback(versionId: string) {
-    if (!policy) return
-    setRollingBackId(versionId)
-    try {
-      await api.rollbackEnrichmentPolicy(policy.id, versionId)
-      await load()
-    } catch (err) {
-      setToggleError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setRollingBackId(null)
-    }
-  }
+  const setEnabled = (enabled: boolean) =>
+    act("enabled", async () => {
+      await api.setEnrichmentPolicyEnabled(policyId, enabled)
+      await fetchServer()
+      announce(t(enabled ? "policies.versions.enabledDone" : "policies.versions.disabledDone"))
+    })
 
-  async function handleLoadVersion(versionId: string) {
-    if (!policy) return
-    try {
-      const v = await api.getEnrichmentPolicyVersion(policy.id, versionId)
+  const rollback = (version: EnrichmentPolicyVersion) =>
+    act(version.id, async () => {
+      const wasDirty = dirty
+      await api.rollbackEnrichmentPolicy(policyId, version.id, current.id)
+      const server = await fetchServer()
+      // Reverter foi decisão de quem está aqui: o rascunho continua, agora
+      // comparado com a versão que voltou a valer.
+      if (server && wasDirty) setBase(server.live)
+      else if (server) startFrom(server.live)
+      announce(t("policies.versions.rolledBack", { version: version.version_number }))
+    })
+
+  const loadVersion = (version: EnrichmentPolicyVersion) =>
+    act(version.id, async () => {
+      const v = await api.getEnrichmentPolicyVersion(policyId, version.id)
       setRules(v.rules ?? [])
+      setBase(current)
+      setProblems([])
       setShowHistory(false)
-    } catch (err) {
-      setToggleError(err instanceof Error ? err.message : String(err))
+      announce(
+        t("policies.versions.loaded", { version: version.version_number }),
+        t("policies.versions.loadedBody"),
+      )
+    })
+
+  function confirmPending() {
+    if (!pending) return
+    if (pending.kind === "rollback") void rollback(pending.version)
+    else if (pending.kind === "load") void loadVersion(pending.version)
+    else if (pending.kind === "disable") void setEnabled(false)
+    else {
+      startFrom(current)
+      setPending(null)
     }
   }
 
@@ -440,17 +536,59 @@ export function EnrichmentPolicyPage(): React.ReactElement {
     )
   }
 
-  const orgLabel =
-    organizations.find((o) => o.id === policy.organization_id)?.name ??
-    t("tables.org", { id: policy.organization_id })
+  const org = orgName(policy.organization_id)
+  const enrichers = (options?.enrichers ?? []).map((e) => ({ ...e, label: catalog.label(e) }))
+  const versionOf = (id: string | null) => versions.find((v) => v.id === id)
+  const live = versionOf(current.id)
+  const canEnable = !policy.enabled && !otherActive
+
+  function pendingTexts(): { title: string; body: string; confirm: string } | null {
+    if (!pending) return null
+    if (pending.kind === "rollback") {
+      const version = pending.version.version_number
+      return {
+        title: t("policies.versions.rollbackTitle", { version }),
+        body: t(
+          policy?.enabled ? "policies.versions.rollbackBody" : "policies.versions.rollbackBodyOff",
+          { version, current: current.number, org },
+        ),
+        confirm: t("policies.versions.rollbackConfirm", { version }),
+      }
+    }
+    if (pending.kind === "load") {
+      const version = pending.version.version_number
+      return {
+        title: t("policies.versions.loadTitle", { version }),
+        body: t("policies.versions.loadBody"),
+        confirm: t("policies.versions.loadConfirm", { version }),
+      }
+    }
+    if (pending.kind === "disable") {
+      return {
+        title: t("policies.versions.disableTitle", { name: policy?.name }),
+        body: t("policies.versions.disableBody", { org }),
+        confirm: t("policies.versions.disable"),
+      }
+    }
+    return {
+      title: t("policies.page.discardDraft"),
+      body: t("policies.page.discardBody"),
+      confirm: t("policies.page.discardDraft"),
+    }
+  }
+
+  const texts = pendingTexts()
 
   return (
-    <div className="space-y-4 pb-24">
+    <div className="min-w-0 space-y-4 pb-6">
       <PageHeader
         title={policy.name}
-        description={policy.description ?? t("policies.page.subtitle", { org: orgLabel })}
+        description={policy.description ?? t("policies.page.subtitle", { org })}
         actions={
           <>
+            {/* A organização aparece sempre, e não só quando falta descrição:
+                políticas de clientes diferentes costumam ter o mesmo nome. */}
+            <Badge variant="default" data-testid="policy-organization">{org}</Badge>
             <Badge variant={policy.is_active ? "success" : policy.enabled ? "warning" : "default"}>
               {policy.is_active
                 ? t("policies.active")
@@ -458,9 +596,9 @@ export function EnrichmentPolicyPage(): React.ReactElement {
                   ? t("policies.shadowed")
                   : t("policies.disabled")}
             </Badge>
-            {loadedVersionNumber != null && (
+            {base.number != null && (
               <Badge variant="default" data-testid="editing-from-version">
-                {t("policies.versions.editingFrom", { version: loadedVersionNumber })}
+                {t("policies.versions.editingFrom", { version: base.number })}
               </Badge>
             )}
             {dirty && (
@@ -470,16 +608,15 @@ export function EnrichmentPolicyPage(): React.ReactElement {
             )}
             <Button
               variant={policy.enabled ? "outline" : "primary"}
-              loading={togglingEnabled}
+              loading={busy === "enabled"}
               disabled={!policy.enabled && !policy.current_version_id}
-              onClick={handleToggleEnabled}
+              onClick={() => (policy.enabled ? setPending({ kind: "disable" }) : void setEnabled(true))}
             >
-              {policy.enabled
-                ? t("policies.versions.disable")
-                : t("policies.versions.enable")}
+              {policy.enabled ? t("policies.versions.disable") : t("policies.versions.enable")}
             </Button>
             <Button
               variant="secondary"
+              aria-expanded={showHistory}
               onClick={() => setShowHistory((v) => !v)}
               leftIcon={<HistoryIcon size={16} />}
             >
@@ -501,13 +638,46 @@ export function EnrichmentPolicyPage(): React.ReactElement {
         }
       />
 
-      {toggleError && <Notice variant="danger" title={toggleError} />}
-      {publishedNotice && (
-        <Notice variant="success" title={t("policies.versions.published")}>
-          {publishedNotice}
-        </Notice>
-      )}
-      {restoredDraft && (
+      <div ref={resultRef} tabIndex={-1} className="space-y-2 rounded focus-ring empty:hidden">
+        {actionError && <Notice variant="danger" title={actionError} announce="action" />}
+        {done && (
+          <Notice variant="success" title={done.title} onDismiss={() => setDone(null)}>
+            {done.body}
+          </Notice>
+        )}
+        {stale && (
+          <StaleBaseNotice
+            title={
+              current.number != null
+                ? t("conflict.policyTitle", { version: current.number })
+                : t("conflict.policyGone")
+            }
+            author={live?.author}
+            createdAt={live?.created_at}
+            message={live?.commit_message}
+            changes={
+              base.rules && current.rules ? (
+                <PolicyDiff
+                  published={base.rules}
+                  draft={current.rules}
+                  label={t("conflict.policyChanges", { version: current.number })}
+                />
+              ) : null
+            }
+            reloadLabel={t("conflict.policyReload", { version: current.number })}
+            reloadConfirm={t("conflict.policyReloadConfirm")}
+            onReload={() => startFrom(current)}
+            overwriteLabel={t("conflict.overwrite")}
+            overwriteConfirm={t("conflict.policyOverwriteConfirm", {
+              version: current.number,
+              author: live?.author ?? t("conflict.someone"),
+            })}
+            onOverwrite={() => publish("publish", current.id)}
+            busy={publishing !== null}
+          />
+        )}
+      </div>
+      {restoredDraft && !stale && (
         // Sem dizer isto, o operador acha que está vendo o que está em
         // produção — e publica um rascunho que ele já tinha esquecido.
         <Notice variant="info" title={t("policies.page.draftRestoredTitle")}>
@@ -520,57 +690,25 @@ export function EnrichmentPolicyPage(): React.ReactElement {
       {policy.enabled && !policy.is_active && (
         <Notice variant="warning" title={t("policies.versions.shadowedNow")} />
       )}
-
-      {showHistory && (
-        <Card>
-          <div className="space-y-2 p-4">
-            <h3 className="text-sm font-semibold">{t("tables.versions.history")}</h3>
-            {versions.length === 0 ? (
-              <p className="text-sm text-text-tertiary">{t("tables.versions.empty")}</p>
-            ) : (
-              <ul className="divide-y divide-border">
-                {versions.map((v) => (
-                  <li key={v.id} className="flex items-center justify-between gap-3 py-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm">v{v.version_number}</span>
-                        {v.is_current && (
-                          <Badge variant="success">{t("tables.versions.current")}</Badge>
-                        )}
-                      </div>
-                      <p className="truncate text-sm text-text-tertiary">{v.commit_message}</p>
-                    </div>
-                    <div className="flex shrink-0 gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleLoadVersion(v.id)}
-                        data-testid={`load-version-${v.version_number}`}
-                      >
-                        {t("policies.versions.loadIntoEditor")}
-                      </Button>
-                      {!v.is_current && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          loading={rollingBackId === v.id}
-                          onClick={() => handleRollback(v.id)}
-                        >
-                          {t("tables.versions.rollback")}
-                        </Button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </Card>
+      {optionsError && (
+        <LoadFailure
+          title={t("policies.page.optionsFailed", { reason: optionsError })}
+          onRetry={() => setOptionsAttempt((n) => n + 1)}
+        />
       )}
 
-      <div className="grid gap-4 xl:grid-cols-[1fr_400px]">
-        <Card>
-          <div className="space-y-3 p-4">
+      {showHistory && (
+        <PolicyHistory
+          versions={versions}
+          busyId={busy}
+          onLoad={(version) => (dirty ? setPending({ kind: "load", version }) : void loadVersion(version))}
+          onRollback={(version) => setPending({ kind: "rollback", version })}
+        />
+      )}
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+        <Card className="min-w-0">
+          <div className="space-y-3 p-3 sm:p-4">
             {/* Índice das regras. Com quatro ou mais, rolar o formulário para
                 achar "aquela do hash" é o que consome o tempo; aqui a lista
                 inteira cabe em quatro linhas legíveis e leva ao cartão certo. */}
@@ -581,15 +719,13 @@ export function EnrichmentPolicyPage(): React.ReactElement {
                 </p>
                 <ul className="space-y-1.5">
                   {rules.map((r, i) => (
-                    <li key={`idx-${r.id}-${i}`} className="flex flex-wrap items-baseline gap-2">
+                    <li key={`idx-${r.id}-${i}`} className="flex min-w-0 flex-wrap items-baseline gap-2 break-words">
                       <a
                         href={`#rule-${i}`}
-                        className="font-mono text-xs text-stage-enrich hover:underline"
+                        className="rounded font-mono text-xs text-stage-enrich hover:underline focus-ring"
                         onClick={(e) => {
                           e.preventDefault()
-                          document
-                            .getElementById(`rule-${i}`)
-                            ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                          focusRule(i)
                         }}
                       >
                         {r.id}
@@ -600,105 +736,28 @@ export function EnrichmentPolicyPage(): React.ReactElement {
                 </ul>
               </div>
             )}
-            <PolicyRuleEditor
-              rules={rules}
-              enrichers={enrichers}
-              tables={tables}
-              sources={sources}
-              keySources={keySources}
-              keySourcesFromMappings={keySourcesFromMappings}
-              onChange={setRules}
-            />
+            {/* Sem as opções o editor afirmaria que as tabelas citadas não
+                existem; a falha já está avisada acima. */}
+            {options ? (
+              <PolicyRuleEditor
+                rules={rules}
+                enrichers={enrichers}
+                tables={options.tables}
+                sources={options.sources}
+                tableFields={tableFields}
+                problems={problems}
+                keySources={keySources}
+                keySourcesFromMappings={keySourcesFromMappings}
+                onChange={editRules}
+              />
+            ) : optionsError ? null : (
+              <SkeletonCard />
+            )}
           </div>
         </Card>
 
-        <div className="space-y-4">
-          <Card>
-            <div className="space-y-3 p-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold">
-                  {t("policies.versions.dryRun.title")}
-                </h3>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  loading={dryRunning}
-                  onClick={handleDryRun}
-                  leftIcon={<PlayIcon size={12} />}
-                >
-                  {t("policies.versions.dryRun.run")}
-                </Button>
-              </div>
-              {sampleSources.length > 0 && (
-                <div className="flex flex-wrap items-end gap-2">
-                  <div className="min-w-[180px] flex-1">
-                    <Select
-                      label={t("policies.page.sampleSource")}
-                      value={samplePick}
-                      onValueChange={(v) => setSamplePick(String(v))}
-                      options={sampleSources.map((o) => ({
-                        value: `${o.vendor}|${o.event_type}`,
-                        label: `${o.vendor} · ${o.event_type}`,
-                      }))}
-                      size="sm"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    loading={loadingSample}
-                    onClick={handleUseRealSample}
-                  >
-                    {t("policies.page.useRealSample")}
-                  </Button>
-                </div>
-              )}
-              {sampleLabel && (
-                <Badge variant="default" data-testid="sample-label">
-                  {sampleLabel}
-                </Badge>
-              )}
-              <Textarea
-                label={t("policies.versions.dryRun.sample")}
-                value={sampleText}
-                onChange={(e) => setSampleText(e.target.value)}
-                rows={8}
-                className="font-mono text-xs"
-              />
-              {dryRunError && <Notice variant="danger" title={dryRunError} />}
-              {dryRunResult && (
-                <div className="space-y-2" data-testid="dry-run-result">
-                  <div className="flex flex-wrap gap-2">
-                    <Badge variant="default">
-                      {t("policies.versions.dryRun.bytesAdded", {
-                        count: dryRunResult.bytes_added,
-                      })}
-                    </Badge>
-                    {Object.entries(dryRunResult.hits).map(([id, n]) => (
-                      <Badge key={`hit-${id}`} variant="success">
-                        {id}: {n} {t("policies.versions.dryRun.hits")}
-                      </Badge>
-                    ))}
-                    {Object.entries(dryRunResult.misses).map(([id, n]) => (
-                      <Badge key={`miss-${id}`} variant="warning">
-                        {id}: {n} {t("policies.versions.dryRun.misses")}
-                      </Badge>
-                    ))}
-                    {Object.entries(dryRunResult.errors).map(([id, n]) => (
-                      <Badge key={`err-${id}`} variant="danger">
-                        {id}: {n} {t("policies.versions.dryRun.errors")}
-                      </Badge>
-                    ))}
-                  </div>
-                  <div className="max-h-64 overflow-auto rounded-md border border-border p-2">
-                    <JsonViewer data={dryRunResult.enriched} collapseLevel={4} />
-                  </div>
-                </div>
-              )}
-            </div>
-          </Card>
+        <div className="min-w-0 space-y-4">
+          <DryRunPanel policy={policy} rules={rules} />
         </div>
       </div>
 
@@ -723,47 +782,98 @@ export function EnrichmentPolicyPage(): React.ReactElement {
         }}
       />
 
-      {/* Rodapé fixo: o diff e a publicação ficam sempre à vista, porque a
-          decisão de publicar depende de enxergar o que muda.
-          LAY-16: `fixed inset-x-0` cobria a SIDEBAR inteira, já que "fixed"
-          é relativo à viewport, não à coluna de conteúdo. `sticky bottom-0`
-          gruda no fim do fluxo normal — fica só dentro da largura do
-          conteúdo, sem sobrepor o menu lateral. */}
+      {/* Rodapé: o diff e a publicação ficam à vista, porque a decisão de
+          publicar depende de enxergar o que muda.
+          LAY-16: `sticky bottom-0` em vez de `fixed`, que cobria o menu lateral.
+          Só gruda quando sobra altura: em zoom de 200% ou no celular ele tomava
+          um quarto da tela e tapava o campo em foco. */}
       <form
-        onSubmit={handlePublish}
-        className="sticky bottom-0 z-20 -mx-4 border-t border-border bg-surface-secondary/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void publish("publish")
+        }}
+        noValidate
+        data-sticky-footer
+        data-testid="publish-bar"
+        className="bottom-0 z-20 -mx-4 border-t border-border bg-surface-secondary/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 [@media(min-width:768px)_and_(min-height:640px)]:sticky"
       >
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-3">
-          <PolicyDiff published={publishedRules} draft={rules} />
-          <Input
-            aria-label={t("tables.versions.commitMessage")}
-            value={commitMessage}
-            onChange={(e) => setCommitMessage(e.target.value)}
-            placeholder={t("tables.versions.commitMessagePlaceholder")}
-            className="min-w-[240px] flex-1"
-          />
-          {publishError && (
-            <span className="text-xs text-danger-500">{publishError}</span>
+        <div className="mx-auto max-w-[1600px] space-y-2">
+          {publishError && publishError.field === null && (
+            <Notice variant="danger" title={publishError.message} announce="action">
+              {problems.length > 1 ? (
+                <ul className="list-disc space-y-0.5 pl-4">
+                  {problems.slice(1).map((p, i) => (
+                    <li key={`${p.ruleIndex}-${p.field}-${i}`}>{p.message}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </Notice>
           )}
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!dirty || publishing}
-            onClick={() => {
-              setRules(publishedRules)
-              if (policy) clearDraft(policy.id)
-              setRestoredDraft(false)
-            }}
-          >
-            {t("policies.page.discardDraft")}
-          </Button>
-          <Button type="submit" variant="primary" loading={publishing}>
-            {t("policies.page.publishVersion", {
-              version: (loadedVersionNumber ?? 0) + 1,
-            })}
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            {current.rules ? <PolicyDiff published={published} draft={rules} /> : null}
+            <div className="min-w-0 flex-1 basis-60">
+              <Input
+                ref={commitRef}
+                aria-label={t("tables.versions.commitMessage")}
+                value={commitMessage}
+                onChange={(e) => {
+                  setCommitMessage(e.target.value)
+                  if (publishError?.field === "commit") setPublishError(null)
+                }}
+                placeholder={t("tables.versions.commitMessagePlaceholder")}
+                error={publishError?.field === "commit" ? publishError.message : undefined}
+              />
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!dirty || publishing !== null}
+              onClick={() => setPending({ kind: "discard" })}
+            >
+              {t("policies.page.discardDraft")}
+            </Button>
+            <Button
+              type="submit"
+              variant={canEnable ? "outline" : "primary"}
+              loading={publishing === "publish"}
+              disabled={!dirty || stale || publishing !== null}
+            >
+              {canEnable
+                ? t("policies.page.publishOnly", { version: nextVersion })
+                : t("policies.page.publishVersion", { version: nextVersion })}
+            </Button>
+            {canEnable && (
+              // Fora do submit de propósito: Enter na mensagem não pode ligar a
+              // política de um cliente.
+              <Button
+                type="button"
+                variant="primary"
+                loading={publishing === "enable"}
+                disabled={!dirty || stale || publishing !== null}
+                onClick={() => void publish("enable")}
+              >
+                {t("policies.page.publishAndEnable", { version: nextVersion })}
+              </Button>
+            )}
+          </div>
+          {!policy.enabled && otherActive ? (
+            <p className="text-xs text-text-tertiary">
+              {t("policies.page.otherActive", { name: otherActive })}
+            </p>
+          ) : null}
         </div>
       </form>
+
+      <ConfirmDialog
+        open={pending !== null}
+        title={texts?.title ?? ""}
+        description={texts?.body}
+        confirmLabel={texts?.confirm}
+        confirmVariant={pending?.kind === "rollback" || pending?.kind === "load" ? "primary" : "danger"}
+        loading={busy !== null}
+        onConfirm={confirmPending}
+        onClose={() => setPending(null)}
+      />
     </div>
   )
 }

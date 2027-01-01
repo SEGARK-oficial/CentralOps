@@ -188,4 +188,30 @@ describe("DuplicatePolicyModal", () => {
     expect(screen.getByText(/Já existe uma política chamada/i)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Copiar" })).toBeDisabled()
   })
+
+  it("digitar o nome faz uma verificação só, e não uma por letra", async () => {
+    mockedApi.preflightDuplicateEnrichmentPolicy.mockResolvedValue({
+      target_organization_id: 2,
+      ok: true,
+      missing_tables: [],
+      missing_sources: [],
+      tables_without_version: [],
+      name_conflict: false,
+    })
+    mount()
+    await screen.findByText(/O destino tem tudo/i)
+    mockedApi.preflightDuplicateEnrichmentPolicy.mockClear()
+
+    const campo = screen.getByLabelText(/Nome/i)
+    for (const texto of ["c", "co", "cop", "copia"]) {
+      fireEvent.change(campo, { target: { value: texto } })
+    }
+    await waitFor(() =>
+      expect(mockedApi.preflightDuplicateEnrichmentPolicy).toHaveBeenCalledWith(
+        policy.id,
+        expect.objectContaining({ name: "copia" }),
+      ),
+    )
+    expect(mockedApi.preflightDuplicateEnrichmentPolicy).toHaveBeenCalledTimes(1)
+  })
 })

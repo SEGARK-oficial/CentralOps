@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/Button/Button"
 import { Input } from "@/components/ui/Input/Input"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { Select } from "@/components/ui/Select/Select"
+import { useDebounce } from "@/hooks/useDebounce"
+import { describeError, errorField as errorFieldOf } from "./enrichmentErrors"
 import * as api from "@/services/api"
 import type {
   EnrichmentDuplicatePreflight,
@@ -49,12 +51,16 @@ export const DuplicatePolicyModal: React.FC<Props> = ({
 }) => {
   const { t } = useTranslation("enrichment")
   const [targetId, setTargetId] = useState<number | null>(null)
-  const [name, setName] = useState("")
+  const [name, setName] = useState(policy?.name ?? "")
   const [preflight, setPreflight] = useState<EnrichmentDuplicatePreflight | null>(null)
   const [checking, setChecking] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const { error, errorField, registerField, failField, failGeneral, clearError } =
     useFirstInvalidFocus<DuplicateField>()
+
+  // Uma verificação por pausa na digitação, não uma por letra.
+  const checkedName = useDebounce(name.trim(), 400)
+  const settling = checkedName !== name.trim()
 
   const candidates = organizations.filter((o) => o.id !== policy?.organization_id)
 
@@ -79,15 +85,18 @@ export const DuplicatePolicyModal: React.FC<Props> = ({
     api
       .preflightDuplicateEnrichmentPolicy(policy.id, {
         target_organization_id: targetId,
-        ...(name.trim() ? { name: name.trim() } : {}),
+        ...(checkedName ? { name: checkedName } : {}),
       })
       .then((res) => {
-        if (!cancelled) setPreflight(res)
+        if (cancelled) return
+        setPreflight(res)
+        // A falha de uma tentativa anterior não vale mais.
+        clearError()
       })
       .catch((err) => {
         if (!cancelled) {
           setPreflight(null)
-          failGeneral(err instanceof Error ? err.message : String(err))
+          failGeneral(describeError(err, t))
         }
       })
       .finally(() => {
@@ -96,7 +105,7 @@ export const DuplicatePolicyModal: React.FC<Props> = ({
     return () => {
       cancelled = true
     }
-  }, [open, policy, targetId, name, failGeneral])
+  }, [open, policy, targetId, checkedName, failGeneral, clearError, t])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -125,13 +134,10 @@ export const DuplicatePolicyModal: React.FC<Props> = ({
       })
       onDuplicated(created)
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      // O backend não devolve o campo culpado estruturado — mas o preflight
-      // já sabe se o bloqueio É de nome (roda com os MESMOS parâmetros da
-      // duplicação de verdade). Corrida rara (nome mudou de válido pra
-      // conflitante entre o último preflight e o clique) ainda assim aponta
-      // pro campo certo em vez de só um banner genérico.
-      if (preflight?.name_conflict) {
+      const message = describeError(err, t)
+      // Corrida rara: o nome passou a existir entre a última verificação e o
+      // clique. O servidor diz qual campo foi.
+      if (errorFieldOf(err) === "name" || preflight?.name_conflict) {
         failField("name", message)
       } else {
         failGeneral(message)
@@ -180,17 +186,17 @@ export const DuplicatePolicyModal: React.FC<Props> = ({
               error={
                 errorField === "name"
                   ? (error ?? undefined)
-                  : preflight?.name_conflict
+                  : preflight?.name_conflict && !settling
                     ? t("policies.duplicate.nameConflict", { name })
                     : undefined
               }
             />
 
-            {checking && (
+            {(checking || settling) && (
               <p className="text-xs text-text-tertiary">{t("policies.duplicate.checking")}</p>
             )}
 
-            {preflight && !checking && (
+            {preflight && !checking && !settling && (
               <div data-testid="duplicate-preflight">
                 {preflight.ok ? (
                   <Notice variant="success" title={t("policies.duplicate.readyTitle")}>
@@ -251,7 +257,7 @@ export const DuplicatePolicyModal: React.FC<Props> = ({
             type="submit"
             variant="primary"
             loading={submitting}
-            disabled={candidates.length === 0 || blocked || checking}
+            disabled={candidates.length === 0 || blocked || checking || settling}
           >
             {t("policies.duplicate.confirm")}
           </Button>

@@ -63,13 +63,13 @@ describe("CreatePolicyModal", () => {
     fireEvent.change(screen.getByLabelText(/Nome/i), { target: { value: "contexto-de-ativo" } })
     fireEvent.click(screen.getByRole("button", { name: "Nova política" }))
 
-    // R2-8.3: a mensagem agora aparece DUAS vezes de propósito — no banner do
-    // topo (assertive) e junto ao próprio campo Select (aria-invalid +
-    // aria-describedby), que também recebe o foco.
-    const matches = await screen.findAllByText(/não existe política de enriquecimento global/i)
-    expect(matches.length).toBeGreaterThanOrEqual(2)
+    // Uma vez só, no campo que falhou: aviso no topo E no campo fazia o leitor
+    // de tela anunciar a mesma frase duas vezes.
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /não existe política de enriquecimento global/i,
+    )
     expect(mockedApi.createEnrichmentPolicy).not.toHaveBeenCalled()
-    // R2-8.3: foco vai para o trigger do Select (não encaminha ref — id explícito).
+    // R2-8.3: foco vai para o trigger do Select.
     expect(document.activeElement).toHaveAttribute("id", "create-policy-org")
   })
 
