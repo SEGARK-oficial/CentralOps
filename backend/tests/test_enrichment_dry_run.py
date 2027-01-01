@@ -307,3 +307,32 @@ def test_evento_de_outra_organizacao_nao_aparece(api, reservoir) -> None:
     )
     assert r.status_code in (403, 404)
     assert "pessoa-de-a" not in r.text
+
+
+def test_base_presa_nao_prende_a_tela(api, monkeypatch) -> None:
+    """A leitura travada está numa thread, que não se cancela: a resposta sai no
+    prazo e a thread termina quando puder."""
+    import asyncio
+    import threading
+    import time
+
+    from backend.app.collectors.enrich import registry
+    from backend.app.services import enrichment_dry_run as dry_run
+
+    solta = threading.Event()
+
+    async def _presa(self, ctx):
+        await asyncio.to_thread(solta.wait, 30)
+
+    monkeypatch.setattr(dry_run, "_LOAD_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(type(registry.get("table_exact").factory({})), "load", _presa)
+    org = api.org("ClienteA")
+    api.table(org, "ativos", {"alice": {"dono": "ti"}})
+    started = time.monotonic()
+    try:
+        row = _one(api, table_rule(), organization_id=org)
+        took = time.monotonic() - started
+    finally:
+        solta.set()
+    assert (row["status"], row["reason"]) == ("not_tested", "load_failed")
+    assert took < 10

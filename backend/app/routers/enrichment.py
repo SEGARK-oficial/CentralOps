@@ -34,7 +34,7 @@ import json
 import logging
 from dataclasses import asdict
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, status
@@ -509,6 +509,7 @@ def _braces(text: str) -> str:
 
 def _conflict(
     db: Session,
+    user: models.AppUser,
     *,
     code: str,
     versions: Any,
@@ -526,7 +527,7 @@ def _conflict(
         if current_version_id
         else None
     )
-    author = _author_names(db, [current.author_user_id] if current is not None else [])
+    author = _author_names(db, [current.author_user_id] if current is not None else [], user)
     return ApiError(
         code,
         status.HTTP_409_CONFLICT,
@@ -546,14 +547,32 @@ def _body_column(versions: Any) -> Any:
     return versions.rows if versions is models.EnrichmentTableVersion else versions.rules
 
 
-def _author_names(db: Session, ids: Iterable[Optional[int]]) -> Dict[int, str]:
+def _author_names(
+    db: Session, ids: Iterable[Optional[int]], user: models.AppUser
+) -> Dict[int, str]:
+    """Nome de quem publicou, só quando quem pede administra a organização dele.
+
+    O nome de usuário costuma ser um e-mail, e a filial recebe versões publicadas
+    pela matriz ou pela plataforma.
+    """
     wanted = {int(i) for i in ids if i is not None}
     if not wanted:
         return {}
+    visible = tenant.accessible_org_ids(user, db)
+    outside = _tr(
+        "administrador da matriz ou da plataforma",
+        "parent organization or platform administrator",
+        "administrador de la matriz o de la plataforma",
+    )
     return {
         int(uid): str(display or username)
-        for uid, username, display in db.query(
-            models.AppUser.id, models.AppUser.username, models.AppUser.display_name
+        if visible is None or uid == user.id or org_id in visible
+        else outside
+        for uid, username, display, org_id in db.query(
+            models.AppUser.id,
+            models.AppUser.username,
+            models.AppUser.display_name,
+            models.AppUser.organization_id,
         )
         .filter(models.AppUser.id.in_(wanted))
         .all()
@@ -733,6 +752,11 @@ def _stored_test(raw: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
         if raw.startswith(prefix):
             return code, _test_text(code, raw[len(prefix):].strip() or None)
     return None, raw
+
+
+def _last_test_text(row: models.EnrichmentSource, *, private: bool = False) -> str:
+    code, message = _stored_test(row.last_test_message)
+    return _test_text(code or "failed", None) if private else message or ""
 
 
 def _source_read(
@@ -1148,6 +1172,9 @@ def update_source(
     db: Session = Depends(_db),
 ) -> SourceRead:
     row = _assert_visible(db.get(models.EnrichmentSource, source_id), user, "source")
+    # Travada até o commit: um pedido que troca o segredo e outro que troca só o
+    # endereço, juntos, mandariam o segredo novo para o endereço do segundo.
+    row = _lock(db, models.EnrichmentSource, str(row.id))
     if payload.description is not None:
         row.description = payload.description
     if payload.config is not None:
@@ -1618,7 +1645,7 @@ def list_table_versions(
         .limit(limit)
         .all()
     )
-    authors = _author_names(db, [v.author_user_id for v in rows])
+    authors = _author_names(db, [v.author_user_id for v in rows], user)
     return [
         TableVersionRead(
             id=str(v.id),
@@ -1715,7 +1742,7 @@ def commit_table_version(
 
     table = _lock(db, models.EnrichmentTable, str(table.id))
     if _base_changed(payload, table.current_version_id):
-        raise _table_conflict(db, table)
+        raise _table_conflict(db, user, table)
     last = (
         db.query(models.EnrichmentTableVersion.version_number)
         .filter(models.EnrichmentTableVersion.table_id == table.id)
@@ -1741,7 +1768,7 @@ def commit_table_version(
     except IntegrityError:
         # Outra publicação ficou com o mesmo número de versão no meio do caminho.
         db.rollback()
-        raise _table_conflict(db, db.get(models.EnrichmentTable, table_id)) from None
+        raise _table_conflict(db, user, db.get(models.EnrichmentTable, table_id)) from None
     db.refresh(version)
     return TableVersionRead(
         id=str(version.id),
@@ -1750,17 +1777,20 @@ def commit_table_version(
         approx_bytes=int(version.approx_bytes),
         commit_message=str(version.commit_message),
         author_user_id=version.author_user_id,
-        author=_author_names(db, [version.author_user_id]).get(version.author_user_id),
+        author=_author_names(db, [version.author_user_id], user).get(version.author_user_id),
         created_at=health.utc_iso(version.created_at),
         is_current=True,
         invalid_rows=invalid,
     )
 
 
-def _table_conflict(db: Session, table: models.EnrichmentTable) -> ApiError:
+def _table_conflict(
+    db: Session, user: models.AppUser, table: models.EnrichmentTable
+) -> ApiError:
     versions = models.EnrichmentTableVersion
     return _conflict(
         db,
+        user,
         code="enrichment.stale_base",
         versions=versions,
         owner_filter=versions.table_id == table.id,
@@ -1876,7 +1906,7 @@ def rollback_table(
         raise _version_not_found()
     table = _lock(db, models.EnrichmentTable, str(table.id))
     if _base_changed(payload, table.current_version_id):
-        raise _table_conflict(db, table)
+        raise _table_conflict(db, user, table)
     table.current_version_id = target.id
     db.commit()
     db.refresh(table)
@@ -2096,7 +2126,7 @@ def commit_policy_version(
 
     row = _lock(db, models.EnrichmentPolicy, str(row.id))
     if _base_changed(payload, row.current_version_id):
-        raise _policy_conflict(db, row)
+        raise _policy_conflict(db, user, row)
     last = (
         db.query(models.EnrichmentPolicyVersion.version_number)
         .filter(models.EnrichmentPolicyVersion.policy_id == row.id)
@@ -2118,7 +2148,7 @@ def commit_policy_version(
     except IntegrityError:
         # Outra publicação ficou com o mesmo número de versão no meio do caminho.
         db.rollback()
-        raise _policy_conflict(db, db.get(models.EnrichmentPolicy, policy_id)) from None
+        raise _policy_conflict(db, user, db.get(models.EnrichmentPolicy, policy_id)) from None
     db.refresh(version)
     synced, not_synced = _sync_template_after_change(db, row, user)
     return PolicyVersionRead(
@@ -2126,7 +2156,7 @@ def commit_policy_version(
         version_number=int(version.version_number),
         commit_message=str(version.commit_message),
         author_user_id=version.author_user_id,
-        author=_author_names(db, [version.author_user_id]).get(version.author_user_id),
+        author=_author_names(db, [version.author_user_id], user).get(version.author_user_id),
         created_at=health.utc_iso(version.created_at),
         is_current=True,
         summary=describe_policy(compiled),
@@ -2135,10 +2165,13 @@ def commit_policy_version(
     )
 
 
-def _policy_conflict(db: Session, policy: models.EnrichmentPolicy) -> ApiError:
+def _policy_conflict(
+    db: Session, user: models.AppUser, policy: models.EnrichmentPolicy
+) -> ApiError:
     versions = models.EnrichmentPolicyVersion
     return _conflict(
         db,
+        user,
         code="enrichment.stale_base",
         versions=versions,
         owner_filter=versions.policy_id == policy.id,
@@ -2206,7 +2239,7 @@ def list_policy_versions(
         .limit(limit)
         .all()
     )
-    authors = _author_names(db, [v.author_user_id for v in versions])
+    authors = _author_names(db, [v.author_user_id for v in versions], user)
     return [
         PolicyVersionRead(
             id=str(v.id),
@@ -2312,7 +2345,7 @@ def rollback_policy(
         raise _version_not_found()
     row = _lock(db, models.EnrichmentPolicy, str(row.id))
     if _base_changed(payload, row.current_version_id):
-        raise _policy_conflict(db, row)
+        raise _policy_conflict(db, user, row)
     row.current_version_id = target.id
     db.commit()
     # Rollback do MODELO sincronizado volta as filhas junto: a versão antiga
@@ -2620,7 +2653,7 @@ class RuleMetrics(BaseModel):
     degraded: float = 0.0
     error: float = 0.0
     table: Optional[str] = None
-    #: "hit" | "no_hit" | "no_answer" | "not_applicable" | "idle".
+    #: "hit" | "no_hit" | "mostly_no_answer" | "no_answer" | "not_applicable" | "idle".
     state: str = "idle"
     #: Causa VERIFICADA de não acertar. Nunca traz valor consultado: a amostra
     #: de uma chave é dado do cliente.
@@ -2771,6 +2804,9 @@ async def enrichment_metrics(
 
 
 def _rule_state(row: RuleMetrics) -> str:
+    answered = row.hit + row.miss
+    if answered and row.degraded + row.error > answered:
+        return "mostly_no_answer"
     if row.hit:
         return "hit"
     if row.miss:
@@ -2861,10 +2897,28 @@ def _reason_text(reason: Optional[str]) -> str:
     return _tr(*_REASON_TEXTS.get(str(reason or ""), _REASON_UNKNOWN))
 
 
-def _why(state: health.LookupState) -> str:
+def _private_sources(
+    db: Session, org_id: int, names: Iterable[Optional[str]], user: models.AppUser
+) -> Set[str]:
+    """Fontes citadas que são de uma organização que quem pede não administra.
+
+    Da fonte herdada saem o nome e o resultado. A resposta crua do provedor traz o
+    endereço dela, que é da matriz. Nome que não se resolve mais conta como alheio.
+    """
+    wanted = {str(n) for n in names if n}
+    visible = tenant.accessible_org_ids(user, db)
+    if visible is None or not wanted:
+        return set()
+    found = inheritance.resolve_sources(db, org_id, wanted)
+    return {
+        n for n in wanted if n not in found or found[n].organization_id not in visible
+    }
+
+
+def _why(state: health.LookupState, *, private: bool = False) -> str:
     """Causa em linguagem de operador e, junto, o que o provedor disse."""
     text = _reason_text(state.last_reason).rstrip(".")
-    detail = (state.last_detail or "")[:160].rstrip(". ")
+    detail = "" if private else (state.last_detail or "")[:160].rstrip(". ")
     return f"{text}: {detail}" if detail else text
 
 
@@ -2989,12 +3043,15 @@ async def enrichment_activity(
     # Uma entrada por vez: schema do ring pode evoluir, e uma linha antiga sem
     # campo obrigatório não pode derrubar a aba inteira. Mesma filosofia do
     # resto do módulo: observabilidade nunca derruba o que observa.
+    private = _private_sources(db, org_id, (e.get("source") for e in entries), user)
     parsed: List[ActivityEntry] = []
     for e in entries:
         if not isinstance(e, dict):
             continue
         try:
             entry = ActivityEntry(**e)
+            if entry.source in private:
+                entry.detail = None
             if not entry.ok:
                 entry.message = _reason_text(entry.reason)
             parsed.append(entry)
@@ -3162,6 +3219,14 @@ class ReadinessResponse(BaseModel):
     active_policy_id: Optional[str] = None
 
 
+_Text = Tuple[str, str, str]
+
+
+def _trn(count: int, one: _Text, many: _Text, **params: Any) -> str:
+    """:func:`_tr` com a forma do número: "1 regra", "4 regras"."""
+    return _tr(*(one if count == 1 else many), **params)
+
+
 def _grouped(value: int) -> str:
     """Milhar separado como se escreve no idioma da requisição."""
     text = f"{value:,}"
@@ -3262,11 +3327,11 @@ def enrichment_readiness(
                 status="blocked",
                 title=_tr("Política de enriquecimento", "Enrichment policy", "Política de enriquecimiento"),
                 detail=_tr(
-                    "{n} política(s) criada(s), nenhuma habilitada. Criar não "
+                    "Nenhuma política habilitada (criadas: {n}). Criar não "
                     "habilita: publicar uma versão e habilitar são passos distintos.",
-                    "{n} policy(ies) created, none enabled. Creating does not "
+                    "No policy enabled (created: {n}). Creating does not "
                     "enable: publishing a version and enabling are separate steps.",
-                    "{n} política(s) creada(s), ninguna habilitada. Crear no "
+                    "Ninguna política habilitada (creadas: {n}). Crear no "
                     "habilita: publicar una versión y habilitar son pasos distintos.",
                     n=len(policies),
                 ),
@@ -3302,13 +3367,24 @@ def enrichment_readiness(
             # Só a mais antiga vale. É a regra menos óbvia da feature e a causa
             # clássica do "editei e não mudou nada".
             outras = ", ".join(p.name for p in enabled_policies[1:])
-            extra = _tr(
-                " Atenção: {outras} também está(ão) habilitada(s) e NÃO é(são) "
-                "aplicada(s). Vale uma por organização, a mais antiga.",
-                " Note: {outras} is/are also enabled and is/are NOT applied. One "
-                "policy per organization applies, the oldest one.",
-                " Atención: {outras} también está(n) habilitada(s) y NO se "
-                "aplica(n). Vale una por organización, la más antigua.",
+            extra = _trn(
+                len(enabled_policies) - 1,
+                (
+                    " Atenção: {outras} também está habilitada e NÃO é aplicada. "
+                    "Vale uma por organização, a mais antiga.",
+                    " Note: {outras} is also enabled and is NOT applied. One "
+                    "policy per organization applies, the oldest one.",
+                    " Atención: {outras} también está habilitada y NO se aplica. "
+                    "Vale una por organización, la más antigua.",
+                ),
+                (
+                    " Atenção: {outras} também estão habilitadas e NÃO são "
+                    "aplicadas. Vale uma por organização, a mais antiga.",
+                    " Note: {outras} are also enabled and are NOT applied. One "
+                    "policy per organization applies, the oldest one.",
+                    " Atención: {outras} también están habilitadas y NO se "
+                    "aplican. Vale una por organización, la más antigua.",
+                ),
                 outras=outras,
             )
         steps.append(
@@ -3316,9 +3392,11 @@ def enrichment_readiness(
                 key="policy",
                 status="warning" if extra else "ok",
                 title=_tr("Política em vigor", "Policy in effect", "Política vigente"),
-                detail=_tr(
-                    "{name} · {n} regra(s).", "{name} · {n} rule(s).",
-                    "{name} · {n} regla(s).", name=active_name, n=len(active_rules),
+                detail=_trn(
+                    len(active_rules),
+                    ("{name} · 1 regra.", "{name} · 1 rule.", "{name} · 1 regla."),
+                    ("{name} · {n} regras.", "{name} · {n} rules.", "{name} · {n} reglas."),
+                    name=active_name, n=len(active_rules),
                 )
                 + extra,
                 action=ReadinessAction(label=_tr("Abrir editor", "Open editor", "Abrir editor"), route=editor_route),
@@ -3361,15 +3439,15 @@ def enrichment_readiness(
                 status="blocked",
                 title=_tr("Cache dedicado (Redis)", "Dedicated cache (Redis)", "Caché dedicada (Redis)"),
                 detail=_tr(
-                    "Não configurado, e esta organização usa {names}, que "
-                    "consulta(m) por lote e não roda(m) sem ele. É ajuste de "
+                    "Não configurado, e esta organização usa consulta por lote "
+                    "({names}), que não roda sem ele. É ajuste de administrador "
+                    "global.",
+                    "Not configured, and this organization uses batch lookups "
+                    "({names}), which do not run without it. This is a global "
+                    "administrator setting.",
+                    "No configurado, y esta organización usa consultas por lote "
+                    "({names}), que no funcionan sin él. Es un ajuste de "
                     "administrador global.",
-                    "Not configured, and this organization uses {names}, which "
-                    "look up in batches and do not run without it. This is a "
-                    "global administrator setting.",
-                    "No configurado, y esta organización usa {names}, que "
-                    "consulta(n) por lote y no funciona(n) sin él. Es un ajuste "
-                    "de administrador global.",
                     names=", ".join(remote_names),
                 ),
                 blocking=True,
@@ -3449,15 +3527,13 @@ def enrichment_readiness(
     ]
     # Consulta respondida agora há pouco prova mais do que um teste manual.
     attempts = health.read_attempts(org_id) if active_rules else []
-    lookups = health.lookup_states(
-        attempts or [],
-        active_rules,
-        repaired_at={
-            name: health.timestamp_of(source.last_test_at)
-            for name, source in by_name.items()
-            if source.last_test_ok
-        },
-    )
+    repaired_at = {
+        name: health.timestamp_of(source.last_test_at)
+        for name, source in by_name.items()
+        if source.last_test_ok
+    }
+    lookups = health.lookup_states(attempts or [], active_rules, repaired_at=repaired_at)
+    private = _private_sources(db, org_id, cited, user)
     nunca_testada = sorted(
         n
         for n in cited
@@ -3480,11 +3556,11 @@ def enrichment_readiness(
                 title=_tr("Fontes configuradas", "Configured sources", "Fuentes configuradas"),
                 detail=_tr(
                     "Nenhuma regra desta organização cita fonte com credencial. "
-                    "{n} fonte(s) cadastrada(s).",
+                    "Fontes cadastradas: {n}.",
                     "No rule in this organization references a source with "
-                    "credentials. {n} source(s) registered.",
+                    "credentials. Registered sources: {n}.",
                     "Ninguna regla de esta organización cita una fuente con "
-                    "credencial. {n} fuente(s) registrada(s).",
+                    "credencial. Fuentes registradas: {n}.",
                     n=source_count,
                 ),
             )
@@ -3492,18 +3568,30 @@ def enrichment_readiness(
     elif regras_sem_fonte or faltando or sem_credencial or desabilitada or outro_provedor:
         problemas = []
         if regras_sem_fonte:
-            problemas.append(_tr(
-                "regra(s) sem fonte escolhida: {n}",
-                "rule(s) with no source chosen: {n}",
-                "regla(s) sin fuente elegida: {n}",
+            problemas.append(_trn(
+                len(regras_sem_fonte),
+                ("regra sem fonte escolhida: {n}", "rule with no source chosen: {n}",
+                 "regla sin fuente elegida: {n}"),
+                ("regras sem fonte escolhida: {n}", "rules with no source chosen: {n}",
+                 "reglas sin fuente elegida: {n}"),
                 n=", ".join(regras_sem_fonte),
             ))
         if faltando:
-            problemas.append(_tr("não cadastrada(s): {n}", "not registered: {n}", "no registrada(s): {n}", n=", ".join(faltando)))
+            problemas.append(_trn(
+                len(faltando),
+                ("não cadastrada: {n}", "not registered: {n}", "no registrada: {n}"),
+                ("não cadastradas: {n}", "not registered: {n}", "no registradas: {n}"),
+                n=", ".join(faltando),
+            ))
         if sem_credencial:
             problemas.append(_tr("sem credencial: {n}", "no credential: {n}", "sin credencial: {n}", n=", ".join(sem_credencial)))
         if desabilitada:
-            problemas.append(_tr("desabilitada(s): {n}", "disabled: {n}", "deshabilitada(s): {n}", n=", ".join(desabilitada)))
+            problemas.append(_trn(
+                len(desabilitada),
+                ("desabilitada: {n}", "disabled: {n}", "deshabilitada: {n}"),
+                ("desabilitadas: {n}", "disabled: {n}", "deshabilitadas: {n}"),
+                n=", ".join(desabilitada),
+            ))
         if outro_provedor:
             problemas.append(_tr(
                 "de outro provedor que não o da regra: {n}",
@@ -3530,12 +3618,17 @@ def enrichment_readiness(
         if falhando:
             # A mensagem do provedor é o que permite agir sem abrir log.
             detalhes = "; ".join(
-                f"{n}: {(_stored_test(by_name[n].last_test_message)[1] or '').rstrip('. ')[:160]}"
+                f"{n}: {_last_test_text(by_name[n], private=n in private).rstrip('. ')[:160]}"
                 for n in falhando
             )
             problemas.append(_tr("último teste falhou ({d})", "last test failed ({d})", "la última prueba falló ({d})", d=detalhes))
         if nunca_testada:
-            problemas.append(_tr("nunca testada(s): {n}", "never tested: {n}", "nunca probada(s): {n}", n=", ".join(nunca_testada)))
+            problemas.append(_trn(
+                len(nunca_testada),
+                ("nunca testada: {n}", "never tested: {n}", "nunca probada: {n}"),
+                ("nunca testadas: {n}", "never tested: {n}", "nunca probadas: {n}"),
+                n=", ".join(nunca_testada),
+            ))
         steps.append(
             ReadinessStep(
                 key="sources",
@@ -3551,10 +3644,18 @@ def enrichment_readiness(
                 key="sources",
                 status="ok",
                 title=_tr("Fontes configuradas", "Configured sources", "Fuentes configuradas"),
-                detail=_tr(
-                    "{n} fonte(s) em uso, todas testadas com sucesso.",
-                    "{n} source(s) in use, all tested successfully.",
-                    "{n} fuente(s) en uso, todas probadas con éxito.",
+                detail=_trn(
+                    len(cited),
+                    (
+                        "1 fonte em uso, testada com sucesso.",
+                        "1 source in use, tested successfully.",
+                        "1 fuente en uso, probada con éxito.",
+                    ),
+                    (
+                        "{n} fontes em uso, todas testadas com sucesso.",
+                        "{n} sources in use, all tested successfully.",
+                        "{n} fuentes en uso, todas probadas con éxito.",
+                    ),
                     n=len(cited),
                 ),
             )
@@ -3590,12 +3691,12 @@ def enrichment_readiness(
                 status="not_applicable",
                 title=_tr("Tabelas do cliente", "Customer tables", "Tablas del cliente"),
                 detail=_tr(
-                    "Nenhuma regra desta organização usa tabela. {n} tabela(s) "
-                    "cadastrada(s).",
-                    "No rule in this organization uses a table. {n} table(s) "
-                    "registered.",
-                    "Ninguna regla de esta organización usa tabla. {n} tabla(s) "
-                    "registrada(s).",
+                    "Nenhuma regra desta organização usa tabela. Tabelas "
+                    "cadastradas: {n}.",
+                    "No rule in this organization uses a table. Registered "
+                    "tables: {n}.",
+                    "Ninguna regla de esta organización usa tabla. Tablas "
+                    "registradas: {n}.",
                     n=len(tables),
                 ),
             )
@@ -3603,14 +3704,21 @@ def enrichment_readiness(
     elif tbl_faltando or tbl_sem_versao or regras_sem_tabela:
         problemas = []
         if regras_sem_tabela:
-            problemas.append(_tr(
-                "regra(s) sem tabela escolhida: {n}",
-                "rule(s) with no table chosen: {n}",
-                "regla(s) sin tabla elegida: {n}",
+            problemas.append(_trn(
+                len(regras_sem_tabela),
+                ("regra sem tabela escolhida: {n}", "rule with no table chosen: {n}",
+                 "regla sin tabla elegida: {n}"),
+                ("regras sem tabela escolhida: {n}", "rules with no table chosen: {n}",
+                 "reglas sin tabla elegida: {n}"),
                 n=", ".join(regras_sem_tabela),
             ))
         if tbl_faltando:
-            problemas.append(_tr("não cadastrada(s): {n}", "not registered: {n}", "no registrada(s): {n}", n=", ".join(tbl_faltando)))
+            problemas.append(_trn(
+                len(tbl_faltando),
+                ("não cadastrada: {n}", "not registered: {n}", "no registrada: {n}"),
+                ("não cadastradas: {n}", "not registered: {n}", "no registradas: {n}"),
+                n=", ".join(tbl_faltando),
+            ))
         if tbl_sem_versao:
             problemas.append(_tr("sem versão publicada: {n}", "no published version: {n}", "sin versión publicada: {n}", n=", ".join(tbl_sem_versao)))
         steps.append(
@@ -3636,10 +3744,18 @@ def enrichment_readiness(
                 key="tables",
                 status="ok",
                 title=_tr("Tabelas do cliente", "Customer tables", "Tablas del cliente"),
-                detail=_tr(
-                    "{n} tabela(s) em uso, todas com versão publicada.",
-                    "{n} table(s) in use, all with a published version.",
-                    "{n} tabla(s) en uso, todas con versión publicada.",
+                detail=_trn(
+                    total,
+                    (
+                        "1 tabela em uso, com versão publicada.",
+                        "1 table in use, with a published version.",
+                        "1 tabla en uso, con versión publicada.",
+                    ),
+                    (
+                        "{n} tabelas em uso, todas com versão publicada.",
+                        "{n} tables in use, all with a published version.",
+                        "{n} tablas en uso, todas con versión publicada.",
+                    ),
                     n=total,
                 ),
             )
@@ -3650,7 +3766,9 @@ def enrichment_readiness(
     # Os passos acima dizem que está CONFIGURADO. Este diz se está respondendo:
     # uma credencial revogada passa em todos eles e falha em 100% das consultas.
     if active_rules:
-        steps.append(_lookups_step(org_id, active_rules, by_name, attempts, lookups))
+        steps.append(
+            _lookups_step(org_id, active_rules, repaired_at, attempts, lookups, private)
+        )
 
     return ReadinessResponse(
         organization_id=org_id,
@@ -3662,27 +3780,51 @@ def enrichment_readiness(
     )
 
 
+def _mute(row: Mapping[str, float]) -> bool:
+    return health.unanswered_of(row) > 0 and not health.answered_of(row)
+
+
+def _mostly_mute(row: Mapping[str, float]) -> bool:
+    return health.unanswered_of(row) > health.answered_of(row)
+
+
 #: Janela dos contadores na prontidão. Uma hora: o padrão do painel de métricas.
 _LOOKUPS_MINUTES = 60
+#: Janela de "agora". Quinze minutos cobrem três ciclos da coleta mais lenta.
+_LOOKUPS_RECENT_MINUTES = 15
 
 
 def _lookups_step(
     org_id: int,
     rules: List[Dict[str, Any]],
-    sources: Dict[str, models.EnrichmentSource],
+    repaired_at: Mapping[str, float],
     attempts: Optional[List[Dict[str, Any]]],
     states: Dict[str, health.LookupState],
+    private: Set[str],
 ) -> ReadinessStep:
-    """As consultas recentes estão respondendo?"""
+    """As consultas recentes estão respondendo?
+
+    Julga pelo que aconteceu por último. Um acerto de meia hora atrás não vale
+    contra a credencial revogada agora, e um teste aprovado só encerra as falhas
+    que vieram antes dele.
+    """
     title = _tr("Consultas", "Lookups", "Consultas")
     action = ReadinessAction(
         label=_tr("Abrir execução", "Open execution", "Abrir ejecución"),
         route="/enrichment/execution",
     )
-    totals = health.read_rule_totals(
-        org_id, [meta["rule_id"] for meta in rules], _LOOKUPS_MINUTES
+    rule_ids = [meta["rule_id"] for meta in rules]
+    tested = {
+        meta["rule_id"]: repaired_at[meta["source"]]
+        for meta in rules
+        if repaired_at.get(meta.get("source") or "")
+    }
+    totals = health.read_rule_totals(org_id, rule_ids, _LOOKUPS_MINUTES)
+    hour = health.read_rule_totals(org_id, rule_ids, _LOOKUPS_MINUTES, since=tested)
+    recent = health.read_rule_totals(
+        org_id, rule_ids, _LOOKUPS_RECENT_MINUTES, since=tested
     )
-    if attempts is None or totals is None:
+    if attempts is None or totals is None or hour is None or recent is None:
         return ReadinessStep(
             key="lookups",
             status="unknown",
@@ -3695,31 +3837,33 @@ def _lookups_step(
             action=action,
         )
 
-    repaired = {name for name, source in sources.items() if source.last_test_ok}
-    failing = {name: st for name, st in states.items() if st.all_failing}
-    answered = {
-        meta["rule_id"]: totals[meta["rule_id"]]["hit"] + totals[meta["rule_id"]]["miss"]
-        for meta in rules
-    }
-    silent = sorted(
-        meta["rule_id"]
-        for meta in rules
-        if not answered[meta["rule_id"]]
-        and sum(totals[meta["rule_id"]][outcome] for outcome in health.UNANSWERED) > 0
-        # A causa já aparece pela fonte; repetir a regra só alonga a frase. E uma
-        # fonte consertada agora há pouco ainda tem os contadores de antes.
-        and str(meta.get("source") or meta["rule_id"]) not in failing
-        and str(meta.get("source") or "") not in repaired
-    )
-    if failing or silent:
+    failing = {name: st for name, st in states.items() if st.failing}
+    silent: List[str] = []
+    mostly: List[str] = []
+    unproven: List[str] = []
+    for meta in rules:
+        rule_id = meta["rule_id"]
+        if str(meta.get("source") or rule_id) in failing:
+            continue  # a causa já aparece pela fonte; repetir a regra só alonga a frase
+        if _mute(hour[rule_id]):
+            silent.append(rule_id)
+        elif _mostly_mute(recent[rule_id] if any(recent[rule_id].values()) else hour[rule_id]):
+            mostly.append(rule_id)
+        elif (
+            not health.answered_of(hour[rule_id])
+            and (_mute(totals[rule_id]) or _mostly_mute(totals[rule_id]))
+            and not states[str(meta.get("source") or rule_id)].answered
+        ):
+            unproven.append(rule_id)
+    if failing or silent or mostly:
         parts = [
             _tr(
                 "{name}: todas as últimas {n} consultas falharam. {why}",
                 "{name}: all of the last {n} lookups failed. {why}",
                 "{name}: todas las últimas {n} consultas fallaron. {why}",
                 name=name,
-                n=state.attempts,
-                why=_why(state),
+                n=state.streak,
+                why=_why(state, private=name in private),
             )
             for name, state in sorted(failing.items())
         ]
@@ -3728,14 +3872,37 @@ def _lookups_step(
                 "sem resposta nenhuma na última hora: {n}",
                 "no answer at all in the last hour: {n}",
                 "sin ninguna respuesta en la última hora: {n}",
-                n=", ".join(silent),
+                n=", ".join(sorted(silent)),
+            ))
+        if mostly:
+            parts.append(_tr(
+                "a maior parte das consultas recentes ficou sem resposta: {n}",
+                "most recent lookups got no answer: {n}",
+                "la mayor parte de las consultas recientes quedó sin respuesta: {n}",
+                n=", ".join(sorted(mostly)),
             ))
         return ReadinessStep(
             key="lookups", status="warning", title=title,
             detail="; ".join(parts) + ".", action=action,
         )
+    if unproven:
+        return ReadinessStep(
+            key="lookups",
+            status="no_data",
+            title=title,
+            detail=_tr(
+                "A fonte passou no teste depois das últimas falhas. Falta uma consulta "
+                "nova para confirmar: {n}.",
+                "The source passed the test after the latest failures. A new lookup is "
+                "still needed to confirm: {n}.",
+                "La fuente pasó la prueba después de los últimos fallos. Falta una "
+                "consulta nueva para confirmar: {n}.",
+                n=", ".join(sorted(unproven)),
+            ),
+            action=action,
+        )
 
-    total = int(sum(answered.values()))
+    total = int(sum(health.answered_of(row) for row in totals.values()))
     if not total and not any(st.answered for st in states.values()):
         loaded = any(st.attempts for st in states.values())
         return ReadinessStep(

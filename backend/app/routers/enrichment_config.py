@@ -23,12 +23,14 @@ que trava isso (``test_enrichment_config_never_returns_secret``).
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from typing import Any, Dict, List, Optional
 
 import redis.asyncio as redis_async
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..collectors.enrich.config_loader import (
@@ -293,7 +295,7 @@ def _to_read(
     geoip_dir, geoip_files = _geoip_state()
     return EnrichmentConfigRead(
         is_persisted=snapshot.is_persisted,
-        config_version=snapshot.config_version,
+        config_version=_edit_version(snapshot),
         enabled=snapshot.enabled,
         redis_host=snapshot.redis_host,
         redis_port=snapshot.redis_port,
@@ -410,8 +412,32 @@ def get_config(
 # ── PUT ─────────────────────────────────────────────────────────────────────
 
 
-def _config_conflict(db: Session, current: str) -> ApiError:
+def _edit_version(snapshot: Any) -> str:
+    """Versão que a tela confere ao salvar.
+
+    Sem linha no banco, cada processo cifra a senha do ambiente por conta própria e
+    a cifra nunca se repete: quem abre num processo e salva em outro veria uma
+    alteração que ninguém fez.
+    """
+    if snapshot.is_persisted or not snapshot.redis_secret_ref:
+        return snapshot.config_version
+    return dataclasses.replace(snapshot, redis_secret_ref="env").config_version
+
+
+def _locked_row(db: Session) -> Optional[models.EnrichmentConfig]:
+    """A linha travada até o commit: dois "Salvar" ao mesmo tempo passam um por vez."""
+    return (
+        db.query(models.EnrichmentConfig)
+        .filter_by(id=1)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
+
+
+def _config_conflict(db: Session) -> ApiError:
     """409: alguém salvou a configuração depois que esta tela abriu."""
+    current = _edit_version(load_from_db_session(db))
     row = db.query(models.EnrichmentConfig).filter_by(id=1).first()
     author = (
         db.get(models.AppUser, row.updated_by_user_id)
@@ -434,14 +460,27 @@ def _config_conflict(db: Session, current: str) -> ApiError:
     )
 
 
-def _require_password_for_new_host(saved: str, wanted: str) -> None:
-    """A senha guardada só vai para o host com que foi cadastrada.
+def _require_password_again(
+    *, host_before: str, host: str, tls_before: bool, tls: bool
+) -> None:
+    """A senha guardada só vai para o host com que foi cadastrada, e cifrada se
+    foi cadastrada com TLS.
 
     Trocar só a porta continua preservando a senha: é a mesma máquina, e quem
     edita a porta não deveria precisar conhecer o segredo.
     """
-    if not wanted or saved.strip().lower() == wanted.strip().lower():
+    if not host:
         return
+    if host_before.strip().lower() == host.strip().lower():
+        if tls or not tls_before:
+            return
+        raise _bad_request(
+            "enrichment.secret_required_without_tls",
+            "Sem TLS, a senha do Redis passa sem criptografia pela rede. Informe-a de novo para confirmar.",
+            "Without TLS, the Redis password travels unencrypted over the network. Enter it again to confirm.",
+            "Sin TLS, la contraseña del Redis viaja sin cifrar por la red. Introdúcela de nuevo para confirmar.",
+            field="redis_password",
+        )
     raise _bad_request(
         "enrichment.secret_required_for_new_address",
         "O endereço do Redis mudou. Informe a senha de novo para usá-la nele.",
@@ -461,12 +500,19 @@ async def update_config(
     tenant.require_global_scope(user)
     data = payload.model_dump(exclude_unset=True)
     base = data.pop("base_config_version", None)
-    if base is not None:
-        current = load_from_db_session(db).config_version
-        if base != current:
-            raise _config_conflict(db, current)
-    row = _get_or_create_row(db)
+    _locked_row(db)
+    if base is not None and base != _edit_version(load_from_db_session(db)):
+        raise _config_conflict(db)
+    try:
+        row = _get_or_create_row(db)
+    except IntegrityError:
+        # Outro processo criou a linha entre a leitura e a gravação.
+        db.rollback()
+        if base is not None:
+            raise _config_conflict(db) from None
+        row = _locked_row(db) or _get_or_create_row(db)
     host_before = (row.redis_host or "").strip()
+    tls_before = bool(row.redis_use_tls)
 
     password = data.pop("redis_password", None)
 
@@ -515,7 +561,12 @@ async def update_config(
         )
 
     if password is None and row.redis_secret_ref:
-        _require_password_for_new_host(host_before, host_final)
+        _require_password_again(
+            host_before=host_before,
+            host=host_final,
+            tls_before=tls_before,
+            tls=bool(row.redis_use_tls),
+        )
     if password is not None:
         if password == "":
             row.redis_secret_ref = None
@@ -592,7 +643,12 @@ async def test_redis(
         row = db.query(models.EnrichmentConfig).filter_by(id=1).first()
         ref = getattr(row, "redis_secret_ref", None)
         if ref:
-            _require_password_for_new_host(row.redis_host or "", host)
+            _require_password_again(
+                host_before=row.redis_host or "",
+                host=host,
+                tls_before=bool(row.redis_use_tls),
+                tls=bool(payload.redis_use_tls),
+            )
             try:
                 from ..core import secrets as secrets_mod
 

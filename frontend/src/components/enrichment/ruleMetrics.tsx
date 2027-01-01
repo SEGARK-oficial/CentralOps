@@ -12,6 +12,8 @@ import type {
 /** Um servidor anterior não manda `state`; a regra é a mesma do servidor. */
 export function ruleStateOf(m: EnrichmentRuleMetrics): EnrichmentRuleState {
   if (m.state) return m.state
+  const answered = m.hit + m.miss
+  if (answered > 0 && unansweredOf(m) > answered) return "mostly_no_answer"
   if (m.hit > 0) return "hit"
   if (m.miss > 0) return "no_hit"
   if (unansweredOf(m) > 0) return "no_answer"
@@ -26,6 +28,7 @@ export function unansweredOf(m: EnrichmentRuleMetrics): number {
 const STATE_VARIANT = {
   hit: "success",
   no_hit: "warning",
+  mostly_no_answer: "danger",
   no_answer: "danger",
   not_applicable: "default",
   idle: "default",

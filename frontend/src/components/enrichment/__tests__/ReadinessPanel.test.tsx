@@ -331,4 +331,21 @@ describe("ReadinessPanel", () => {
       "/enrichment/policies/p1?rule=d",
     )
   })
+
+  it("regra que acertou pouco e falhou muito não aparece como achando", async () => {
+    mockedApi.getEnrichmentMetrics.mockResolvedValue({
+      organization_id: 1,
+      range_minutes: 60,
+      policy_id: "p1",
+      policy_name: "p",
+      rules: [
+        { rule_id: "a", enricher: "virustotal", source: "vt", hit: 5, miss: 0, skipped: 0, degraded: 5000, error: 0 },
+      ],
+    })
+    mount()
+
+    const row = await screen.findByTestId("readiness-metric-a")
+    expect(row).toHaveTextContent(/quase sem resposta/i)
+    expect(row).not.toHaveTextContent(/achando/i)
+  })
 })

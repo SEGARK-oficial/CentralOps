@@ -7,7 +7,9 @@ falhavam; e Redis fora do ar virava "nenhuma falha".
 
 from __future__ import annotations
 
-from typing import Any
+import time
+from datetime import datetime, timedelta
+from typing import Any, Optional
 
 import pytest
 
@@ -37,15 +39,24 @@ def _readiness(api: Any, org: int, **headers: str) -> dict:
     return {**body, "by": {s["key"]: s for s in body["steps"]}}
 
 
-def _count(org: int, rule: str, outcome: str, value: float) -> None:
-    assert obs.record_counter("enrich", f"{org}:{rule}", outcome, value)
+def _count(org: int, rule: str, outcome: str, value: float, *, ago_min: int = 0) -> None:
+    when = time.time() - ago_min * 60
+    assert obs.record_counter("enrich", f"{org}:{rule}", outcome, value, now=when)
 
 
-def _tested_source(api: Any, org: int, *, ok: bool = True, message: str = "test:accepted|") -> str:
+def _tested_source(
+    api: Any,
+    org: int,
+    *,
+    ok: bool = True,
+    message: str = "test:accepted|",
+    at: Optional[datetime] = None,
+) -> str:
     source_id = api.source(org, "vt")["id"]
     with api.Session() as db:
         row = db.get(models.EnrichmentSource, source_id)
         row.last_test_ok = ok
+        row.last_test_at = at
         row.last_test_message = message
         db.commit()
     return source_id
@@ -146,10 +157,93 @@ def test_uma_consulta_que_passou_apaga_o_alarme(api, monkeypatch) -> None:
     assert _readiness(api, org)["state"] == "ready"
 
 
+def test_credencial_revogada_agora_tira_o_verde(api, monkeypatch) -> None:
+    """Os acertos de antes ainda estão na janela, e não provam nada sobre agora."""
+    signals(monkeypatch)
+    _cache_l2(api)
+    org = api.org("ClienteA")
+    _tested_source(api, org, at=datetime.utcnow() - timedelta(days=30))
+    api.policy(org, [source_rule()])
+    activity.record(org, "remote_batch", ok=True, rule_id="rep", source="vt", keys=5)
+    _count(org, "rep", "hit", 500, ago_min=40)
+    assert _readiness(api, org)["state"] == "ready"
+
+    for _ in range(3):
+        activity.record(
+            org, "remote_batch", ok=False, rule_id="rep", source="vt",
+            reason="auth", detail="invalid api key",
+        )
+    body = _readiness(api, org)
+    assert body["state"] == "attention"
+    assert "invalid api key" in body["by"]["lookups"]["detail"]
+
+
+@pytest.mark.parametrize("ago_min", [0, 40])
+def test_maioria_sem_resposta_tira_o_verde(api, monkeypatch, ago_min) -> None:
+    """Sem tentativa registrada, os contadores bastam. Inclusive quando o tráfego
+    parou: a última coisa que se viu foi falha."""
+    signals(monkeypatch)
+    _cache_l2(api)
+    org = api.org("ClienteA")
+    _tested_source(api, org, at=datetime.utcnow() - timedelta(days=30))
+    api.policy(org, [source_rule()])
+    _count(org, "rep", "hit", 5, ago_min=ago_min)
+    _count(org, "rep", "degraded", 5000, ago_min=ago_min)
+
+    step = _readiness(api, org)["by"]["lookups"]
+    assert step["status"] == "warning" and "rep" in step["detail"]
+    assert _rule_metrics(api, org)["rep"]["state"] == "mostly_no_answer"
+
+
+def test_regra_muda_nao_se_esconde_atras_de_outra_que_responde(api, monkeypatch) -> None:
+    """Um teste aprovado no mês passado não responde pela falha de hoje."""
+    signals(monkeypatch)
+    _cache_l2(api)
+    org = api.org("ClienteA")
+    _tested_source(api, org, at=datetime.utcnow() - timedelta(days=30))
+    api.table(org, "ativos", {"alice": {"dono": "ti"}})
+    api.policy(org, [table_rule(), source_rule()])
+    _count(org, "dono", "hit", 10)
+    _count(org, "rep", "degraded", 9999)
+
+    step = _readiness(api, org)["by"]["lookups"]
+    assert step["status"] == "warning"
+    assert "rep" in step["detail"] and "dono" not in step["detail"]
+
+
+def test_teste_aprovado_nao_basta_para_voltar_ao_verde(api, monkeypatch) -> None:
+    """O teste usa um IP fixo: não prova que a falha das consultas reais acabou."""
+    signals(monkeypatch)
+    _cache_l2(api)
+    org = api.org("ClienteA")
+    _tested_source(api, org, at=datetime.utcnow() - timedelta(minutes=10))
+    api.policy(org, [source_rule()])
+    _count(org, "rep", "hit", 5, ago_min=30)
+    _count(org, "rep", "degraded", 5000, ago_min=30)
+
+    step = _readiness(api, org)["by"]["lookups"]
+    assert step["status"] == "no_data" and "rep" in step["detail"]
+
+    _count(org, "rep", "miss", 3)
+    assert _readiness(api, org)["state"] == "ready"
+
+
+def test_testar_fonte_saudavel_nao_apaga_o_verde(api, monkeypatch) -> None:
+    signals(monkeypatch)
+    _cache_l2(api)
+    org = api.org("ClienteA")
+    _tested_source(api, org, at=datetime.utcnow())
+    api.policy(org, [source_rule()])
+    _count(org, "rep", "hit", 700, ago_min=5)
+    _count(org, "rep", "degraded", 2, ago_min=5)
+
+    body = _readiness(api, org)
+    assert body["state"] == "ready"
+    assert "700" in body["by"]["lookups"]["detail"]
+
+
 def test_teste_aprovado_depois_da_falha_encerra_o_alarme_antigo(api, monkeypatch) -> None:
     """Sem isto, quem troca a credencial e testa continua vendo o erro velho."""
-    from datetime import datetime, timedelta
-
     signals(monkeypatch)
     _cache_l2(api)
     org = api.org("ClienteA")
@@ -344,6 +438,55 @@ def test_fonte_herdada_da_matriz_nao_aparece_como_inexistente(api, monkeypatch) 
 
     step = _readiness(api, child)["by"]["sources"]
     assert step["status"] != "blocked", step["detail"]
+
+
+def test_filha_nao_le_a_resposta_crua_da_fonte_da_matriz(api, monkeypatch) -> None:
+    """O erro do provedor traz o endereço, que a listagem de fontes já esconde dela."""
+    from backend.app.core import edition
+
+    signals(monkeypatch)
+    _cache_l2(api)
+    monkeypatch.setattr(edition, "feature_enabled", lambda name: True)
+    parent = api.org("Matriz")
+    child = api.org("Filial", parent=parent)
+    source = api.source(parent, "vt", shared_organization_ids=[child])
+    crua = "ClientResponseError: 502, url='https://cti.matriz.example.com/graphql'"
+    with api.Session() as db:
+        row = db.get(models.EnrichmentSource, source["id"])
+        row.last_test_ok, row.last_test_at = False, datetime.utcnow()
+        row.last_test_message = f"test:failed|{crua}"
+        db.commit()
+    api.policy(child, [source_rule()])
+    for _ in range(3):
+        activity.record(
+            child, "remote_batch", ok=False, rule_id="rep", source="vt", reason="http", detail=crua
+        )
+    admin = api.admin_of(child, "admin-filial")
+
+    for path in ("/readiness", "/activity"):
+        params = {"organization_id": child}
+        seen, full = admin.get(path, params=params), api.get(path, params=params)
+        assert seen.status_code == 200, seen.text
+        assert "cti.matriz" not in seen.text, path
+        assert "cti.matriz" in full.text, f"{path}: quem administra a matriz continua vendo"
+    step = _readiness(admin, child)["by"]
+    assert "vt" in step["sources"]["detail"] and "vt" in step["lookups"]["detail"]
+    (entry, *_) = admin.get("/activity", params={"organization_id": child}).json()["entries"]
+    assert entry["message"], "o motivo em linguagem de operador continua"
+
+
+@pytest.mark.parametrize("n,texto", [(1, "1 regra."), (2, "2 regras.")])
+def test_contagem_concorda_com_o_numero(api, monkeypatch, n, texto) -> None:
+    signals(monkeypatch)
+    org = api.org("ClienteA")
+    api.table(org, "ativos", {"alice": {"dono": "ti"}})
+    api.policy(org, [
+        table_rule(f"r{i}", outputs=[{"from": "dono", "target": f"_centralops.enrichment.r{i}"}])
+        for i in range(n)
+    ])
+    r = api.get("/readiness", params={"organization_id": org}, headers={"Accept-Language": "pt"})
+    detalhes = " ".join(s["detail"] for s in r.json()["steps"])
+    assert texto in detalhes and "(s)" not in detalhes
 
 
 def test_atalho_do_passo_abre_a_politica_em_vigor(api, monkeypatch) -> None:

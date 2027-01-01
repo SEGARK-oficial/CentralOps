@@ -30,6 +30,10 @@ _PENDING_REASON = "loading"
 #: já expirou, e uma tentativa de ontem não descreve o estado de agora.
 RECENT_WINDOW_S = 3 * 3600
 
+#: Falhas seguidas que bastam para dizer "parou", mesmo com acerto mais antigo na
+#: janela: a credencial revogada agora há pouco ainda tem o sucesso de antes.
+FAILURE_STREAK = 3
+
 
 def utc_iso(value: Any) -> Optional[str]:
     """Data com fuso. As colunas são UTC sem fuso, e sem o sufixo o navegador
@@ -65,25 +69,47 @@ def read_attempts(org_id: int, limit: int = 200) -> Optional[List[Dict[str, Any]
 
 
 def read_rule_totals(
-    org_id: int, rule_ids: Iterable[str], minutes: int
+    org_id: int,
+    rule_ids: Iterable[str],
+    minutes: int,
+    *,
+    since: Optional[Mapping[str, float]] = None,
 ) -> Optional[Dict[str, Dict[str, float]]]:
-    """``{regra: {desfecho: total}}``; ``None`` se não deu para ler."""
+    """``{regra: {desfecho: total}}``; ``None`` se não deu para ler.
+
+    ``since`` encurta a janela da regra para os minutos INTEIROS depois do instante
+    dado. O contador é por minuto: o minuto do próprio instante mistura o antes e o
+    depois, e fica de fora.
+    """
     from ..collectors import observability_store as obs
 
-    totals = {
-        rule_id: {
+    now = time.time()
+    totals: Dict[str, Dict[str, float]] = {}
+    for rule_id in rule_ids:
+        window = minutes
+        if since and since.get(rule_id):
+            window = min(minutes, int(now // 60) - int(since[rule_id] // 60))
+        totals[rule_id] = {
             outcome: float(
                 obs.read_window_total(
-                    "enrich", f"{org_id}:{rule_id}", outcome, minutes=minutes
+                    "enrich", f"{org_id}:{rule_id}", outcome, minutes=window, now=now
                 )
             )
+            if window > 0
+            else 0.0
             for outcome in OUTCOMES
         }
-        for rule_id in rule_ids
-    }
     if not any(v for row in totals.values() for v in row.values()) and not store_available():
         return None
     return totals
+
+
+def unanswered_of(row: Mapping[str, float]) -> float:
+    return sum(row[outcome] for outcome in UNANSWERED)
+
+
+def answered_of(row: Mapping[str, float]) -> float:
+    return row["hit"] + row["miss"]
 
 
 @dataclass(frozen=True)
@@ -92,6 +118,8 @@ class LookupState:
 
     attempts: int = 0
     failures: int = 0
+    #: Falhas seguidas, contadas a partir da mais recente.
+    streak: int = 0
     #: Consultas externas que o provedor respondeu. Carga de tabela não entra:
     #: ela prova que a base abre, não que algum evento foi consultado.
     answered: int = 0
@@ -100,8 +128,10 @@ class LookupState:
     last_ts: Optional[float] = None
 
     @property
-    def all_failing(self) -> bool:
-        return self.attempts > 0 and self.failures == self.attempts
+    def failing(self) -> bool:
+        return self.streak > 0 and (
+            self.streak >= FAILURE_STREAK or self.streak == self.attempts
+        )
 
 
 def lookup_states(
@@ -137,6 +167,7 @@ def lookup_states(
         out[key] = LookupState(
             attempts=len(rows),
             failures=len(failed),
+            streak=next((i for i, r in enumerate(rows) if r.get("ok")), len(rows)),
             answered=sum(1 for r in rows if r.get("ok") and r.get("kind") == "remote_batch"),
             last_reason=last.get("reason"),
             last_detail=last.get("detail"),

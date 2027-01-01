@@ -107,7 +107,13 @@ export async function getEnrichmentPolicyVersion(policyId: string, versionId: st
 
 /** Leitura por regra: achou, procurou e não achou, sem resposta, a chave não
     vale para a fonte, não disparou. */
-export type EnrichmentRuleState = "hit" | "no_hit" | "no_answer" | "not_applicable" | "idle"
+export type EnrichmentRuleState =
+  | "hit"
+  | "no_hit"
+  | "mostly_no_answer"
+  | "no_answer"
+  | "not_applicable"
+  | "idle"
 
 export interface EnrichmentRuleMetrics {
   rule_id: string

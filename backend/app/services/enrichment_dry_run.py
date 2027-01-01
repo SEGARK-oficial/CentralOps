@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -37,6 +38,11 @@ logger = logging.getLogger(__name__)
 
 #: Teto da carga de uma tabela no teste. Uma base presa não pode prender a tela.
 _LOAD_TIMEOUT_S = 15.0
+
+#: A carga lê do banco ou do disco numa thread, e o fim de um laço asyncio espera
+#: as threads dele. Com o laço aqui dentro, quem espera é esta fila, e a tela sai no
+#: prazo. Duas vagas: cada carga pode pôr uma tabela inteira na memória da API.
+_LOADERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="enrich-dry-run")
 
 HIT, MISS, NOT_APPLICABLE, NOT_TESTED, ERROR = (
     "hit", "miss", "not_applicable", "not_tested", "error",
@@ -94,13 +100,13 @@ def _load_local(
     ctx = EnrichContext(
         organization_id=int(org_id), config=config, secret_ref=None, table=rule.table
     )
+    loading = _LOADERS.submit(lambda: asyncio.run(reg.factory(config).load(ctx)))
     try:
-        table = asyncio.run(
-            asyncio.wait_for(reg.factory(config).load(ctx), timeout=_LOAD_TIMEOUT_S)
-        )
+        table = loading.result(timeout=_LOAD_TIMEOUT_S)
     except FileNotFoundError:
         return None, "local_base_missing"
     except Exception:  # noqa: BLE001 — o motivo vai para a tela, o detalhe para o log
+        loading.cancel()  # ainda na fila: ninguém mais espera por ela
         logger.info(
             "enrichment: teste a seco não carregou a base da regra %s", rule.rule_id,
             exc_info=True,

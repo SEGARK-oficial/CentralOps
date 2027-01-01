@@ -178,7 +178,7 @@ export const ReadinessPanel: React.FC<Props> = ({
   const m = metrics.currentData
   const metricsUnread = metrics.error != null || m?.available === false
   const rules = m?.rules ?? []
-  const withContext = rules.filter((x) => ruleStateOf(x) === "hit").length
+  const withContext = rules.filter((x) => x.hit > 0).length
   const a = activity.currentData
   const activityUnread = activity.error != null || a?.available === false
   const failures = a?.entries ?? []

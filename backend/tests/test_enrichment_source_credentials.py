@@ -118,6 +118,28 @@ def test_senha_do_redis_dedicado_nao_acompanha_host_novo(api) -> None:
     assert api.client.put(url, json=both).status_code == 200
 
 
+def test_senha_do_redis_dedicado_nao_passa_a_trafegar_sem_tls(api) -> None:
+    url = "/api/collectors/enrichment/config"
+    first = {
+        "redis_host": "cache.example.com", "redis_use_tls": True, "redis_password": "senha-de-teste"
+    }
+    assert api.client.put(url, json=first).status_code == 200
+
+    for r in (
+        api.client.put(url, json={"redis_use_tls": False}),
+        api.client.post(
+            f"{url}/test-redis", json={"redis_host": "cache.example.com", "redis_use_tls": False}
+        ),
+    ):
+        error = _error(r)
+        assert error["code"] == "enrichment.secret_required_without_tls"
+        assert error["details"]["field"] == "redis_password"
+    assert api.client.get(url).json()["redis_use_tls"] is True
+    assert api.client.put(url, json={"redis_port": 6380}).status_code == 200
+    both = {"redis_use_tls": False, "redis_password": "senha-de-teste"}
+    assert api.client.put(url, json=both).status_code == 200
+
+
 # ── fonte compartilhada ──
 
 

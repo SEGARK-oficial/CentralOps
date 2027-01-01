@@ -155,6 +155,70 @@ def test_configuracao_recusa_versao_antiga(api) -> None:
     assert api.client.put(CONFIG, json={"l1_max_entries": 40000}).status_code == 200
 
 
+def test_versao_da_configuracao_nao_muda_sozinha(api, monkeypatch) -> None:
+    """Sem linha no banco, cada processo cifra a senha do ambiente de um jeito. Com a
+    cifra na conta, o primeiro "Salvar" acusava uma alteração que ninguém fez."""
+    from backend.app.collectors.enrich import config_loader
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(
+        settings, "ENRICH_REDIS_URL", "redis://:senha-de-teste@cache.example.com:6379/0", raising=False
+    )
+    lidas = set()
+    for _ in range(3):
+        config_loader.reset_process_memo()
+        config_loader._env_secret_memo.clear()  # outro processo cifra de novo
+        lidas.add(api.client.get(CONFIG).json()["config_version"])
+    assert len(lidas) == 1
+
+    config_loader.reset_process_memo()
+    config_loader._env_secret_memo.clear()
+    r = api.client.put(CONFIG, json={"l1_max_entries": 30000, "base_config_version": lidas.pop()})
+    assert r.status_code == 200, r.text
+
+
+def test_configuracao_criada_por_outro_processo_vira_conflito(api, monkeypatch) -> None:
+    """As duas telas abriram antes de existir a linha. A segunda não pode dar 500."""
+    from sqlalchemy.exc import IntegrityError
+
+    from backend.app.routers import enrichment_config as router
+
+    base = api.client.get(CONFIG).json()["config_version"]
+    original, chamadas = router._get_or_create_row, []
+
+    def _perde_a_corrida(db: Any) -> Any:
+        chamadas.append(1)
+        if len(chamadas) > 1:
+            return original(db)
+        with api.Session() as other:
+            original(other).l1_max_entries = 30000
+            other.commit()
+        raise IntegrityError("insert", {}, Exception("unique"))
+
+    monkeypatch.setattr(router, "_get_or_create_row", _perde_a_corrida)
+    _conflict(api.client.put(CONFIG, json={"l1_max_entries": 40000, "base_config_version": base}))
+    assert api.client.get(CONFIG).json()["l1_max_entries"] == 30000
+
+
+def test_filha_nao_le_o_nome_de_quem_publicou_pela_plataforma(api) -> None:
+    """O nome de usuário costuma ser um e-mail."""
+    org = api.org("ClienteA")
+    api.table(org, "ativos", {"alice": {"dono": "ti"}})
+    policy_id = api.policy(org, [table_rule("v1")])
+    admin = api.admin_of(org, "ana")
+    assert admin.publish(policy_id, [table_rule("v2")]).status_code in (200, 201)
+
+    def _autores(quem: Any) -> list:
+        rows = quem.get(f"/policies/{policy_id}/versions").json()
+        rows = rows if isinstance(rows, list) else rows["versions"]
+        return [r["author"] for r in sorted(rows, key=lambda r: r["version_number"])]
+
+    assert _autores(api) == ["admin", "ana"]
+    fora, propria = _autores(admin)
+    assert propria == "ana"
+    assert fora and "administrador" in fora and fora != "admin"
+
+
 def test_mcp_repassa_a_base_so_quando_informada() -> None:
     import asyncio
 
