@@ -64,7 +64,11 @@
         "on": "activo",
         "off": "inactivo",
         "enable": "Activar",
-        "disable": "Desactivar"
+        "disable": "Desactivar",
+        "disableTitle": "¿Apagar el enriquecimiento en todas las organizaciones?",
+        "disableBody": "No se ejecuta ninguna política, de ninguna organización, ni siquiera las habilitadas. Los eventos siguen al destino sin contexto hasta que alguien lo vuelva a encender. Políticas, tablas y fuentes siguen guardadas, y lo que estás editando en esta pantalla no se pierde.",
+        "enabledDone": "Enriquecimiento encendido. El resto del formulario no se guardó.",
+        "disabledDone": "Enriquecimiento apagado en todas las organizaciones. El resto del formulario no se guardó."
       },
       "cache": {
         "title": "Caché dedicada (Redis)",

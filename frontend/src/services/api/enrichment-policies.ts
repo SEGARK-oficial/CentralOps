@@ -14,6 +14,7 @@ export interface EnrichmentPolicyVersion {
   version_number: number
   commit_message: string
   author_user_id: number | null
+  author?: string | null
   created_at: string | null
   is_current: boolean
   summary: {
@@ -104,14 +105,26 @@ export async function getEnrichmentPolicyVersion(policyId: string, versionId: st
   )
 }
 
+/** Leitura por regra: achou, procurou e não achou, sem resposta, a chave não
+    vale para a fonte, não disparou. */
+export type EnrichmentRuleState = "hit" | "no_hit" | "no_answer" | "not_applicable" | "idle"
+
 export interface EnrichmentRuleMetrics {
   rule_id: string
   enricher?: string | null
   source?: string | null
+  table?: string | null
   hit: number
   miss: number
+  /** A chave não se aplica à fonte (IP interno numa lista pública). Não é falha. */
   skipped: number
+  /** Devia ter respondido e não respondeu. Ausente em servidor anterior. */
+  degraded?: number
   error: number
+  state?: EnrichmentRuleState | null
+  /** Causa verificável de a regra não achar nada, no idioma da requisição. */
+  diagnosis?: string | null
+  diagnosis_code?: string | null
 }
 
 export interface EnrichmentActivityEntry {
@@ -122,6 +135,9 @@ export interface EnrichmentActivityEntry {
   enricher?: string | null
   source?: string | null
   reason?: string | null
+  /** O motivo em linguagem de operador, no idioma da requisição. */
+  message?: string | null
+  /** O que o provedor disse, sem tradução. */
   detail?: string | null
   keys?: number | null
   entries?: number | null
@@ -139,6 +155,9 @@ export async function getEnrichmentMetrics(params: {
   return apiRequest<{
     organization_id: number
     range_minutes: number
+    /** `false` = os contadores não puderam ser lidos; zeros não valem. */
+    available?: boolean
+    policy_id?: string | null
     /** Política efetivamente aplicada. `null` = nenhuma habilitada com versão. */
     policy_name?: string | null
     rules: EnrichmentRuleMetrics[]
@@ -157,14 +176,23 @@ export async function getEnrichmentActivity(params: {
   if (params.limit != null) qs.set("limit", String(params.limit))
   if (params.kind) qs.set("kind", params.kind)
   if (params.only_failures) qs.set("only_failures", "true")
-  return apiRequest<{ organization_id: number; entries: EnrichmentActivityEntry[] }>(
+  return apiRequest<{
+    organization_id: number
+    available?: boolean
+    entries: EnrichmentActivityEntry[]
+  }>(
     `/collectors/enrichment/activity?${qs.toString()}`,
   )
 }
 
 export async function commitEnrichmentPolicyVersion(
   policyId: string,
-  data: { rules: EnrichmentRule[]; commit_message: string },
+  data: {
+    rules: EnrichmentRule[]
+    commit_message: string
+    /** Versão sobre a qual se trabalhou; `null` = a política não tinha versão. */
+    base_version_id?: string | null
+  },
 ) {
   return apiRequest<EnrichmentPolicyVersion>(`/collectors/enrichment/policies/${encodeURIComponent(policyId)}/versions`, {
     method: "POST",
@@ -172,10 +200,18 @@ export async function commitEnrichmentPolicyVersion(
   })
 }
 
-export async function rollbackEnrichmentPolicy(policyId: string, versionId: string) {
+export async function rollbackEnrichmentPolicy(
+  policyId: string,
+  versionId: string,
+  /** Omitido = não confere se a versão vigente mudou. */
+  baseVersionId?: string | null,
+) {
   return apiRequest<EnrichmentPolicy>(`/collectors/enrichment/policies/${encodeURIComponent(policyId)}/rollback`, {
     method: "POST",
-    body: JSON.stringify({ version_id: versionId }),
+    body: JSON.stringify({
+      version_id: versionId,
+      ...(baseVersionId !== undefined ? { base_version_id: baseVersionId } : {}),
+    }),
   })
 }
 
@@ -192,6 +228,27 @@ export interface EnrichmentDryRunRequest {
   rules: EnrichmentRule[]
   sample: Record<string, unknown>
   tables?: Record<string, Record<string, unknown>>
+  /** Com um dos dois, o teste usa as tabelas publicadas da organização. */
+  policy_id?: string
+  organization_id?: number
+}
+
+export type EnrichmentDryRunStatus = "hit" | "miss" | "not_applicable" | "not_tested" | "error"
+
+export interface EnrichmentDryRunRule {
+  rule_id: string
+  rule_index: number
+  enricher: string
+  status: EnrichmentDryRunStatus
+  reason?: string | null
+  /** Motivo no idioma da requisição. */
+  message: string
+  table?: string | null
+  source?: string | null
+  key_path?: string | null
+  key?: string | null
+  written: Array<{ target: string; value?: unknown }>
+  missing_fields: string[]
 }
 
 export interface EnrichmentDryRunResponse {
@@ -203,6 +260,8 @@ export interface EnrichmentDryRunResponse {
   skipped: Record<string, number>
   errors: Record<string, number>
   bytes_added: number
+  rules?: EnrichmentDryRunRule[]
+  organization_id?: number | null
 }
 
 export async function dryRunEnrichment(data: EnrichmentDryRunRequest) {
@@ -210,5 +269,47 @@ export async function dryRunEnrichment(data: EnrichmentDryRunRequest) {
     method: "POST",
     body: JSON.stringify(data),
   })
+}
+
+export interface EnrichmentSampleSource {
+  vendor: string
+  event_type: string
+  sample_count: number
+}
+
+/** De onde dá para tirar um evento real da organização, com amostra primeiro. */
+export async function listEnrichmentSampleSources(params: { organization_id: number }) {
+  return apiRequest<{
+    organization_id: number
+    available: boolean
+    sources: EnrichmentSampleSource[]
+  }>(`/collectors/enrichment/sample-sources?organization_id=${params.organization_id}`)
+}
+
+/**
+ * Evento real já normalizado pelo mapeamento vigente, pronto para o teste.
+ *
+ * `event: null` vem com `reason`/`message` dizendo por que não deu: entregar a
+ * amostra crua faria toda regra parecer "campo ausente".
+ */
+export async function getEnrichmentSampleEvent(params: {
+  organization_id: number
+  vendor: string
+  event_type: string
+}) {
+  const qs = new URLSearchParams({
+    organization_id: String(params.organization_id),
+    vendor: params.vendor,
+    event_type: params.event_type,
+  })
+  return apiRequest<{
+    organization_id: number
+    vendor: string
+    event_type: string
+    event: Record<string, unknown> | null
+    mapping_version_number?: number | null
+    reason?: string | null
+    message?: string | null
+  }>(`/collectors/enrichment/sample-event?${qs.toString()}`)
 }
 

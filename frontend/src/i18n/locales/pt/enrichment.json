@@ -10,7 +10,11 @@
     "policies": "Políticas ({{count}})",
     "sources": "Fontes ({{count}})",
     "execution": "Execução",
-    "overview": "Visão geral"
+    "overview": "Visão geral",
+    "policiesPlain": "Políticas",
+    "sourcesPlain": "Fontes",
+    "tablesPlain": "Tabelas",
+    "catalogPlain": "Catálogo"
   },
   "mode": {
     "local": "por evento",
@@ -66,13 +70,32 @@
       "commitMessagePlaceholder": "ex.: inventário inicial",
       "publish": "Publicar versão",
       "published": "Versão publicada",
-      "publishedDetail": "{{entries}} entrada(s) publicada(s); {{invalid}} linha(s) inválida(s) descartada(s).",
       "history": "Histórico de versões",
       "empty": "Nenhuma versão publicada ainda.",
       "current": "vigente",
-      "invalidCount": "{{count}} inválida(s)",
-      "entriesShort": "{{count}} entradas",
-      "rollback": "Reverter para esta"
+      "rollback": "Reverter para esta",
+      "discardMessage": "O arquivo carregado e o que você digitou serão perdidos. Nada foi publicado.",
+      "currentUnread": "Não foi possível ler a versão vigente para comparar",
+      "publishedEntries_one": "A v{{version}} está valendo com {{count}} entrada.",
+      "publishedEntries_other": "A v{{version}} está valendo com {{count}} entradas.",
+      "publishedDiscarded_one": "{{count}} linha do arquivo ficou de fora.",
+      "publishedDiscarded_other": "{{count}} linhas do arquivo ficaram de fora.",
+      "discardTitle_one": "Publicar sem {{count}} linha?",
+      "discardTitle_other": "Publicar sem {{count}} linhas?",
+      "discardBody_one": "{{count}} linha do arquivo tem chave vazia, inválida ou repetida e não entra na tabela. As outras {{valid}} entram.",
+      "discardBody_other": "{{count}} linhas do arquivo têm chave vazia, inválida ou repetida e não entram na tabela. As outras {{valid}} entram.",
+      "blindTitle": "Publicar sem comparar?",
+      "blindBody": "A versão vigente não pôde ser lida, então não dá para dizer o que esta publicação remove. Publicar substitui a tabela inteira.",
+      "publishAnyway": "Publicar mesmo assim",
+      "rolledBack": "A v{{version}} voltou a valer.",
+      "rollbackTitle": "Voltar para a v{{version}}?",
+      "rollbackBody_one": "A tabela passa a ter a entrada da v{{version}} já no próximo ciclo de coleta, para todas as regras que a usam. Nenhuma versão é apagada.",
+      "rollbackBody_other": "A tabela passa a ter as {{count}} entradas da v{{version}} já no próximo ciclo de coleta, para todas as regras que a usam. Nenhuma versão é apagada.",
+      "rollbackConfirm": "Voltar para a v{{version}}",
+      "entriesShort_one": "{{count}} entrada",
+      "entriesShort_other": "{{count}} entradas",
+      "invalidCount_one": "{{count}} inválida",
+      "invalidCount_other": "{{count}} inválidas"
     },
     "csv": {
       "modeLabel": "Como enviar o conteúdo",
@@ -102,17 +125,23 @@
       "new": "nova",
       "updated": "alterada",
       "same": "inalterada",
-      "more": "… e mais {{count}} linha(s)",
       "needsRows": "Nenhuma linha válida para publicar. Escolha um arquivo e a coluna da chave.",
       "overLimitTitle": "Conteúdo acima do teto por tabela",
       "overLimitBody": "O servidor recusaria esta versão. Reduza as colunas de contexto ou divida a tabela.",
       "removalTitle": "Esta publicação remove entradas",
-      "removalBody": "{{count}} chave(s) some(m), entre elas {{sample}}. Publicar substitui a versão inteira — confira se o arquivo é o certo.",
       "issue": {
         "invalid_key": "chave inválida",
         "empty_key": "chave vazia",
         "duplicate_key": "chave repetida"
-      }
+      },
+      "sizeOf": "{{size}} de {{max}}",
+      "preview": "Prévia das linhas",
+      "noProblems": "Nada muda e nenhuma linha falhou.",
+      "showMore": "Mostrar mais",
+      "more_one": "e mais {{count}} linha",
+      "more_other": "e mais {{count}} linhas",
+      "removalBody_one": "{{count}} chave some: {{sample}}. Publicar substitui a versão inteira, então confira se o arquivo é o certo.",
+      "removalBody_other": "{{count}} chaves somem, entre elas {{sample}}. Publicar substitui a versão inteira, então confira se o arquivo é o certo."
     },
     "table": {
       "name": "Tabela",
@@ -122,8 +151,19 @@
       "usedBy": "Quem usa",
       "unused": "nenhuma regra",
       "usedByRules_one": "{{count}} regra",
-      "usedByRules_other": "{{count}} regras"
-    }
+      "usedByRules_other": "{{count}} regras",
+      "actions": "Ações",
+      "searchPlaceholder": "Nome, descrição ou organização",
+      "filterAll": "Todas ({{count}})",
+      "filterNoVersion": "Sem versão publicada ({{count}})",
+      "filterUnused": "Sem uso ({{count}})",
+      "noMatch": "Nenhuma tabela corresponde ao filtro.",
+      "label": "Tabelas de enriquecimento"
+    },
+    "entriesCount_one": "{{count}} entrada",
+    "entriesCount_other": "{{count}} entradas",
+    "ofMax": "de {{max}}",
+    "deleteFor": "Apagar a tabela {{name}}"
   },
   "policies": {
     "emptyTitle": "Nenhuma política ainda",
@@ -143,24 +183,17 @@
       "create": "Nova política"
     },
     "versions": {
-      "title": "Versões de {{name}}",
-      "enabledNow": "Política ativa. Vale para eventos novos desta organização.",
-      "disabledNow": "Esta política está inativa.",
       "needsVersionToEnable": "Publique uma versão antes de habilitar.",
       "enable": "Habilitar",
       "disable": "Desabilitar",
-      "publishNew": "Publicar nova versão",
-      "published": "Versão publicada",
-      "publishedDetail": "{{count}} regra(s) publicada(s).",
       "rules": "Regras",
       "ruleCount": "{{count}} regra(s)",
       "rulesEmpty": "Adicione ao menos uma regra antes de publicar.",
       "ruleId": "Id da regra",
       "enricher": "Enricher",
-      "removeRule": "Remover regra",
       "table": "Tabela",
-      "tableNone": "(nenhuma)",
-      "tableHint": "Só usado por enrichers de tabela (table_exact, table_cidr).",
+      "tableNone": "(escolha uma tabela)",
+      "tableHint": "Só aparecem as tabelas desta organização com o formato desta consulta.",
       "keySource": "Origem da chave",
       "keySourceHint": "Caminho dentro do evento normalizado, ex.: normalized.src_endpoint.ip",
       "keyKind": "Tipo da chave",
@@ -168,34 +201,43 @@
       "addOutput": "Adicionar saída",
       "outputFrom": "Campo do resultado",
       "outputTarget": "Grava em",
-      "removeOutput": "Remover saída",
       "tags": "Tags",
       "tagsHint": "Vão para _centralops.enrichment_tags, usável em condições de outras regras e em rotas. Enter ou vírgula adiciona.",
       "onMiss": "Se não encontrar",
       "onError": "Se der erro",
       "addRule": "Adicionar regra",
-      "publish": "Publicar versão",
       "dryRun": {
         "title": "Testar antes de publicar",
         "run": "Testar",
-        "hint": "Aplica as regras acima a um evento de exemplo, sem publicar nada e sem tocar em tráfego real.",
         "sample": "Evento de exemplo (JSON)",
-        "tables": "Tabelas simuladas (opcional, JSON)",
-        "tablesHint": "{regra_id: {chave: {campo: valor}}}. Testa sem publicar a tabela de verdade.",
         "needsRules": "Adicione ao menos uma regra antes de testar.",
         "invalidSample": "O evento de exemplo não é um JSON válido.",
-        "invalidTables": "As tabelas simuladas não são um JSON válido.",
         "bytesAdded": "+{{count}} bytes",
-        "hits": "hit(s)",
-        "misses": "miss(es)",
-        "errors": "erro(s)"
+        "scope": "Usa as tabelas publicadas desta organização. Não publica nada e não consulta serviço externo.",
+        "sampleFrom": "{{origin}}, normalizado pelo mapeamento v{{version}}",
+        "originsFailed": "Não foi possível carregar as origens de evento real",
+        "originsUnavailable": "As amostras de eventos reais estão indisponíveis agora. Cole um evento abaixo para testar.",
+        "origin_one": "{{origin}} ({{count}} amostra)",
+        "origin_other": "{{origin}} ({{count}} amostras)",
+        "summary_one": "{{hits}} de {{count}} regra achou resultado neste evento.",
+        "summary_other": "{{hits}} de {{count}} regras acharam resultado neste evento.",
+        "outdated": "As regras mudaram depois deste teste. Teste de novo para conferir.",
+        "external": "Consultas externas não são feitas neste teste.",
+        "externalLink": "Testar a fonte em Fontes",
+        "enriched": "Ver o evento depois das regras",
+        "status": {
+          "hit": "acertou",
+          "miss": "não achou",
+          "not_applicable": "não se aplica",
+          "not_tested": "não testada",
+          "error": "erro"
+        }
       },
       "source": "Fonte configurada",
       "sourceNone": "(selecione)",
-      "sourceRequired": "Obrigatória: este enricher precisa de credencial.",
+      "sourceRequired": "Escolha a fonte que esta regra consulta.",
       "sourceHint": "A credencial fica na fonte, nunca na regra.",
       "editingFrom": "Editando a partir da v{{version}}",
-      "replaceWarning": "Publicar substitui todas as regras da política. O editor abre com as regras da versão vigente, então mantenha as que devem continuar valendo.",
       "loadIntoEditor": "Carregar no editor",
       "removeTag": "Remover a tag {{tag}}",
       "addAlternative": "Adicionar alternativa",
@@ -223,7 +265,6 @@
       "cannotChain": "Esta regra já tem outra condição. Um gate tem uma chave só, então encadear apagaria a condição que você escreveu.",
       "keySourceHintMapped": "Sugestões vêm dos campos que os mappings ativos desta organização de fato escrevem. Um caminho fora da lista compila mas nunca casa.",
       "shadowedNow": "Habilitada, mas outra política mais antiga está em vigor nesta organização. Desabilite-a para esta valer.",
-      "onePerOrg": "Só uma política é aplicada por organização: a habilitada mais antiga.",
       "onMissOptions": {
         "skip": "Ignorar",
         "tag": "Marcar (tag)",
@@ -232,7 +273,53 @@
       "onErrorOptions": {
         "skip": "Ignorar",
         "tag": "Marcar (tag)"
-      }
+      },
+      "newRuleId": "regra",
+      "alternativeSuffix": "alternativa",
+      "removed": "Regra {{rule}} removida do rascunho",
+      "undoRemove": "Desfazer",
+      "ruleNamed": "Regra {{rule}}",
+      "removeRuleNamed": "Remover regra {{rule}}",
+      "removeOutputOf": "Remover a saída {{number}} da regra {{rule}}",
+      "ignoreCase": "Ignorar maiúsculas e minúsculas",
+      "ignoreCaseHint": "As chaves da tabela são guardadas em minúsculas. Sem isto, um evento com ALICE não acha a linha alice.",
+      "tableRequired": "Escolha a tabela que esta regra consulta.",
+      "tableNoneAvailable": "Esta organização ainda não tem tabela neste formato. Crie uma na aba Tabelas.",
+      "tableUnpublished": "{{name}} (sem versão publicada)",
+      "tableUnpublishedHint": "A tabela está vazia. A regra só acha alguma coisa depois que você publicar o conteúdo dela.",
+      "tableGone": "{{name}} (não existe nesta organização)",
+      "tableWrongFormat": "{{name}} (outro formato de chave)",
+      "sourceOff": "{{name}} (desabilitada)",
+      "sourceInherited": "{{name}} (da organização matriz)",
+      "sourceGone": "{{name}} (não existe nesta organização)",
+      "sourceNoneAvailable": "Esta organização ainda não tem fonte deste provedor. Crie uma na aba Fontes.",
+      "sourceFailedTest": "O último teste desta fonte falhou. Confira a credencial na aba Fontes.",
+      "outputFromHint": "Campos da tabela: {{fields}}.",
+      "outputFromUnknown": "A tabela {{table}} não tem o campo {{field}}. Ela tem: {{fields}}.",
+      "outputFromUnknownSource": "Este provedor não devolve o campo {{field}}.",
+      "publishedVersion": "A v{{version}} foi publicada",
+      "publishedAndEnabled": "A v{{version}} foi publicada e a política está em vigor",
+      "publishedDetail_one": "{{count}} regra vale para os eventos novos.",
+      "publishedDetail_other": "{{count}} regras valem para os eventos novos.",
+      "publishedStillOff_one": "{{count}} regra publicada. A política continua desligada: nenhum evento muda até você habilitar.",
+      "publishedStillOff_other": "{{count}} regras publicadas. A política continua desligada: nenhum evento muda até você habilitar.",
+      "publishedNotEnabled": "A versão foi publicada, mas a política continua desligada. {{reason}}",
+      "enabledDone": "Política habilitada. Vale para os eventos novos.",
+      "disabledDone": "Política desabilitada. Os eventos novos seguem sem este contexto.",
+      "rolledBack": "A v{{version}} voltou a valer",
+      "rollbackTo": "Reverter para a v{{version}}",
+      "rollbackTitle": "Reverter para a v{{version}}?",
+      "rollbackBody": "As regras da v{{version}} substituem as da v{{current}} nos eventos novos de {{org}}, já no próximo ciclo de coleta. A v{{current}} continua no histórico.",
+      "rollbackBodyOff": "A v{{version}} vira a versão vigente no lugar da v{{current}}. A política de {{org}} está desligada, então nenhum evento muda agora.",
+      "rollbackConfirm": "Reverter para a v{{version}}",
+      "loadVersion": "Carregar a v{{version}} no editor",
+      "loadTitle": "Carregar a v{{version}} no editor?",
+      "loadBody": "As regras dela substituem o que está no editor, e as alterações não publicadas são perdidas. Nada muda em produção até você publicar.",
+      "loadConfirm": "Carregar a v{{version}}",
+      "loaded": "Regras da v{{version}} no editor",
+      "loadedBody": "Nada mudou em produção ainda. Revise e publique para valer.",
+      "disableTitle": "Desabilitar {{name}}?",
+      "disableBody": "Os eventos novos de {{org}} deixam de ganhar contexto já no próximo ciclo de coleta. Regras, versões e tabelas continuam salvas."
     },
     "active": "em vigor",
     "shadowed": "habilitada, não aplicada",
@@ -259,7 +346,30 @@
       "diffRemoved_other": "−{{count}} regras ({{names}})",
       "diffReordered": "ordem alterada",
       "ruleIndex_one": "{{count}} regra nesta política",
-      "ruleIndex_other": "{{count}} regras nesta política"
+      "ruleIndex_other": "{{count}} regras nesta política",
+      "diffDetails": "O que mudou dentro das regras",
+      "diffField": "{{field}}: {{before}} → {{after}}",
+      "diffEmpty": "(vazio)",
+      "parts": {
+        "enricher": "Consulta",
+        "table": "Tabela",
+        "source": "Fonte",
+        "key": "Origem da chave",
+        "kind": "Tipo da chave",
+        "ignoreCase": "Ajustes da chave",
+        "when": "Quando aplicar",
+        "outputs": "Saídas",
+        "tags": "Tags",
+        "on_miss": "Se não encontrar",
+        "on_error": "Se der erro",
+        "other": "Outros ajustes"
+      },
+      "discardBody": "O editor volta para as regras da versão vigente. O que você escreveu e não publicou é perdido.",
+      "ruleNotFound": "A regra {{rule}} não existe mais nesta versão da política.",
+      "optionsFailed": "Não foi possível carregar tabelas, fontes e consultas disponíveis. {{reason}}",
+      "publishOnly": "Só publicar a v{{version}}",
+      "publishAndEnable": "Publicar a v{{version}} e habilitar",
+      "otherActive": "A política {{name}} já está em vigor nesta organização. Desabilite-a para poder habilitar esta."
     },
     "duplicate": {
       "title": "Copiar {{name}} para outra organização",
@@ -313,7 +423,7 @@
     "template": {
       "title": "Modelo da matriz",
       "badge": "modelo",
-      "description": "Aplica as MESMAS regras às organizações filhas. Cada uma recebe uma versão própria, com histórico e reversão próprios — não existe política que valha para todas ao mesmo tempo. Funciona porque a regra cita tabela e fonte por NOME, e o nome é resolvido em cada organização.",
+      "description": "Aplica as MESMAS regras às organizações filhas. Cada uma recebe uma versão própria, com histórico e reversão próprios: não existe política que valha para todas ao mesmo tempo. Funciona porque a regra cita tabela e fonte por NOME, e o nome é resolvido em cada organização.",
       "mark": "Marcar como modelo",
       "unmark": "Deixar de ser modelo",
       "checking": "Conferindo o que existe em cada organização…",
@@ -344,7 +454,7 @@
         "applied": "aplicada"
       },
       "communityTitle": "Aplicar esta política a vários clientes",
-      "communityBody": "Na edição Community, use \"Copiar para outra organização\" — uma de cada vez, com a mesma verificação de pré-requisitos. A edição Enterprise marca a política como modelo da matriz e aplica a todas as filhas de uma vez, com verificação por organização.",
+      "communityBody": "Na edição Community, use \"Copiar para outra organização\", uma de cada vez, com a mesma verificação de pré-requisitos. A edição Enterprise marca a política como modelo da matriz e aplica a todas as filhas de uma vez, com verificação por organização.",
       "communityLink": "Ver as edições",
       "syncLabel": "Manter as filhas sincronizadas",
       "syncHint": "Publicar ou reverter este modelo reaplica nas filhas, e uma filha nova recebe o modelo na hora. Cada filha continua com versão e histórico próprios.",
@@ -354,7 +464,14 @@
       "childEnabled": "ligada",
       "childDisabled": "desligada",
       "applyAndEnable": "Aplicar e ligar"
-    }
+    },
+    "searchPlaceholder": "Nome, descrição ou organização",
+    "filterAll": "Todas ({{count}})",
+    "filterActive": "Em vigor ({{count}})",
+    "filterInactive": "Inativas ({{count}})",
+    "filterNoVersion": "Sem versão publicada ({{count}})",
+    "noMatch": "Nenhuma política corresponde ao filtro.",
+    "pagination": "Páginas de políticas"
   },
   "errorTitle": "Falha ao carregar o enriquecimento",
   "sources": {
@@ -389,14 +506,25 @@
       "shareDescendantsHint": "A credencial passa a atender toda a subárvore desta organização. Filhas novas recebem na hora. Desmarcar depois mantém as filhas atuais na lista abaixo.",
       "egressRequired": "Confirme o envio de indicadores a terceiro antes de salvar.",
       "egressAck": "Autorizo o envio de indicadores desta organização ao {{name}}",
-      "egressAckHint": "Os indicadores que passarem pela condição da regra ({{kinds}}) saem da sua infraestrutura. O que a condição barra não sai."
+      "egressAckHint": "Os indicadores que passarem pela condição da regra ({{kinds}}) saem da sua infraestrutura. O que a condição barra não sai.",
+      "secretHintEdit": "Deixe vazio para manter a atual. Se trocar o endereço da fonte, informe a credencial de novo.",
+      "secretName": {
+        "token": "token",
+        "api_token": "token de API",
+        "api_key": "chave de API"
+      }
     },
     "test": {
       "title": "Testar conexão",
       "run": "Testar",
       "hint": "Consulta a fonte de verdade com a credencial gravada, em modo reduzido. Não publica nada.",
       "sampleCount": "{{count}} registro(s) na amostra.",
-      "hintDraft": "Consulta o provedor com os valores deste formulário, inclusive a credencial ainda não salva. Nada é gravado."
+      "hintDraft": "Consulta o provedor com os valores deste formulário, inclusive a credencial ainda não salva. Nada é gravado.",
+      "notRun": "O teste não rodou: {{reason}}",
+      "passed": "respondeu",
+      "failed": "falhou",
+      "runFor": "Testar a fonte {{name}}",
+      "lastFailed": "O último teste desta fonte falhou"
     },
     "table": {
       "source": "Fonte",
@@ -413,11 +541,15 @@
       "noMatch": "Nenhuma fonte corresponde ao filtro.",
       "neverTested": "nunca testada",
       "noSecretNeeded": "não exige",
-      "agoDays_one": "há {{count}} dia",
-      "agoDays_other": "há {{count}} dias",
       "ownerPlusChildren_one": "{{owner}} + {{count}} filha",
-      "ownerPlusChildren_other": "{{owner}} + {{count}} filhas"
-    }
+      "ownerPlusChildren_other": "{{owner}} + {{count}} filhas",
+      "searchPlaceholder": "Nome, provedor ou organização",
+      "label": "Fontes configuradas"
+    },
+    "deleteFor": "Apagar a fonte {{name}}",
+    "testedTitle": "A fonte {{name}} respondeu",
+    "savedTitle": "Fonte {{name}} salva",
+    "savedBody": "Ela ainda não foi testada. Use Testar na linha dela para conferir a credencial."
   },
   "catalog": {
     "searchPlaceholder": "Buscar fonte de enriquecimento",
@@ -425,11 +557,257 @@
     "mode": {
       "local": "por evento",
       "remote": "por lote"
+    },
+    "items": {
+      "table_exact": {
+        "label": "Tabela do cliente (chave exata)",
+        "description": "Sua própria tabela de contexto, com versões, casada pela igualdade da chave. Sem rede, sem terceiros e sem limite de consultas."
+      },
+      "table_cidr": {
+        "label": "Tabela do cliente (faixas de rede, CIDR)",
+        "description": "Plano de endereçamento, inventário de rede ou lista de bloqueio em CIDR. Vale a faixa mais específica: com 10.0.0.0/16 e 10.0.5.0/24 na tabela, o IP 10.0.5.7 recebe a /24."
+      },
+      "geoip": {
+        "label": "GeoIP e ASN (MaxMind)",
+        "description": "País, cidade, coordenadas e ASN a partir de uma base MaxMind .mmdb instalada no servidor. Sem rede: roda por evento. A base não vem com o produto."
+      },
+      "taxii": {
+        "label": "TAXII 2.1",
+        "description": "Indicadores de qualquer plataforma que fale TAXII 2.1 (MISP, OpenCTI, Anomali, ThreatConnect, EclecticIQ), sincronizados como tabela local e consultados por evento."
+      },
+      "opencti": {
+        "label": "OpenCTI",
+        "description": "Reputação e contexto de indicadores da sua instância do OpenCTI, sincronizados como tabela local e consultados por evento."
+      },
+      "virustotal": {
+        "label": "VirusTotal",
+        "description": "Quantos mecanismos marcaram o arquivo, domínio, URL ou IP como malicioso. Envia o indicador ao VirusTotal."
+      },
+      "abuseipdb": {
+        "label": "AbuseIPDB",
+        "description": "Denúncias de abuso e grau de confiança para endereços IP. Envia o IP ao AbuseIPDB."
+      },
+      "otx": {
+        "label": "AlienVault OTX",
+        "description": "Campanhas e famílias de malware associadas ao indicador na comunidade OTX. Envia o indicador ao OTX."
+      },
+      "greynoise": {
+        "label": "GreyNoise",
+        "description": "Separa varredura de internet em massa de tráfego dirigido a você. Envia o IP ao GreyNoise."
+      }
+    },
+    "categories": {
+      "tabela_do_cliente": "Tabela do cliente",
+      "geolocalizacao": "Geolocalização",
+      "threat_intel": "Inteligência de ameaças"
+    },
+    "fields": {
+      "file": {
+        "label": "Arquivo da base",
+        "hint": "Só o nome do arquivo no servidor, por exemplo GeoLite2-City.mmdb."
+      },
+      "kind": {
+        "label": "Tipo de base",
+        "hint": "Precisa combinar com o arquivo. Cidade inclui os campos de país."
+      },
+      "url": {
+        "label": "Endereço do servidor",
+        "hint": "Com https, por exemplo https://tip.example.com. Trocar o endereço exige informar a credencial de novo."
+      },
+      "api_root": {
+        "label": "Caminho da API TAXII",
+        "hint": "A api-root do servidor. O padrão costuma servir."
+      },
+      "collection": {
+        "label": "Coleção",
+        "hint": "Id da coleção TAXII de onde vêm os indicadores."
+      },
+      "auth_mode": {
+        "label": "Autenticação",
+        "hint": "Como o servidor recebe a credencial."
+      },
+      "username": {
+        "label": "Usuário",
+        "hint": "Só para autenticação com usuário e senha."
+      },
+      "min_confidence": {
+        "label": "Confiança mínima",
+        "hint": "De 0 a 100. Indicador abaixo disso é ignorado."
+      },
+      "min_score": {
+        "label": "Pontuação mínima",
+        "hint": "De 0 a 100. Indicador abaixo disso é ignorado."
+      },
+      "min_confidence_score": {
+        "label": "Confiança mínima de abuso",
+        "hint": "De 0 a 100. Abaixo disso o IP conta como não encontrado."
+      },
+      "page_size": {
+        "label": "Itens por página",
+        "hint": "Quantos itens cada pedido traz. Mais itens, menos pedidos."
+      },
+      "max_pages": {
+        "label": "Máximo de páginas",
+        "hint": "Limita quantas páginas são lidas a cada sincronização."
+      },
+      "timeout_s": {
+        "label": "Tempo limite (segundos)",
+        "hint": "Sem resposta nesse tempo, a consulta conta como falha."
+      },
+      "verify_tls": {
+        "label": "Conferir o certificado do servidor",
+        "hint": "Desligue só em ambiente de teste com certificado próprio."
+      },
+      "preset": {
+        "label": "O que sincronizar",
+        "hint": "Tipo de dado trazido do OpenCTI."
+      },
+      "query": {
+        "label": "Consulta própria (GraphQL)",
+        "hint": "Opcional. Substitui a consulta pronta."
+      },
+      "key_kind": {
+        "label": "Tipo de indicador",
+        "hint": "O que esta fonte consulta. Use uma fonte por tipo."
+      },
+      "max_keys_per_batch": {
+        "label": "Indicadores por lote",
+        "hint": "Máximo consultado a cada lote de eventos. O excedente segue sem contexto."
+      },
+      "concurrency": {
+        "label": "Consultas ao mesmo tempo",
+        "hint": "Mais alto responde antes, mas gasta o limite por minuto mais depressa."
+      },
+      "requests_per_minute": {
+        "label": "Limite por minuto",
+        "hint": "O do seu plano no provedor. Acima disso a consulta espera a próxima janela e o evento segue sem contexto."
+      },
+      "requests_per_day": {
+        "label": "Limite por dia",
+        "hint": "O do seu plano no provedor. Vazio quer dizer sem limite diário."
+      },
+      "max_age_days": {
+        "label": "Idade máxima das denúncias (dias)",
+        "hint": "Denúncia mais antiga não conta."
+      },
+      "max_pulses": {
+        "label": "Máximo de campanhas por indicador",
+        "hint": "Quantos pulses do OTX entram no evento."
+      },
+      "tier": {
+        "label": "Plano contratado",
+        "hint": "Precisa combinar com a chave: cada plano usa um endereço diferente."
+      }
+    },
+    "choices": {
+      "kind": {
+        "city": "Cidade",
+        "country": "País",
+        "asn": "ASN"
+      },
+      "auth_mode": {
+        "basic": "Usuário e senha",
+        "bearer": "Token",
+        "none": "Sem autenticação"
+      },
+      "preset": {
+        "ip": "Endereços IP",
+        "domain": "Domínios",
+        "url": "URLs",
+        "file_hash": "Hashes de arquivo",
+        "mac": "Endereços MAC",
+        "all_observables": "Todos os observáveis",
+        "indicators": "Indicadores"
+      },
+      "key_kind": {
+        "ip": "Endereço IP",
+        "domain": "Domínio",
+        "url": "URL",
+        "file_hash": "Hash de arquivo",
+        "hostname": "Nome de host",
+        "cve": "CVE"
+      },
+      "tier": {
+        "community": "Comunidade (gratuito)",
+        "enterprise": "Empresarial"
+      }
+    },
+    "outputs": {
+      "country_iso": "Código do país",
+      "country_name": "Nome do país",
+      "country_code": "Código do país",
+      "continent_code": "Código do continente",
+      "city": "Cidade",
+      "subdivision": "Estado ou província",
+      "subdivision_iso": "Código do estado",
+      "latitude": "Latitude aproximada",
+      "longitude": "Longitude aproximada",
+      "accuracy_radius_km": "Raio de precisão em km",
+      "timezone": "Fuso horário",
+      "asn": "Número do sistema autônomo",
+      "asn_org": "Dono do sistema autônomo",
+      "organization": "Organização dona do IP",
+      "source": "De onde veio a informação",
+      "score": "Pontuação, de 0 a 100",
+      "entity_type": "Tipo do objeto",
+      "kind": "Tipo de indicador",
+      "opencti_id": "Id no OpenCTI",
+      "created_at": "Quando foi criado",
+      "updated_at": "Quando foi atualizado",
+      "markings": "Classificação de sigilo (TLP)",
+      "labels": "Rótulos",
+      "created_by": "Quem criou",
+      "indicator_name": "Nome do indicador",
+      "confidence": "Confiança, de 0 a 100",
+      "detection": "Marcado para detecção",
+      "valid_from": "Válido desde",
+      "valid_until": "Válido até",
+      "kill_chain_phases": "Fases do ataque",
+      "malicious": "Mecanismos que marcaram como malicioso",
+      "suspicious": "Mecanismos que marcaram como suspeito",
+      "harmless": "Mecanismos que marcaram como inofensivo",
+      "undetected": "Mecanismos que não detectaram nada",
+      "total_engines": "Total de mecanismos",
+      "malicious_ratio": "Proporção de marcações maliciosas",
+      "reputation": "Reputação na comunidade",
+      "last_analysis_date": "Data da última análise",
+      "tags": "Marcações do provedor",
+      "abuse_confidence_score": "Confiança de abuso, de 0 a 100",
+      "total_reports": "Total de denúncias",
+      "num_distinct_users": "Quantas pessoas denunciaram",
+      "last_reported_at": "Última denúncia",
+      "usage_type": "Tipo de uso da rede",
+      "isp": "Provedor de internet",
+      "domain": "Domínio",
+      "hostnames": "Nomes de host",
+      "is_tor": "Saída da rede Tor",
+      "is_whitelisted": "Na lista de confiança",
+      "pulse_count": "Quantas campanhas citam",
+      "pulses": "Campanhas que citam",
+      "adversaries": "Grupos associados",
+      "malware_families": "Famílias de malware",
+      "industries": "Setores visados",
+      "first_seen": "Visto pela primeira vez",
+      "last_seen": "Visto pela última vez",
+      "whitelisted": "Na lista de confiança",
+      "validation": "Listas de validação",
+      "noise": "Varre a internet em massa",
+      "riot": "Serviço comum e conhecido",
+      "classification": "Classificação",
+      "name": "Nome",
+      "link": "Página no provedor",
+      "cve": "CVEs explorados",
+      "vpn": "Serviço de VPN",
+      "bot": "Comportamento de robô",
+      "spoofable": "Origem pode ser forjada",
+      "tier": "Plano usado na consulta"
     }
   },
   "scope": {
     "title": "Você está vendo uma organização",
-    "body": "Um token com escopo de organização enxerga só a própria. Para acompanhar vários clientes num SOC, use um token de escopo global ou a edição Enterprise, que habilita a visão da subárvore."
+    "body": "Um token com escopo de organização enxerga só a própria. Para acompanhar vários clientes num SOC, use um token de escopo global ou a edição Enterprise, que habilita a visão da subárvore.",
+    "filtered": "Mostrando só {{org}}, pelo filtro do topo.",
+    "owner": "Organização: {{org}}"
   },
   "execution": {
     "organization": "Organização",
@@ -441,10 +819,6 @@
     "hitRate": "Aproveitamento por regra",
     "hitRateHint": "Acerto em queda com consulta funcionando indica mudança no formato do dado de origem, não na credencial.",
     "noRules": "Nenhuma política habilitada com versão publicada nesta organização.",
-    "silent": "Não disparou na janela",
-    "hit": "acerto",
-    "miss": "sem correspondência",
-    "error": "erros:",
     "queries": "Consultas",
     "queriesHint": "Um registro por carga de tabela (uma por ciclo) e por consulta remota (uma por lote). Não há registro por evento.",
     "noQueries": "Nenhuma consulta na janela.",
@@ -455,14 +829,16 @@
     },
     "entries": "{{count}} entrada(s)",
     "keys": "{{count}} chave(s)",
-    "agoSeconds": "há {{count}}s",
-    "agoMinutes": "há {{count}}min",
-    "agoHours": "há {{count}}h",
     "retentionTitle": "O log guarda as últimas 200 consultas por organização, por 24 horas",
     "retentionBody": "Serve para diagnóstico imediato. Para histórico longo, use as métricas exportadas por OpenTelemetry.",
     "activePolicy": "Vale: {{name}}",
-    "unanswered": "sem resposta",
-    "hitRateHintUnanswered": "Há consultas sem resposta na janela: o percentual de acerto está diluído por falha de credencial, rede ou orçamento, não por mudança no dado. Confira Consultas antes de mexer nas regras."
+    "hitRateHintUnanswered": "Há consultas sem resposta na janela: o percentual de acerto está diluído por falha de credencial, rede ou orçamento, não por mudança no dado. Confira Consultas antes de mexer nas regras.",
+    "organizationOf": "Organização:",
+    "onlyFailuresLabel": "Só falhas",
+    "answered": "respondeu",
+    "failed": "falhou",
+    "failedUnknown": "A consulta não foi concluída.",
+    "guide": "Guia do enriquecimento"
   },
   "readiness": {
     "readyTitle": "Tudo pronto nesta organização",
@@ -470,23 +846,117 @@
     "blockedTitle_one": "{{count}} passo impede o enriquecimento de rodar aqui",
     "blockedTitle_other": "{{count}} passos impedem o enriquecimento de rodar aqui",
     "blockedBody": "Enquanto isso, os eventos desta organização seguem para o destino sem o contexto.",
-    "stepsTitle": "O que falta",
+    "stepsTitle": "Passo a passo",
     "globalScope": "requer administrador global",
-    "hitRate": "Aproveitamento",
-    "avgHit": "{{value}} de acerto",
-    "unanswered": "{{value}} sem resposta",
-    "recentFailures_one": "{{count}} falha recente",
-    "recentFailures_other": "{{count}} falhas recentes",
     "seeAll": "Ver todas em Execução",
-    "kpi": {
-      "lookups": "Consultas na janela",
-      "hitRate": "Acerto médio",
-      "rules_one": "{{count}} regra em vigor",
-      "rules_other": "{{count}} regras em vigor",
-      "unanswered": "Sem resposta",
-      "unansweredHint": "credencial, rede ou orçamento",
-      "silent": "Regras mudas",
-      "silentHint": "não dispararam na janela"
+    "status": {
+      "ok": "pronto",
+      "blocked": "impede de funcionar",
+      "warning": "precisa de atenção",
+      "no_data": "sem dados ainda",
+      "unknown": "não foi possível verificar",
+      "not_applicable": "não se aplica"
+    },
+    "attentionTitle_one": "{{count}} ponto precisa de atenção",
+    "attentionTitle_other": "{{count}} pontos precisam de atenção",
+    "attentionBody": "A política está ligada, mas parte do contexto pode não estar chegando aos eventos.",
+    "waitingTitle": "Configurado, ainda sem prova de que funciona",
+    "waitingBody": "Nenhuma consulta foi registrada na última hora. O estado muda sozinho quando chegarem eventos.",
+    "unreadTitle": "Não foi possível confirmar se está funcionando",
+    "unreadBody": "A configuração está completa, mas os registros de consulta não puderam ser lidos agora.",
+    "failuresTitle": "Falhas recentes",
+    "failuresUnread": "Não foi possível carregar as consultas recentes",
+    "value": {
+      "title": "Está valendo a pena?",
+      "unread": "Não foi possível carregar os resultados das regras",
+      "openRule": "Abrir a regra {{rule}} no editor",
+      "note": "Os números são por regra e não se somam: um evento pode passar por várias regras.",
+      "summary": "Regras que acharam contexto nesta janela: {{hit}} de {{count}}"
     }
+  },
+  "errors": {
+    "network": "Não foi possível falar com o servidor. Confira a conexão e tente de novo.",
+    "forbidden": "Seu usuário não tem permissão para esta ação.",
+    "server": "O servidor falhou ao atender (erro {{status}}). Tente de novo em instantes.",
+    "unknown": "Algo deu errado. Tente de novo."
+  },
+  "conflict": {
+    "byAt": "Por {{author}}, em {{when}}.",
+    "at": "Em {{when}}.",
+    "by": "Por {{author}}.",
+    "message": "Mensagem: {{message}}",
+    "kept": "O que você escreveu continua aqui. Nada foi publicado.",
+    "someone": "outra pessoa",
+    "overwrite": "Publicar por cima",
+    "tableTitle": "A v{{version}} foi publicada enquanto esta tela estava aberta",
+    "tableChanges": "Ela adicionou {{added}}, alterou {{changed}} e removeu {{removed}} chaves em relação à versão que você abriu.",
+    "tableReload": "Comparar com a v{{version}}",
+    "tableOverwriteConfirm": "Seu arquivo substitui a tabela inteira. O que {{author}} publicou na v{{version}} e não está no seu arquivo deixa de valer. A v{{version}} continua no histórico.",
+    "policyTitle": "A v{{version}} passou a valer depois que você começou a editar",
+    "policyGone": "A versão que você estava editando não vale mais",
+    "policyChanges": "O que a v{{version}} mudou:",
+    "policyReload": "Recarregar a v{{version}}",
+    "policyReloadConfirm": "O editor volta para as regras da versão vigente e as suas alterações são perdidas.",
+    "policyOverwriteConfirm": "As suas regras substituem todas as da v{{version}}, publicada por {{author}}. A v{{version}} continua no histórico e dá para voltar a ela.",
+    "rollback": "A v{{version}} foi publicada depois que esta tela abriu, então nada foi revertido. Confira o histórico atualizado e tente de novo.",
+    "configTitle": "Outra pessoa salvou a configuração enquanto esta tela estava aberta",
+    "configReload": "Recarregar a configuração",
+    "configReloadConfirm": "Os campos voltam para o que está salvo agora e as suas alterações são perdidas.",
+    "configOverwrite": "Salvar por cima",
+    "configOverwriteConfirm": "Os valores desta tela substituem os que {{author}} salvou. Vale para todas as organizações."
+  },
+  "ruleState": {
+    "hit": "Achando",
+    "no_hit": "Nunca acha",
+    "no_answer": "Sem resposta",
+    "idle": "Não disparou na janela",
+    "not_applicable": "Fora do alcance da fonte"
+  },
+  "outcomes": {
+    "hit_one": "{{value}} acerto ({{share}})",
+    "hit_other": "{{value}} acertos ({{share}})",
+    "miss_one": "{{value}} não achou ({{share}})",
+    "miss_other": "{{value}} não acharam ({{share}})",
+    "skipped_one": "{{value}} fora do alcance da fonte ({{share}})",
+    "skipped_other": "{{value}} fora do alcance da fonte ({{share}})",
+    "error_one": "{{value}} com erro ({{share}})",
+    "error_other": "{{value}} com erro ({{share}})",
+    "degraded_one": "{{value}} sem resposta ({{share}})",
+    "degraded_other": "{{value}} sem resposta ({{share}})"
+  },
+  "diagnosis": {
+    "title": "Causa provável:"
+  },
+  "loading": "Carregando…",
+  "loadFailure": {
+    "body": "O que falta aqui não é zero: é informação que não chegou.",
+    "retry": "Tentar novamente",
+    "stale": "Não foi possível atualizar. O que está na tela é da leitura anterior."
+  },
+  "list": {
+    "clear": "Limpar filtros",
+    "pageOf": "Página {{page}} de {{pages}} ({{count}} no total)",
+    "previous": "Anterior",
+    "next": "Próxima"
+  },
+  "usage": {
+    "more_one": "e mais {{count}} política",
+    "more_other": "e mais {{count}} políticas",
+    "elsewhere": "em uso também por organização que você não acessa"
+  },
+  "nextStep": {
+    "why": "Sozinha ela ainda não muda nenhum evento. Falta uma regra que a consulte.",
+    "ruleIn": "Criar regra em {{policy}}",
+    "policy": "Criar a política"
+  },
+  "keyKinds": {
+    "ip": "Endereço IP",
+    "domain": "Domínio",
+    "url": "URL",
+    "file_hash": "Hash de arquivo",
+    "cve": "CVE",
+    "mac": "Endereço MAC",
+    "user": "Usuário",
+    "container_id": "Id de contêiner"
   }
 }
