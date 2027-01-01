@@ -134,15 +134,18 @@ def _make_dry_run(ack_cache: AckCache):
         sample: dict[str, Any] | None = None,
         tables: dict[str, Any] | None = None,
         policy_id: str | None = None,
+        organization_id: int | None = None,
     ) -> Any:
-        result = await client.post(
-            f"{_P}/dry-run",
-            json={
-                "rules": rules,
-                "sample": sample if sample is not None else {"normalized": {}},
-                "tables": tables or {},
-            },
-        )
+        body: dict[str, Any] = {
+            "rules": rules,
+            "sample": sample if sample is not None else {"normalized": {}},
+            "tables": tables or {},
+        }
+        if policy_id:
+            body["policy_id"] = policy_id
+        if organization_id is not None:
+            body["organization_id"] = organization_id
+        result = await client.post(f"{_P}/dry-run", json=body)
         ack_token = None
         if policy_id:
             ack_token = await ack_cache.issue(_ACK_NS + policy_id, rules)
@@ -185,12 +188,13 @@ def _make_commit(ack_cache: AckCache):
         rules: Any,
         commit_message: str,
         ack_token: str,
+        base_version_id: str | None = None,
     ) -> Any:
         await ack_cache.consume(ack_token, _ACK_NS + policy_id, rules)
-        return await client.post(
-            f"{_P}/policies/{policy_id}/versions",
-            json={"rules": rules, "commit_message": commit_message},
-        )
+        body: dict[str, Any] = {"rules": rules, "commit_message": commit_message}
+        if base_version_id:
+            body["base_version_id"] = base_version_id
+        return await client.post(f"{_P}/policies/{policy_id}/versions", json=body)
 
     return _commit_enrichment_policy
 
@@ -199,10 +203,17 @@ async def _set_enabled(client: CentralOpsClient, *, policy_id: str, enabled: boo
     return await client.post(f"{_P}/policies/{policy_id}/enable", params={"enabled": enabled})
 
 
-async def _rollback(client: CentralOpsClient, *, policy_id: str, version_id: str) -> Any:
-    return await client.post(
-        f"{_P}/policies/{policy_id}/rollback", json={"version_id": version_id}
-    )
+async def _rollback(
+    client: CentralOpsClient,
+    *,
+    policy_id: str,
+    version_id: str,
+    base_version_id: str | None = None,
+) -> Any:
+    body: dict[str, Any] = {"version_id": version_id}
+    if base_version_id:
+        body["base_version_id"] = base_version_id
+    return await client.post(f"{_P}/policies/{policy_id}/rollback", json=body)
 
 
 async def _set_template(
@@ -280,6 +291,11 @@ _RULES = {
 }
 
 
+_BASE_VERSION = _string(
+    "Optional. current_version_id when you read the policy; 409 if it changed since."
+)
+
+
 def specs(ack_cache: AckCache) -> list[ToolSpec]:
     return [
         ToolSpec(
@@ -354,9 +370,12 @@ def specs(ack_cache: AckCache) -> list[ToolSpec]:
                 "ordered checklist the UI overview shows. Steps (key): subsystem "
                 "(master switch), cache_l2 (shared cache batch providers need), "
                 "sources (and their last connection test), tables (published "
-                "version), policy (one active policy with a version). Each step: "
-                "status ok|warning|blocked|not_applicable, blocking, detail, "
-                "action; `ready` is true when nothing blocks. Best "
+                "version), policy (one active policy with a version), lookups "
+                "(are recent lookups actually being answered?). Each step: status "
+                "ok|warning|blocked|not_applicable|no_data|unknown, blocking, "
+                "detail, action. Read `state`: ready (configured AND answering), "
+                "attention (runs, but something fails or there is no data yet), "
+                "blocked. `ready` only means that nothing blocks. Best "
                 "first read when a tenant reports that enrichment 'does nothing'. "
                 + _ADMIN_NOTE
             ),
@@ -367,9 +386,13 @@ def specs(ack_cache: AckCache) -> list[ToolSpec]:
             name="get_enrichment_metrics",
             description=(
                 "Per-rule counters of the ACTIVE policy over a window: hit, miss, "
-                "skipped (no answer: credential, network, budget, missing cache), "
-                "error. Answers \"does this rule still match?\". Only the policy "
-                "the worker applies is reported. " + _ADMIN_NOTE
+                "degraded (no answer: credential, network, deadline, missing cache), "
+                "skipped (the key does not apply to the source, not a failure), "
+                "error, plus `state` and, when a cause can be proven from the "
+                "configuration, `diagnosis`. Answers \"does this rule still "
+                "match?\". Only the policy the worker applies is reported. "
+                "`available: false` means the counters could not be read: do not "
+                "read the zeros as zero. " + _ADMIN_NOTE
             ),
             input_schema=_object(
                 properties={
@@ -384,7 +407,8 @@ def specs(ack_cache: AckCache) -> list[ToolSpec]:
             description=(
                 "Recent provider calls for an organization (ring buffer, newest "
                 "first): the 401/DNS/timeout text a provider returned, table "
-                "loads, breaker trips. Answers \"why did it stop?\". " + _ADMIN_NOTE
+                "loads, breaker trips. Answers \"why did it stop?\". "
+                "`available: false` means the log could not be read. " + _ADMIN_NOTE
             ),
             input_schema=_object(
                 properties={
@@ -413,10 +437,13 @@ def specs(ack_cache: AckCache) -> list[ToolSpec]:
             name="dry_run_enrichment",
             description=(
                 "Compile rules and apply them to a sample event WITHOUT publishing. "
-                "Returns summary, the enriched event, hits/misses/skipped/errors "
-                "per rule and bytes_added. Only LOCAL rules run; remote ones show "
-                "as skipped (no third-party call, no quota spent). `tables` lets "
-                "you simulate table contents {rule_id: {key: {field: value}}}. "
+                "Returns summary, the enriched event, bytes_added and `rules`: one "
+                "verdict per rule, status hit | miss | not_applicable | not_tested "
+                "| error with the reason. Only LOCAL rules run; remote ones come "
+                "back not_tested (no third-party call, no quota spent). With "
+                "policy_id or organization_id the PUBLISHED tables of that "
+                "organization are used; `tables` overrides them with simulated "
+                "contents {rule_id: {key: {field: value}}}. "
                 "Pass policy_id to receive the ack_token that "
                 "commit_enrichment_policy requires. Persists nothing. " + _ADMIN_NOTE
             ),
@@ -432,6 +459,7 @@ def specs(ack_cache: AckCache) -> list[ToolSpec]:
                     },
                     "tables": {"type": "object", "description": "Simulated table rows per rule id."},
                     "policy_id": _string("Policy you intend to publish these rules to."),
+                    "organization_id": _ORG,
                 },
                 required=["rules"],
             ),
@@ -463,8 +491,10 @@ def specs(ack_cache: AckCache) -> list[ToolSpec]:
                 "Publish a new policy version. It REPLACES the whole rule list "
                 "(no merge) — start from get_enrichment_policy's current rules. "
                 "Requires the ack_token from dry_run_enrichment for the same "
-                "policy_id and the same rules. 422 if a rule cites a table or a "
-                "source the organization cannot see. On a parent template with "
+                "policy_id and the same rules. 422 if a rule has no table or source "
+                "chosen, or cites one the organization cannot see or from another "
+                "provider. Pass base_version_id (the current_version_id you read) "
+                "to get 409 instead of overwriting someone else's edit. On a parent template with "
                 "sync on, children are re-applied and listed in "
                 "template_sync_applied / template_sync_skipped. NOT idempotent. "
                 + _ADMIN_NOTE
@@ -475,6 +505,7 @@ def specs(ack_cache: AckCache) -> list[ToolSpec]:
                     "rules": _RULES,
                     "commit_message": _string("Why this change (required)."),
                     "ack_token": _string("Token from dry_run_enrichment."),
+                    "base_version_id": _BASE_VERSION,
                 },
                 required=["policy_id", "rules", "commit_message", "ack_token"],
             ),
@@ -508,12 +539,14 @@ def specs(ack_cache: AckCache) -> list[ToolSpec]:
             description=(
                 "Point the policy back at an OLDER version (from "
                 "get_enrichment_policy's history). No version is deleted. On a "
-                "synced parent template, children follow. " + _ADMIN_NOTE
+                "synced parent template, children follow. base_version_id works as "
+                "in commit_enrichment_policy. " + _ADMIN_NOTE
             ),
             input_schema=_object(
                 properties={
                     "policy_id": _POLICY_ID,
                     "version_id": _string("Version to make current."),
+                    "base_version_id": _BASE_VERSION,
                 },
                 required=["policy_id", "version_id"],
             ),

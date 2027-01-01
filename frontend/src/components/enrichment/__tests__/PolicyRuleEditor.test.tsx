@@ -7,13 +7,19 @@
  * - Remover regra chama onChange sem aquela regra.
  * - Editar campos de uma regra (id, chave) propaga via onChange.
  * - Adicionar output chama onChange com outputs+1.
- * - Seletor de tabela só aparece quando há tabelas disponíveis.
+ * - Seletor de tabela e de fonte seguem o enricher, não o que existe para escolher.
  */
 
+import React from "react"
 import { render, screen, fireEvent } from "@testing-library/react"
 import { describe, it, expect, vi, beforeAll } from "vitest"
 import { PolicyRuleEditor } from "../PolicyRuleEditor"
-import type { EnricherCatalogItem, EnrichmentRule, EnrichmentTable } from "@/services/api"
+import type {
+  EnricherCatalogItem,
+  EnrichmentRule,
+  EnrichmentSourceOption,
+  EnrichmentTable,
+} from "@/services/api"
 import i18n from "@/i18n"
 
 beforeAll(async () => {
@@ -136,7 +142,9 @@ describe("PolicyRuleEditor", () => {
     expect(updated.outputs).toHaveLength(2)
   })
 
-  it("mostra o seletor de tabela apenas quando há tabelas disponíveis", () => {
+  it("regra de tabela mostra o campo mesmo sem nenhuma tabela, com o motivo", () => {
+    // Esconder o campo deixava publicar uma regra que nunca ia achar nada, sem
+    // mostrar o que faltava preencher.
     const rules = [baseRule()]
     const { rerender } = render(
       <PolicyRuleEditor rules={rules} enrichers={enrichers} tables={tables} onChange={vi.fn()} />,
@@ -144,7 +152,18 @@ describe("PolicyRuleEditor", () => {
     expect(screen.getByText("Tabela")).toBeInTheDocument()
 
     rerender(<PolicyRuleEditor rules={rules} enrichers={enrichers} tables={[]} onChange={vi.fn()} />)
-    expect(screen.queryByText("Tabela")).not.toBeInTheDocument()
+    expect(screen.getByLabelText("Tabela")).toHaveAttribute("aria-invalid", "true")
+
+    // Consulta externa não lê tabela: o campo sai.
+    rerender(
+      <PolicyRuleEditor
+        rules={[baseRule({ enricher: "virustotal", source: "vt" })]}
+        enrichers={enrichers}
+        tables={tables}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.queryByLabelText("Tabela")).not.toBeInTheDocument()
   })
   // ── widgets anti-erro ────────────────────────────────────────────────────
 
@@ -435,5 +454,108 @@ describe("PolicyRuleEditor", () => {
       target: { value: "normalized.campo.novo" },
     })
     expect(onChange.mock.calls[0][0][0].key.source).toBe("normalized.campo.novo")
+  })
+})
+
+describe("PolicyRuleEditor: escolhas que evitam regra muda", () => {
+  const exata: EnricherCatalogItem = {
+    ...enrichers[0],
+    name: "table_exact",
+    label: "Tabela exata",
+    key_kinds: [],
+  }
+  const geoip: EnricherCatalogItem = {
+    ...enrichers[0],
+    name: "geoip",
+    label: "GeoIP",
+    config_schema: { type: "object", required: ["file"], properties: { file: { type: "string" } } },
+  } as EnricherCatalogItem
+  // No catálogo real a tabela não declara campos: eles são as colunas dela.
+  const cidr: EnricherCatalogItem = { ...enrichers[0], output_fields: {} }
+  const todos = [cidr, enrichers[1], exata, geoip]
+  const fontes: EnrichmentSourceOption[] = [
+    { name: "vt", enricher: "virustotal", inherited: false, enabled: true, last_test_ok: true },
+    { name: "cidades", enricher: "geoip", inherited: false, enabled: true, last_test_ok: null },
+  ]
+
+  function monta(rule: EnrichmentRule, props: Partial<React.ComponentProps<typeof PolicyRuleEditor>> = {}) {
+    const onChange = vi.fn()
+    render(
+      <PolicyRuleEditor
+        rules={[rule]}
+        enrichers={todos}
+        tables={tables}
+        sources={fontes}
+        onChange={onChange}
+        {...props}
+      />,
+    )
+    return onChange
+  }
+
+  it("só oferece as fontes do provedor da regra", () => {
+    monta(baseRule({ enricher: "virustotal", table: null, source: null }))
+    fireEvent.click(screen.getByLabelText("Fonte configurada"))
+    expect(screen.getByRole("option", { name: /^vt/ })).toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: /cidades/ })).not.toBeInTheDocument()
+  })
+
+  it("base local que depende de arquivo também pede a fonte", () => {
+    // Ela não exige credencial, e por isso o campo nem aparecia: a regra era
+    // publicada e falhava em todo ciclo.
+    monta(baseRule({ enricher: "geoip", table: null, source: null }))
+    expect(screen.getByLabelText("Fonte configurada")).toHaveAttribute("aria-invalid", "true")
+  })
+
+  it("trocar o enricher não leva junto a tabela do anterior", () => {
+    const onChange = monta(baseRule({ table: "rede-corp" }))
+    fireEvent.click(screen.getByLabelText("Consulta"))
+    fireEvent.click(screen.getByRole("option", { name: /VirusTotal/ }))
+    const [next] = onChange.mock.calls[0][0]
+    expect(next.table).toBeNull()
+    // Única fonte possível já vem escolhida.
+    expect(next.source).toBe("vt")
+  })
+
+  it("chave exata tem a opção de ignorar maiúsculas, gravada na regra", () => {
+    const onChange = monta(baseRule({ enricher: "table_exact", table: "hosts" }))
+    const caixa = screen.getByLabelText(/Ignorar maiúsculas/i)
+    expect(caixa).not.toBeChecked()
+    fireEvent.click(caixa)
+    expect(onChange.mock.calls[0][0][0].key.normalize).toEqual(["lower"])
+  })
+
+  it("avisa quando o campo do resultado não existe na tabela", () => {
+    // Publicava, dizia "tudo pronto" e nunca escrevia nada.
+    monta(
+      baseRule({
+        table: "rede-corp",
+        outputs: [{ from: "criticidad", target: "_centralops.enrichment.src.criticidade" }],
+      }),
+      { tableFields: { "rede-corp": ["site", "criticidade"] } },
+    )
+    const saida = screen.getByTestId("output-0-0")
+    expect(saida).toHaveTextContent(/criticidad/)
+    expect(saida).toHaveTextContent(/criticidade/)
+  })
+
+  it("remover regra dá para desfazer", () => {
+    const Casca: React.FC = () => {
+      const [rules, setRules] = React.useState([baseRule({ id: "a" }), baseRule({ id: "b" })])
+      return <PolicyRuleEditor rules={rules} enrichers={todos} tables={tables} sources={fontes} onChange={setRules} />
+    }
+    render(<Casca />)
+    fireEvent.click(screen.getByTestId("remove-rule-0"))
+    expect(screen.queryByDisplayValue("a")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: /Desfazer/i }))
+    expect(screen.getAllByLabelText("Id da regra").map((el) => (el as HTMLInputElement).value)).toEqual(["a", "b"])
+  })
+
+  it("recusa do servidor aparece no campo que a causou", () => {
+    monta(baseRule({ table: "rede-corp" }), {
+      problems: [{ ruleIndex: 0, field: "key.source", message: "O caminho da chave é inválido." }],
+    })
+    expect(screen.getByText("O caminho da chave é inválido.")).toBeInTheDocument()
+    expect(screen.getByLabelText("Origem da chave")).toHaveAttribute("aria-invalid", "true")
   })
 })

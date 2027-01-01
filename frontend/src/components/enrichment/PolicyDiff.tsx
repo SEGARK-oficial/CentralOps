@@ -2,7 +2,10 @@ import type React from "react"
 import { useMemo } from "react"
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/Badge/Badge"
+import { diffRules, ruleChanges } from "./ruleDiff"
 import type { EnrichmentRule } from "@/services/api"
+
+export { diffRules, type PolicyDiffSummary } from "./ruleDiff"
 
 /**
  * O que esta publicação muda em relação à versão vigente.
@@ -20,45 +23,26 @@ import type { EnrichmentRule } from "@/services/api"
 interface Props {
   published: EnrichmentRule[]
   draft: EnrichmentRule[]
+  /** Texto antes dos números; o padrão fala da publicação em curso. */
+  label?: string
 }
 
-export interface PolicyDiffSummary {
-  added: string[]
-  removed: string[]
-  changed: string[]
-  reordered: boolean
-}
+const WRAP = "max-w-full whitespace-normal break-words"
 
-export function diffRules(
-  published: EnrichmentRule[],
-  draft: EnrichmentRule[],
-): PolicyDiffSummary {
-  const byId = (list: EnrichmentRule[]) => {
-    const map = new Map<string, EnrichmentRule>()
-    for (const r of list) map.set(r.id, r)
-    return map
-  }
-  const before = byId(published)
-  const after = byId(draft)
-
-  const added = [...after.keys()].filter((id) => !before.has(id))
-  const removed = [...before.keys()].filter((id) => !after.has(id))
-  const changed = [...after.keys()].filter(
-    (id) => before.has(id) && JSON.stringify(before.get(id)) !== JSON.stringify(after.get(id)),
-  )
-
-  // Só compara ordem entre as regras que existem dos dois lados; do contrário
-  // toda adição contaria como reordenação.
-  const commonBefore = published.map((r) => r.id).filter((id) => after.has(id))
-  const commonAfter = draft.map((r) => r.id).filter((id) => before.has(id))
-  const reordered = JSON.stringify(commonBefore) !== JSON.stringify(commonAfter)
-
-  return { added, removed, changed, reordered }
-}
-
-export const PolicyDiff: React.FC<Props> = ({ published, draft }) => {
+export const PolicyDiff: React.FC<Props> = ({ published, draft, label }) => {
   const { t } = useTranslation("enrichment")
   const summary = useMemo(() => diffRules(published, draft), [published, draft])
+  const details = useMemo(
+    () =>
+      summary.changed.map((id) => ({
+        id,
+        changes: ruleChanges(
+          published.find((r) => r.id === id) as EnrichmentRule,
+          draft.find((r) => r.id === id) as EnrichmentRule,
+        ),
+      })),
+    [summary, published, draft],
+  )
 
   const nothing =
     summary.added.length === 0 &&
@@ -75,37 +59,64 @@ export const PolicyDiff: React.FC<Props> = ({ published, draft }) => {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2" data-testid="policy-diff">
-      <span className="text-xs text-text-tertiary">{t("policies.page.diffLabel")}</span>
-      {summary.added.length > 0 && (
-        <Badge variant="success" title={summary.added.join(", ")}>
-          {t("policies.page.diffAdded", {
-            count: summary.added.length,
-            names: summary.added.join(", "),
-          })}
-        </Badge>
-      )}
-      {summary.changed.length > 0 && (
-        <Badge variant="warning" title={summary.changed.join(", ")}>
-          {t("policies.page.diffChanged", {
-            count: summary.changed.length,
-            names: summary.changed.join(", "),
-          })}
-        </Badge>
-      )}
-      {/* Remoção em destaque: é a única que apaga comportamento sem erro. */}
-      {summary.removed.length > 0 && (
-        <Badge variant="danger" title={summary.removed.join(", ")}>
-          {t("policies.page.diffRemoved", {
-            count: summary.removed.length,
-            names: summary.removed.join(", "),
-          })}
-        </Badge>
-      )}
-      {summary.reordered && (
-        // A ordem decide a cascata de alternativas (uma regra marca tag, a
-        // seguinte reage a ela), então reordenar É mudança de comportamento.
-        <Badge variant="default">{t("policies.page.diffReordered")}</Badge>
+    <div className="min-w-0 max-w-full" data-testid="policy-diff">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-text-tertiary">{label ?? t("policies.page.diffLabel")}</span>
+        {summary.added.length > 0 && (
+          <Badge variant="success" className={WRAP}>
+            {t("policies.page.diffAdded", {
+              count: summary.added.length,
+              names: summary.added.join(", "),
+            })}
+          </Badge>
+        )}
+        {summary.changed.length > 0 && (
+          <Badge variant="warning" className={WRAP}>
+            {t("policies.page.diffChanged", {
+              count: summary.changed.length,
+              names: summary.changed.join(", "),
+            })}
+          </Badge>
+        )}
+        {/* Remoção em destaque: é a única que apaga comportamento sem erro. */}
+        {summary.removed.length > 0 && (
+          <Badge variant="danger" className={WRAP}>
+            {t("policies.page.diffRemoved", {
+              count: summary.removed.length,
+              names: summary.removed.join(", "),
+            })}
+          </Badge>
+        )}
+        {summary.reordered && (
+          // A ordem decide a cascata de alternativas (uma regra marca tag, a
+          // seguinte reage a ela), então reordenar É mudança de comportamento.
+          <Badge variant="default">{t("policies.page.diffReordered")}</Badge>
+        )}
+      </div>
+      {details.length > 0 && (
+        <details className="mt-1 text-xs">
+          <summary className="cursor-pointer rounded text-text-secondary focus-ring">
+            {t("policies.page.diffDetails")}
+          </summary>
+          <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto" data-testid="policy-diff-details">
+            {details.map(({ id, changes }) => (
+              <li key={id} className="break-words">
+                <b className="font-medium">{id}</b>
+                <ul className="pl-3">
+                  {changes.map((c) => (
+                    <li key={c.part}>
+                      {t("policies.page.diffField", {
+                        field: t(`policies.page.parts.${c.part}`),
+                        before: c.before || t("policies.page.diffEmpty"),
+                        after: c.after || t("policies.page.diffEmpty"),
+                      })}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   )

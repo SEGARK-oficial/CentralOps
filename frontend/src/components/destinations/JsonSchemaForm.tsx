@@ -22,6 +22,10 @@ interface JsonSchemaFormProps {
   disabled?: boolean
   /** Prefixo de id para acessibilidade (config vs delivery no mesmo form). */
   idPrefix?: string
+  /** Rótulo legível de um valor de escolha. Sem ele aparece o próprio valor. */
+  optionLabel?: (key: string, value: string) => string
+  /** Recusa do servidor por campo; aparece no campo, com `aria-invalid`. */
+  fieldErrors?: Record<string, string>
 }
 
 type Scalar = "string" | "number" | "integer" | "boolean" | "enum" | "stringmap"
@@ -101,6 +105,8 @@ export const JsonSchemaForm: React.FC<JsonSchemaFormProps> = ({
   onChange,
   disabled,
   idPrefix = "f",
+  optionLabel = (_key, value) => value,
+  fieldErrors = {},
 }) => {
   const { t } = useTranslation("destinations")
   const properties = schema.properties ?? {}
@@ -229,9 +235,10 @@ export const JsonSchemaForm: React.FC<JsonSchemaFormProps> = ({
               id={id}
               label={label + (isRequired ? " *" : "")}
               value={current != null ? String(current) : ""}
-              options={(field.enumValues ?? []).map((v) => ({ value: String(v), label: String(v) }))}
+              options={(field.enumValues ?? []).map((v) => ({ value: String(v), label: optionLabel(key, String(v)) }))}
               placeholder={t("jsonSchemaForm.selectPlaceholder")}
               disabled={disabled}
+              error={fieldErrors[key]}
               helperText={field.description}
               onValueChange={(v) => set(key, v)}
             />
@@ -253,6 +260,7 @@ export const JsonSchemaForm: React.FC<JsonSchemaFormProps> = ({
             required={isRequired}
             value={current != null ? String(current) : ""}
             helperText={field.description}
+            error={fieldErrors[key]}
             min={field.minimum}
             max={field.maximum}
             onChange={(e) => {

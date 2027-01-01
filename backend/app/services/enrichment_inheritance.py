@@ -32,7 +32,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -124,40 +124,74 @@ def missing_tables(db: Session, org_id: int, compiled) -> Set[str]:
     return referenced - existing
 
 
-def missing_sources(db: Session, org_id: int, compiled) -> List[str]:
-    """Fontes citadas pela política que a org NÃO enxerga.
+def resolve_sources(
+    db: Session, org_id: int, names: Optional[Iterable[str]] = None
+) -> Dict[str, models.EnrichmentSource]:
+    """A fonte que cada NOME vira para esta org, na precedência do motor.
 
-    Enxergar = ser a dona OU estar na lista de compartilhamento — o mesmo join
-    que ``runtime._resolve_source`` faz. Fonte desabilitada conta como
+    Sem ``names``, todas as que a organização enxerga.
+
+    Enxergar = ser a dona OU estar na lista de compartilhamento, o mesmo join de
+    ``runtime._resolve_source``. Dois empates possíveis, resolvidos como lá:
+    habilitada vence desabilitada (o motor nem olha a desabilitada) e, entre as
+    que sobram, a PRÓPRIA vence a herdada. Sem a segunda regra, uma filha que
+    cadastrasse a própria ``virustotal`` teria a validação feita contra a da
+    matriz e a consulta feita com a dela.
+    """
+    wanted = None if names is None else sorted({str(n) for n in names if n})
+    if wanted is not None and not wanted:
+        return {}
+    query = (
+        db.query(models.EnrichmentSource)
+        .outerjoin(
+            models.EnrichmentSourceOrg,
+            (models.EnrichmentSourceOrg.source_id == models.EnrichmentSource.id)
+            & (models.EnrichmentSourceOrg.organization_id == org_id),
+        )
+        .filter(
+            (models.EnrichmentSource.organization_id == org_id)
+            | (models.EnrichmentSourceOrg.id.isnot(None)),
+        )
+    )
+    if wanted is not None:
+        query = query.filter(models.EnrichmentSource.name.in_(wanted))
+    rows = sorted(
+        query.all(),
+        key=lambda s: (
+            not s.enabled,
+            int(s.organization_id) != int(org_id),
+            str(s.created_at or ""),
+            str(s.id),
+        ),
+    )
+    out: Dict[str, models.EnrichmentSource] = {}
+    for row in rows:
+        out.setdefault(str(row.name), row)
+    return out
+
+
+def missing_sources(db: Session, org_id: int, compiled) -> List[str]:
+    """Fontes citadas pela política que NÃO servem nesta org.
+
+    Entra aqui o nome que ninguém enxerga e o nome que resolve para outro
+    provedor: uma filha com fonte própria homônima, de outro tipo, mandaria a
+    credencial dela para a consulta errada. Fonte desabilitada conta como
     existente: desligar temporariamente não pode impedir de publicar.
     """
-    referenced = {r.source for r in compiled.rules if getattr(r, "source", None)}
-    if not referenced:
-        return []
-    names = list(referenced)
-    own = {
-        str(s.name)
-        for s in db.query(models.EnrichmentSource)
-        .filter(
-            models.EnrichmentSource.organization_id == org_id,
-            models.EnrichmentSource.name.in_(names),
-        )
-        .all()
-    }
-    shared = {
-        str(s.name)
-        for s in db.query(models.EnrichmentSource)
-        .join(
-            models.EnrichmentSourceOrg,
-            models.EnrichmentSourceOrg.source_id == models.EnrichmentSource.id,
-        )
-        .filter(
-            models.EnrichmentSourceOrg.organization_id == org_id,
-            models.EnrichmentSource.name.in_(names),
-        )
-        .all()
-    }
-    return sorted(referenced - own - shared)
+    cited = [
+        (str(r.source), str(getattr(r, "enricher", "") or ""))
+        for r in compiled.rules
+        if getattr(r, "source", None)
+    ]
+    resolved = resolve_sources(db, org_id, {name for name, _ in cited})
+    return sorted(
+        {
+            name
+            for name, enricher in cited
+            if name not in resolved
+            or (enricher and str(resolved[name].enricher) != enricher)
+        }
+    )
 
 
 def tables_without_version(db: Session, org_id: int, compiled) -> List[str]:

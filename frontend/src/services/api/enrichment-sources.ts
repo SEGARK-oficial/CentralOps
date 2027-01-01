@@ -1,4 +1,5 @@
 import { apiRequest } from "./_core"
+import { type EnrichmentUsage } from "./enrichment-infra"
 import type { JsonSchema } from "@/types"
 
 // ── Enriquecimento em stream (ADR-LOCAL-0002) ──────────────────────────────
@@ -51,6 +52,19 @@ export interface EnrichmentSource {
   last_test_at?: string | null
   last_test_ok?: boolean | null
   last_test_message?: string | null
+  last_test_code?: string | null
+  used_by?: EnrichmentUsage[]
+  /** Em uso por organização que este usuário não enxerga. */
+  used_elsewhere?: boolean
+}
+
+/** Fonte que uma política da organização pode citar: própria ou herdada. */
+export interface EnrichmentSourceOption {
+  name: string
+  enricher: string
+  enabled: boolean
+  inherited: boolean
+  last_test_ok?: boolean | null
 }
 
 export interface EnrichmentSourceCreateRequest {
@@ -81,6 +95,13 @@ export async function listEnrichmentSources() {
   return apiRequest<EnrichmentSource[]>("/collectors/enrichment/sources")
 }
 
+/** O que o motor enxerga para a organização, na mesma ordem de precedência. */
+export async function listEnrichmentSourceOptions(params: { organization_id: number }) {
+  return apiRequest<EnrichmentSourceOption[]>(
+    `/collectors/enrichment/source-options?organization_id=${params.organization_id}`,
+  )
+}
+
 export async function createEnrichmentSource(data: EnrichmentSourceCreateRequest) {
   return apiRequest<EnrichmentSource>("/collectors/enrichment/sources", {
     method: "POST",
@@ -101,6 +122,10 @@ export async function updateEnrichmentSource(
 export interface EnrichmentSourceTestResult {
   ok: boolean
   message: string
+  /** Estável entre idiomas: `connected`, `rejected`, `timeout`... */
+  code?: string | null
+  /** Texto cru do provedor, quando existe. Sem tradução. */
+  detail?: string | null
   sample_count?: number | null
   sample?: Record<string, unknown> | null
   elapsed_ms?: number | null

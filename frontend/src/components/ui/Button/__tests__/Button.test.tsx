@@ -5,7 +5,7 @@
  * aceita UM filho).
  */
 import { MemoryRouter, Link } from "react-router-dom"
-import { render, screen, fireEvent } from "@testing-library/react"
+import { act, render, screen, fireEvent } from "@testing-library/react"
 import { Button } from "@/components/ui/Button/Button"
 import { PlusIcon } from "lucide-react"
 import i18n from "@/i18n"
@@ -107,5 +107,41 @@ describe("Button — asChild (A11Y-41)", () => {
       </MemoryRouter>,
     )
     expect(screen.getByRole("link")).toBeInTheDocument()
+  })
+})
+
+describe("Button: foco depois do carregamento", () => {
+  // O navegador tira o foco de um botão desabilitado; o jsdom não, daí o `blur`.
+  function carrega(ui: (loading: boolean) => React.ReactElement, naEspera?: () => void) {
+    const { rerender } = render(ui(false))
+    screen.getByRole("button", { name: "Testar" }).focus()
+    rerender(ui(true))
+    act(() => (document.activeElement as HTMLElement).blur())
+    naEspera?.()
+    rerender(ui(false))
+  }
+
+  it("devolve o foco ao botão", () => {
+    carrega((loading) => <Button loading={loading}>Testar</Button>)
+    expect(screen.getByRole("button", { name: "Testar" })).toHaveFocus()
+  })
+
+  it("não rouba o foco de quem já foi para outro campo", () => {
+    carrega(
+      (loading) => (
+        <>
+          <Button loading={loading}>Testar</Button>
+          <input aria-label="Nome" />
+        </>
+      ),
+      () => screen.getByLabelText("Nome").focus(),
+    )
+    expect(screen.getByLabelText("Nome")).toHaveFocus()
+  })
+
+  it("não puxa o foco quando o botão não estava em foco", () => {
+    const { rerender } = render(<Button loading>Testar</Button>)
+    rerender(<Button>Testar</Button>)
+    expect(screen.getByRole("button", { name: "Testar" })).not.toHaveFocus()
   })
 })

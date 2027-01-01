@@ -64,7 +64,11 @@
         "on": "active",
         "off": "inactive",
         "enable": "Turn on",
-        "disable": "Turn off"
+        "disable": "Turn off",
+        "disableTitle": "Turn enrichment off for every organization?",
+        "disableBody": "No policy runs, for any organization, not even the enabled ones. Events go to the destination without context until someone turns it on again. Policies, tables and sources stay saved, and what you are editing on this screen is not lost.",
+        "enabledDone": "Enrichment is on. The rest of the form was not saved.",
+        "disabledDone": "Enrichment is off for every organization. The rest of the form was not saved."
       },
       "cache": {
         "title": "Dedicated cache (Redis)",

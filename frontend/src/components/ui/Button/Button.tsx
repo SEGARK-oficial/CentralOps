@@ -1,5 +1,5 @@
 import type React from "react"
-import { cloneElement, forwardRef, isValidElement } from "react"
+import { cloneElement, forwardRef, isValidElement, useCallback, useLayoutEffect, useRef } from "react"
 import { Slot } from "@radix-ui/react-slot"
 import { cva, type VariantProps } from "class-variance-authority"
 import { useTranslation } from "react-i18next"
@@ -13,7 +13,9 @@ const TOUCH_TARGET_SM = "[@media(pointer:coarse)]:py-[6px]" // h-8 (32px) + 2×6
 const buttonVariants = cva(
   // focus-ring: estratégia única de foco do design system (globals.css:288-295).
   // Remove variantes ad-hoc anteriores (focus-visible:outline-* / focus-visible:ring-*).
-  "inline-flex items-center justify-center gap-2 font-medium transition-colors rounded-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-ring",
+  "inline-flex items-center justify-center gap-2 font-medium transition-colors rounded-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-ring " +
+    // Em alto contraste o preenchimento some, e um botão sem borda vira texto solto.
+    "forced-colors:border forced-colors:border-[ButtonBorder]",
   {
     variants: {
       variant: {
@@ -49,9 +51,40 @@ export interface ButtonProps
   rightIcon?: React.ReactNode
 }
 
+/**
+ * Devolve o foco ao botão quando `loading` termina.
+ *
+ * `loading` desabilita o botão, e o navegador tira o foco de um botão
+ * desabilitado: quem usa teclado voltava ao começo da página a cada "Testar" ou
+ * "Salvar". Se o foco já está em outro lugar, ele fica onde está.
+ */
+function useFocusAfterLoading(loading: boolean, outer: React.ForwardedRef<HTMLButtonElement>) {
+  const node = useRef<HTMLButtonElement | null>(null)
+  const hadFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (loading) {
+      hadFocus.current = node.current !== null && document.activeElement === node.current
+      return
+    }
+    if (hadFocus.current && document.activeElement === document.body) {
+      node.current?.focus({ preventScroll: true })
+    }
+    hadFocus.current = false
+  }, [loading])
+  return useCallback(
+    (element: HTMLButtonElement | null) => {
+      node.current = element
+      if (typeof outer === "function") outer(element)
+      else if (outer) outer.current = element
+    },
+    [outer],
+  )
+}
+
 const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, asChild = false, loading = false, leftIcon, rightIcon, children, disabled, type, ...props }, ref) => {
     const { t } = useTranslation("ui")
+    const buttonRef = useFocusAfterLoading(loading, ref)
 
     // A11Y-41: `asChild` (Radix Slot) existia mas nunca tinha sido usado no
     // app — e tinha um bug latente: o `Slot` só aceita EXATAMENTE UM filho
@@ -92,7 +125,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     return (
       <button
         className={cn(buttonVariants({ variant, size, className }))}
-        ref={ref}
+        ref={buttonRef}
         disabled={disabled || loading}
         aria-disabled={disabled || loading}
         type={type ?? "button"}

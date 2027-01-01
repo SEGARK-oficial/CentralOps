@@ -68,6 +68,56 @@ describe("ExecutionPanel", () => {
     expect(screen.getByText("consulta remota")).toBeInTheDocument()
   })
 
+  it("diz o motivo em linguagem de operador e mantém o texto do provedor", async () => {
+    mockedApi.getEnrichmentActivity.mockResolvedValue({
+      organization_id: 1,
+      entries: [
+        {
+          ts: NOW - 30,
+          kind: "remote_batch",
+          ok: false,
+          rule_id: "a",
+          reason: "auth",
+          message: "O provedor recusou a credencial.",
+          detail: "HTTP 401: invalid api key",
+        },
+        { ts: NOW - 40, kind: "remote_batch", ok: false, rule_id: "b", reason: "motivo_novo" },
+      ],
+    })
+
+    render(<ExecutionPanel />)
+
+    const known = await screen.findByTestId("activity-0")
+    expect(known).toHaveTextContent("O provedor recusou a credencial.")
+    expect(known).toHaveTextContent("HTTP 401: invalid api key")
+    const unknown = screen.getByTestId("activity-1")
+    expect(unknown).toHaveTextContent("A consulta não foi concluída.")
+    expect(unknown).not.toHaveTextContent("motivo_novo")
+  })
+
+  it("separa sem resposta, erro e fora do alcance da fonte", async () => {
+    mockedApi.getEnrichmentMetrics.mockResolvedValue({
+      organization_id: 1,
+      range_minutes: 60,
+      policy_name: "p",
+      rules: [
+        { rule_id: "calada", enricher: "virustotal", source: "vt", hit: 0, miss: 0, skipped: 0, degraded: 8, error: 2 },
+        { rule_id: "interna", enricher: "virustotal", source: "vt", hit: 0, miss: 0, skipped: 50, degraded: 0, error: 0 },
+      ],
+    })
+
+    render(<ExecutionPanel />)
+
+    const silent = await screen.findByTestId("metric-calada")
+    expect(silent).toHaveTextContent("Sem resposta")
+    expect(silent).toHaveTextContent("8 sem resposta (80%)")
+    expect(silent).toHaveTextContent("2 com erro (20%)")
+    // IP interno numa lista pública não é falha: alarme aqui mandaria trocar a credencial.
+    const internal = screen.getByTestId("metric-interna")
+    expect(internal).toHaveTextContent("Fora do alcance da fonte")
+    expect(internal).not.toHaveTextContent(/sem resposta|erro/i)
+  })
+
   it("distingue regra muda de regra com 0% de acerto", async () => {
     mockedApi.getEnrichmentMetrics.mockResolvedValue({
       organization_id: 1,

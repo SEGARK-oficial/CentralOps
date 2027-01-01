@@ -32,6 +32,7 @@ export const DOCS = {
   // (`anatomia-de-uma-regra`) não existe mais na página publicada.
   ruleAnatomy: docsUrl("normalization/dsl-spec", "estrutura-de-uma-regra"),
   howMappingWorks: docsUrl("normalization/overview"),
+  enrichment: docsUrl("enrichment/overview"),
   editionsUpgrade: docsUrl("editions/upgrade"),
   backfill: docsUrl("pipelines/backfill"),
 } as const

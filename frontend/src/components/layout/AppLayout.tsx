@@ -87,7 +87,15 @@ export const AppLayout: React.FC = () => {
       isFirstRender.current = false
       return
     }
+    // Aba que é rota (ex.: `/enrichment/sources`) troca de caminho sem trocar de
+    // página: o controle usado continua na tela, e tirar o foco dele mandaria
+    // quem navega por setas de volta ao topo. Só vale se ele de fato ficou.
+    const keep = (location.state as { preserveFocus?: boolean } | null)?.preserveFocus === true
+    const active = document.activeElement
+    if (keep && active !== mainRef.current && mainRef.current?.contains(active)) return
     mainRef.current?.focus()
+    // `location.state` viaja com o caminho; sozinho ele não é troca de página.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname])
 
   return (
@@ -124,7 +132,9 @@ export const AppLayout: React.FC = () => {
             ref={mainRef}
             id="main-content"
             tabIndex={-1}
-            className="flex-1 overflow-y-auto bg-surface-secondary focus:outline-none"
+            // Página com rodapé fixo marca o rodapé com `data-sticky-footer`: o
+            // recuo de rolagem impede que ele cubra o campo que recebe foco.
+            className="flex-1 overflow-y-auto bg-surface-secondary focus:outline-none has-[[data-sticky-footer]]:scroll-pb-36"
             aria-label={t("mainContent")}
           >
             {/* Editor denso = full-bleed (sem max-w-screen-2xl); demais rotas = container centrado de leitura. */}

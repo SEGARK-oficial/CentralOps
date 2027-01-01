@@ -9,43 +9,44 @@ import { Textarea } from "@/components/ui/Textarea/Textarea"
 import { Notice } from "@/components/ui/Notice/Notice"
 import { usePlatform } from "@/contexts/PlatformContext"
 import { useFirstInvalidFocus } from "@/hooks/useFirstInvalidFocus"
+import { describeError, errorField as errorFieldOf } from "./enrichmentErrors"
 import * as api from "@/services/api"
 import type { EnrichmentPolicy } from "@/services/api"
-
-// `Select` não encaminha `ref` (não é forwardRef) — `registerField` só cobre
-// `Input`/`Textarea`. Para o Select, o id explícito + `document.getElementById`
-// é o jeito de focar o trigger sem reescrever o componente.
-const ORG_SELECT_ID = "create-policy-org"
 
 interface CreatePolicyModalProps {
   open: boolean
   onClose: () => void
   onCreated: (policy: EnrichmentPolicy) => void
+  /** Organização já decidida por quem abriu (próximo passo de uma tabela). */
+  initialOrganizationId?: number
 }
 
 /**
  * Cria uma política DESLIGADA e sem versão — criar não habilita (mesmo modelo
  * das tabelas): publicar a primeira versão e habilitar são passos distintos,
- * feitos em {@link PolicyVersionsModal}.
+ * feitos no editor ({@link EnrichmentPolicyPage}).
  */
 export const CreatePolicyModal: React.FC<CreatePolicyModalProps> = ({
   open,
   onClose,
   onCreated,
+  initialOrganizationId,
 }) => {
   const { t } = useTranslation("enrichment")
   const { organizations, selectedOrgId } = usePlatform()
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
-  const [organizationId, setOrganizationId] = useState<number | null>(selectedOrgId)
+  // Uma organização só não é escolha: já vem preenchida.
+  const startOrg =
+    initialOrganizationId ?? selectedOrgId ?? (organizations.length === 1 ? organizations[0].id : null)
+  const [organizationId, setOrganizationId] = useState<number | null>(startOrg)
   const [submitting, setSubmitting] = useState(false)
-  const errorId = "create-policy-modal-error"
   const { error, errorField, registerField, failField, failGeneral, clearError } = useFirstInvalidFocus<
     "name" | "organizationId"
   >()
 
   useEffect(() => {
-    if (open) setOrganizationId(selectedOrgId)
+    if (open) setOrganizationId(startOrg)
     // Só na ABERTURA do modal — `selectedOrgId` mudando com o modal já aberto
     // não deve pisar a escolha que o operador já fez no formulário.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -73,8 +74,6 @@ export const CreatePolicyModal: React.FC<CreatePolicyModalProps> = ({
     }
     if (organizationId == null) {
       failField("organizationId", t("policies.form.organizationRequired"))
-      // Select não encaminha ref — foca o trigger pelo id (ver comentário no topo do arquivo).
-      document.getElementById(ORG_SELECT_ID)?.focus()
       return
     }
     setSubmitting(true)
@@ -88,7 +87,8 @@ export const CreatePolicyModal: React.FC<CreatePolicyModalProps> = ({
       reset()
       onCreated(policy)
     } catch (err) {
-      failGeneral(err instanceof Error ? err.message : String(err))
+      if (errorFieldOf(err) === "name") failField("name", describeError(err, t))
+      else failGeneral(describeError(err, t))
     } finally {
       setSubmitting(false)
     }
@@ -97,19 +97,17 @@ export const CreatePolicyModal: React.FC<CreatePolicyModalProps> = ({
   return (
     <Modal open={open} onClose={handleClose} title={t("policies.form.createTitle")} size="md">
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-        {error && (
-          <Notice id={errorId} variant="danger" title={error} live="assertive" />
-        )}
+        {error && !errorField && <Notice variant="danger" title={error} live="assertive" />}
 
         <Select
-          id={ORG_SELECT_ID}
+          ref={registerField("organizationId")}
+          id="create-policy-org"
           label={t("tables.form.organization")}
           value={organizationId ?? ""}
           onValueChange={(v) => setOrganizationId(v === "" ? null : Number(v))}
           options={orgOptions}
           placeholder={t("tables.form.organizationPlaceholder")}
           error={errorField === "organizationId" ? error ?? undefined : undefined}
-          aria-describedby={errorField === "organizationId" ? errorId : undefined}
         />
 
         <Input
@@ -120,8 +118,7 @@ export const CreatePolicyModal: React.FC<CreatePolicyModalProps> = ({
           required
           autoFocus
           placeholder={t("policies.form.namePlaceholder")}
-          aria-invalid={errorField === "name" ? "true" : undefined}
-          aria-describedby={errorField === "name" ? errorId : undefined}
+          error={errorField === "name" ? error ?? undefined : undefined}
         />
 
         <Textarea

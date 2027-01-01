@@ -86,6 +86,13 @@ export async function listEnrichmentTables() {
   return apiRequest<EnrichmentTable[]>("/collectors/enrichment/tables")
 }
 
+/** Nomes de campo da versão publicada, para sugerir o "campo do resultado". */
+export async function getEnrichmentTableFields(tableId: string) {
+  return apiRequest<{ table_id: string; entry_count: number; fields: string[] }>(
+    `/collectors/enrichment/tables/${encodeURIComponent(tableId)}/fields`,
+  )
+}
+
 export async function listEnrichmentPolicies() {
   return apiRequest<EnrichmentPolicy[]>("/collectors/enrichment/policies")
 }
@@ -107,6 +114,7 @@ export interface EnrichmentTableVersion {
   approx_bytes: number
   commit_message: string
   author_user_id: number | null
+  author?: string | null
   created_at: string | null
   is_current: boolean
   invalid_rows: number
@@ -149,7 +157,12 @@ export async function getEnrichmentTableVersion(tableId: string, versionId: stri
 
 export async function commitEnrichmentTableVersion(
   tableId: string,
-  data: { rows: Record<string, Record<string, unknown>>; commit_message: string },
+  data: {
+    rows: Record<string, Record<string, unknown>>
+    commit_message: string
+    /** Versão sobre a qual se trabalhou; `null` = a tabela não tinha versão. */
+    base_version_id?: string | null
+  },
 ) {
   return apiRequest<EnrichmentTableVersion>(`/collectors/enrichment/tables/${encodeURIComponent(tableId)}/versions`, {
     method: "POST",
@@ -157,10 +170,18 @@ export async function commitEnrichmentTableVersion(
   })
 }
 
-export async function rollbackEnrichmentTable(tableId: string, versionId: string) {
+export async function rollbackEnrichmentTable(
+  tableId: string,
+  versionId: string,
+  /** Omitido = não confere se a versão vigente mudou. */
+  baseVersionId?: string | null,
+) {
   return apiRequest<EnrichmentTable>(`/collectors/enrichment/tables/${encodeURIComponent(tableId)}/rollback`, {
     method: "POST",
-    body: JSON.stringify({ version_id: versionId }),
+    body: JSON.stringify({
+      version_id: versionId,
+      ...(baseVersionId !== undefined ? { base_version_id: baseVersionId } : {}),
+    }),
   })
 }
 

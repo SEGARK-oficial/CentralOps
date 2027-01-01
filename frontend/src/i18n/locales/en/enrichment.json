@@ -10,7 +10,11 @@
     "policies": "Policies ({{count}})",
     "sources": "Sources ({{count}})",
     "execution": "Execution",
-    "overview": "Overview"
+    "overview": "Overview",
+    "policiesPlain": "Policies",
+    "sourcesPlain": "Sources",
+    "tablesPlain": "Tables",
+    "catalogPlain": "Catalog"
   },
   "mode": {
     "local": "per event",
@@ -66,13 +70,32 @@
       "commitMessagePlaceholder": "e.g.: initial inventory",
       "publish": "Publish version",
       "published": "Version published",
-      "publishedDetail": "{{entries}} entrie(s) published; {{invalid}} invalid row(s) discarded.",
       "history": "Version history",
       "empty": "No version published yet.",
       "current": "current",
-      "invalidCount": "{{count}} invalid",
-      "entriesShort": "{{count}} entries",
-      "rollback": "Roll back to this"
+      "rollback": "Roll back to this",
+      "discardMessage": "The loaded file and what you typed will be lost. Nothing was published.",
+      "currentUnread": "Could not read the current version to compare",
+      "publishedEntries_one": "v{{version}} is live with {{count}} entry.",
+      "publishedEntries_other": "v{{version}} is live with {{count}} entries.",
+      "publishedDiscarded_one": "{{count}} row of the file was left out.",
+      "publishedDiscarded_other": "{{count}} rows of the file were left out.",
+      "discardTitle_one": "Publish without {{count}} row?",
+      "discardTitle_other": "Publish without {{count}} rows?",
+      "discardBody_one": "{{count}} row of the file has an empty, invalid or repeated key and does not go into the table. The other {{valid}} do.",
+      "discardBody_other": "{{count}} rows of the file have an empty, invalid or repeated key and do not go into the table. The other {{valid}} do.",
+      "blindTitle": "Publish without comparing?",
+      "blindBody": "The current version could not be read, so there is no way to tell what this publication removes. Publishing replaces the whole table.",
+      "publishAnyway": "Publish anyway",
+      "rolledBack": "v{{version}} is current again.",
+      "rollbackTitle": "Go back to v{{version}}?",
+      "rollbackBody_one": "The table goes back to the {{count}} entry of v{{version}} from the next collection cycle, for every rule that uses it. No version is deleted.",
+      "rollbackBody_other": "The table goes back to the {{count}} entries of v{{version}} from the next collection cycle, for every rule that uses it. No version is deleted.",
+      "rollbackConfirm": "Go back to v{{version}}",
+      "entriesShort_one": "{{count}} entry",
+      "entriesShort_other": "{{count}} entries",
+      "invalidCount_one": "{{count}} invalid",
+      "invalidCount_other": "{{count}} invalid"
     },
     "csv": {
       "modeLabel": "How to send the content",
@@ -102,17 +125,23 @@
       "new": "new",
       "updated": "changed",
       "same": "unchanged",
-      "more": "… and {{count}} more line(s)",
       "needsRows": "No valid line to publish. Choose a file and the key column.",
       "overLimitTitle": "Content over the per-table limit",
       "overLimitBody": "The server would refuse this version. Drop context columns or split the table.",
       "removalTitle": "This publish removes entries",
-      "removalBody": "{{count}} key(s) disappear, among them {{sample}}. Publishing replaces the whole version — check that this is the right file.",
       "issue": {
         "invalid_key": "invalid key",
         "empty_key": "empty key",
         "duplicate_key": "duplicate key"
-      }
+      },
+      "sizeOf": "{{size}} of {{max}}",
+      "preview": "Row preview",
+      "noProblems": "Nothing changes and no row failed.",
+      "showMore": "Show more",
+      "more_one": "and {{count}} more row",
+      "more_other": "and {{count}} more rows",
+      "removalBody_one": "{{count}} key disappears: {{sample}}. Publishing replaces the whole version, so check that this is the right file.",
+      "removalBody_other": "{{count}} keys disappear, including {{sample}}. Publishing replaces the whole version, so check that this is the right file."
     },
     "table": {
       "name": "Table",
@@ -122,8 +151,19 @@
       "usedBy": "Used by",
       "unused": "no rule",
       "usedByRules_one": "{{count}} rule",
-      "usedByRules_other": "{{count}} rules"
-    }
+      "usedByRules_other": "{{count}} rules",
+      "actions": "Actions",
+      "searchPlaceholder": "Name, description or organization",
+      "filterAll": "All ({{count}})",
+      "filterNoVersion": "No published version ({{count}})",
+      "filterUnused": "Unused ({{count}})",
+      "noMatch": "No table matches the filter.",
+      "label": "Enrichment tables"
+    },
+    "entriesCount_one": "{{count}} entry",
+    "entriesCount_other": "{{count}} entries",
+    "ofMax": "of {{max}}",
+    "deleteFor": "Delete table {{name}}"
   },
   "policies": {
     "emptyTitle": "No policies yet",
@@ -143,24 +183,18 @@
       "create": "New policy"
     },
     "versions": {
-      "title": "Versions of {{name}}",
-      "enabledNow": "Policy active. It applies to new events for this organization.",
-      "disabledNow": "This policy is disabled.",
       "needsVersionToEnable": "Publish a version before enabling.",
       "enable": "Enable",
       "disable": "Disable",
-      "publishNew": "Publish a new version",
-      "published": "Version published",
-      "publishedDetail": "{{count}} rule(s) published.",
       "rules": "Rules",
-      "ruleCount": "{{count}} rule(s)",
+      "ruleCount_one": "{{count}} rule",
+      "ruleCount_other": "{{count}} rules",
       "rulesEmpty": "Add at least one rule before publishing.",
       "ruleId": "Rule id",
-      "enricher": "Enricher",
-      "removeRule": "Remove rule",
+      "enricher": "Lookup",
       "table": "Table",
-      "tableNone": "(none)",
-      "tableHint": "Only used by table enrichers (table_exact, table_cidr).",
+      "tableNone": "(choose a table)",
+      "tableHint": "Only tables of this organization in the format this lookup reads are listed.",
       "keySource": "Key source",
       "keySourceHint": "Path inside the normalized event, e.g.: normalized.src_endpoint.ip",
       "keyKind": "Key type",
@@ -168,34 +202,43 @@
       "addOutput": "Add output",
       "outputFrom": "Result field",
       "outputTarget": "Writes to",
-      "removeOutput": "Remove output",
       "tags": "Tags",
       "tagsHint": "Written to _centralops.enrichment_tags, usable in other rules' conditions and in routes. Enter or comma adds one.",
       "onMiss": "On miss",
       "onError": "On error",
       "addRule": "Add rule",
-      "publish": "Publish version",
       "dryRun": {
         "title": "Test before publishing",
         "run": "Test",
-        "hint": "Applies the rules above to a sample event, without publishing anything or touching real traffic.",
         "sample": "Sample event (JSON)",
-        "tables": "Simulated tables (optional, JSON)",
-        "tablesHint": "{rule_id: {key: {field: value}}}. Tests without publishing the real table.",
         "needsRules": "Add at least one rule before testing.",
         "invalidSample": "The sample event is not valid JSON.",
-        "invalidTables": "The simulated tables are not valid JSON.",
         "bytesAdded": "+{{count}} bytes",
-        "hits": "hit(s)",
-        "misses": "miss(es)",
-        "errors": "error(s)"
+        "scope": "Uses the published tables of this organization. It publishes nothing and does not query external services.",
+        "sampleFrom": "{{origin}}, normalized by mapping v{{version}}",
+        "originsFailed": "Could not load the sources of real events",
+        "originsUnavailable": "Real event samples are unavailable right now. Paste an event below to test.",
+        "origin_one": "{{origin}} ({{count}} sample)",
+        "origin_other": "{{origin}} ({{count}} samples)",
+        "summary_one": "{{hits}} of {{count}} rule found a result for this event.",
+        "summary_other": "{{hits}} of {{count}} rules found a result for this event.",
+        "outdated": "The rules changed after this test. Run it again to check.",
+        "external": "External lookups are not made in this test.",
+        "externalLink": "Test the source in Sources",
+        "enriched": "See the event after the rules",
+        "status": {
+          "hit": "matched",
+          "miss": "not found",
+          "not_applicable": "does not apply",
+          "not_tested": "not tested",
+          "error": "error"
+        }
       },
       "source": "Configured source",
       "sourceNone": "(select)",
-      "sourceRequired": "Required: this enricher needs a credential.",
+      "sourceRequired": "Choose the source this rule queries.",
       "sourceHint": "The credential lives in the source, never in the rule.",
       "editingFrom": "Editing from v{{version}}",
-      "replaceWarning": "Publishing replaces every rule in the policy. The editor opens with the current version's rules, so keep the ones that should stay in effect.",
       "loadIntoEditor": "Load into editor",
       "removeTag": "Remove the {{tag}} tag",
       "addAlternative": "Add alternative",
@@ -223,7 +266,6 @@
       "cannotChain": "This rule already has another condition. A gate has a single key, so chaining would erase the condition you wrote.",
       "keySourceHintMapped": "Suggestions come from the fields this organization's active mappings actually write. A path outside the list compiles but never matches.",
       "shadowedNow": "Enabled, but an older policy is active for this organization. Disable it for this one to apply.",
-      "onePerOrg": "Only one policy is applied per organization: the oldest enabled one.",
       "onMissOptions": {
         "skip": "Skip",
         "tag": "Tag",
@@ -232,7 +274,53 @@
       "onErrorOptions": {
         "skip": "Skip",
         "tag": "Tag"
-      }
+      },
+      "newRuleId": "rule",
+      "alternativeSuffix": "alternative",
+      "removed": "Rule {{rule}} removed from the draft",
+      "undoRemove": "Undo",
+      "ruleNamed": "Rule {{rule}}",
+      "removeRuleNamed": "Remove rule {{rule}}",
+      "removeOutputOf": "Remove output {{number}} from rule {{rule}}",
+      "ignoreCase": "Ignore upper and lower case",
+      "ignoreCaseHint": "Table keys are stored in lower case. Without this, an event with ALICE does not find the row alice.",
+      "tableRequired": "Choose the table this rule looks up.",
+      "tableNoneAvailable": "This organization has no table in this format yet. Create one in the Tables tab.",
+      "tableUnpublished": "{{name}} (no published version)",
+      "tableUnpublishedHint": "The table is empty. The rule only finds something after you publish its content.",
+      "tableGone": "{{name}} (does not exist in this organization)",
+      "tableWrongFormat": "{{name}} (different key format)",
+      "sourceOff": "{{name}} (disabled)",
+      "sourceInherited": "{{name}} (from the parent organization)",
+      "sourceGone": "{{name}} (does not exist in this organization)",
+      "sourceNoneAvailable": "This organization has no source for this provider yet. Create one in the Sources tab.",
+      "sourceFailedTest": "The last test of this source failed. Check the credential in the Sources tab.",
+      "outputFromHint": "Table fields: {{fields}}.",
+      "outputFromUnknown": "Table {{table}} has no field {{field}}. It has: {{fields}}.",
+      "outputFromUnknownSource": "This provider does not return the field {{field}}.",
+      "publishedVersion": "v{{version}} was published",
+      "publishedAndEnabled": "v{{version}} was published and the policy is in effect",
+      "publishedDetail_one": "{{count}} rule applies to new events.",
+      "publishedDetail_other": "{{count}} rules apply to new events.",
+      "publishedStillOff_one": "{{count}} rule published. The policy is still off: no event changes until you enable it.",
+      "publishedStillOff_other": "{{count}} rules published. The policy is still off: no event changes until you enable it.",
+      "publishedNotEnabled": "The version was published, but the policy is still off. {{reason}}",
+      "enabledDone": "Policy enabled. It applies to new events.",
+      "disabledDone": "Policy disabled. New events go through without this context.",
+      "rolledBack": "v{{version}} is current again",
+      "rollbackTo": "Roll back to v{{version}}",
+      "rollbackTitle": "Roll back to v{{version}}?",
+      "rollbackBody": "The rules of v{{version}} replace those of v{{current}} for new events of {{org}}, from the next collection cycle. v{{current}} stays in the history.",
+      "rollbackBodyOff": "v{{version}} becomes the current version in place of v{{current}}. The policy of {{org}} is off, so no event changes now.",
+      "rollbackConfirm": "Roll back to v{{version}}",
+      "loadVersion": "Load v{{version}} into the editor",
+      "loadTitle": "Load v{{version}} into the editor?",
+      "loadBody": "Its rules replace what is in the editor, and the unpublished changes are lost. Nothing changes in production until you publish.",
+      "loadConfirm": "Load v{{version}}",
+      "loaded": "Rules of v{{version}} in the editor",
+      "loadedBody": "Nothing changed in production yet. Review and publish to apply.",
+      "disableTitle": "Disable {{name}}?",
+      "disableBody": "New events of {{org}} stop getting context from the next collection cycle. Rules, versions and tables stay saved."
     },
     "active": "active",
     "shadowed": "enabled, not applied",
@@ -259,7 +347,34 @@
       "diffRemoved_other": "−{{count}} rules ({{names}})",
       "diffReordered": "order changed",
       "ruleIndex_one": "{{count}} rule in this policy",
-      "ruleIndex_other": "{{count}} rules in this policy"
+      "ruleIndex_other": "{{count}} rules in this policy",
+      "diffDetails": "What changed inside the rules",
+      "diffField": "{{field}}: {{before}} → {{after}}",
+      "diffEmpty": "(empty)",
+      "parts": {
+        "enricher": "Lookup",
+        "table": "Table",
+        "source": "Source",
+        "key": "Key source",
+        "kind": "Key type",
+        "ignoreCase": "Key adjustments",
+        "when": "When to apply",
+        "outputs": "Outputs",
+        "tags": "Tags",
+        "on_miss": "If not found",
+        "on_error": "On error",
+        "other": "Other settings"
+      },
+      "discardBody": "The editor goes back to the current version's rules. What you wrote and did not publish is lost.",
+      "ruleNotFound": "Rule {{rule}} no longer exists in this version of the policy.",
+      "optionsFailed": "Could not load the available tables, sources and lookups. {{reason}}",
+      "publishOnly": "Only publish v{{version}}",
+      "publishAndEnable": "Publish v{{version}} and enable",
+      "otherActive": "Policy {{name}} is already in effect in this organization. Disable it to be able to enable this one.",
+      "notPublished_one": "Not published: fix the highlighted field in the rule.",
+      "notPublished_other": "Not published: fix the {{count}} fields below.",
+      "activeBlocked": "In effect, but something stops it from working",
+      "activeBlockedLink": "See the steps in the overview"
     },
     "duplicate": {
       "title": "Copy {{name}} to another organization",
@@ -313,7 +428,7 @@
     "template": {
       "title": "Headquarters template",
       "badge": "template",
-      "description": "Applies the SAME rules to child organizations. Each one gets its own version, with its own history and rollback — there is no policy that applies to all at once. It works because a rule references tables and sources by NAME, and the name is resolved in each organization.",
+      "description": "Applies the SAME rules to child organizations. Each one gets its own version, with its own history and rollback: there is no policy that applies to all at once. It works because a rule references tables and sources by NAME, and the name is resolved in each organization.",
       "mark": "Mark as template",
       "unmark": "Stop being a template",
       "checking": "Checking what exists in each organization…",
@@ -344,7 +459,7 @@
         "applied": "applied"
       },
       "communityTitle": "Apply this policy to several customers",
-      "communityBody": "In the Community edition, use \"Copy to another organization\" — one at a time, with the same prerequisite check. The Enterprise edition marks the policy as a headquarters template and applies it to every child at once, checking each organization.",
+      "communityBody": "In the Community edition, use \"Copy to another organization\", one at a time, with the same prerequisite check. The Enterprise edition marks the policy as a headquarters template and applies it to every child at once, checking each organization.",
       "communityLink": "See the editions",
       "syncLabel": "Keep children in sync",
       "syncHint": "Publishing or rolling back this template reapplies it to the children, and a new child gets the template right away. Each child keeps its own version and history.",
@@ -354,12 +469,19 @@
       "childEnabled": "enabled",
       "childDisabled": "disabled",
       "applyAndEnable": "Apply and enable"
-    }
+    },
+    "searchPlaceholder": "Name, description or organization",
+    "filterAll": "All ({{count}})",
+    "filterActive": "In effect ({{count}})",
+    "filterInactive": "Inactive ({{count}})",
+    "filterNoVersion": "No published version ({{count}})",
+    "noMatch": "No policy matches the filter.",
+    "pagination": "Policy pages"
   },
   "errorTitle": "Failed to load enrichment",
   "sources": {
     "emptyTitle": "No configured sources",
-    "emptyDescription": "A source is an instance of an enricher in this organization: the endpoint and credential it runs with here.",
+    "emptyDescription": "A source is this organization's link to a provider: the address and credential used for its lookups.",
     "secretConfigured": "credential set",
     "secretMissing": "no credential",
     "disabled": "disabled",
@@ -375,11 +497,11 @@
       "nameRequired": "Enter a name for the source.",
       "nameImmutable": "The name cannot change after creation, because rules reference it.",
       "organizationRequired": "Select an organization. The credential is bound to it.",
-      "enricher": "Enricher",
+      "enricher": "Provider",
       "description": "Description",
       "configLegend": "Configuration",
       "secret": "Credential",
-      "secretRequired": "This enricher requires a credential.",
+      "secretRequired": "This provider requires a credential.",
       "secretHint": "Sent once and encrypted by the server; the API never returns it. Required: {{names}}.",
       "secretKeepPlaceholder": "•••••••• (leave empty to keep)",
       "create": "New source",
@@ -389,18 +511,30 @@
       "shareDescendantsHint": "The credential serves this organization's whole subtree. New children get it immediately. Unchecking later keeps the current children in the list below.",
       "egressRequired": "Confirm sending indicators to a third party before saving.",
       "egressAck": "I authorize sending this organization's indicators to {{name}}",
-      "egressAckHint": "Indicators that pass the rule's condition ({{kinds}}) leave your infrastructure. What the condition blocks never leaves."
+      "egressAckHint": "Indicators that pass the rule's condition ({{kinds}}) leave your infrastructure. What the condition blocks never leaves.",
+      "secretHintEdit": "Leave empty to keep the current one. If you change the source address, enter the credential again.",
+      "secretName": {
+        "token": "token",
+        "api_token": "API token",
+        "api_key": "API key"
+      }
     },
     "test": {
       "title": "Test connection",
       "run": "Test",
       "hint": "Queries the real source with the stored credential, in reduced mode. Publishes nothing.",
-      "sampleCount": "{{count}} record(s) in the sample.",
-      "hintDraft": "Queries the provider with the values in this form, including a credential you have not saved yet. Nothing is written."
+      "sampleCount_one": "{{count}} record in the sample.",
+      "sampleCount_other": "{{count}} records in the sample.",
+      "hintDraft": "Queries the provider with the values in this form, including a credential you have not saved yet. Nothing is written.",
+      "notRun": "The test did not run: {{reason}}",
+      "passed": "answered",
+      "failed": "failed",
+      "runFor": "Test source {{name}}",
+      "lastFailed": "The last test of this source failed"
     },
     "table": {
       "source": "Source",
-      "enricher": "Enricher",
+      "enricher": "Provider",
       "egress": "Egress",
       "credential": "Credential",
       "lastTest": "Last test",
@@ -413,11 +547,15 @@
       "noMatch": "No source matches the filter.",
       "neverTested": "never tested",
       "noSecretNeeded": "not required",
-      "agoDays_one": "{{count}} day ago",
-      "agoDays_other": "{{count}} days ago",
       "ownerPlusChildren_one": "{{owner}} + {{count}} child",
-      "ownerPlusChildren_other": "{{owner}} + {{count}} children"
-    }
+      "ownerPlusChildren_other": "{{owner}} + {{count}} children",
+      "searchPlaceholder": "Name, provider or organization",
+      "label": "Configured sources"
+    },
+    "deleteFor": "Delete source {{name}}",
+    "testedTitle": "Source {{name}} answered",
+    "savedTitle": "Source {{name}} saved",
+    "savedBody": "It has not been tested yet. Use Test on its row to check the credential."
   },
   "catalog": {
     "searchPlaceholder": "Search enrichment source",
@@ -425,11 +563,257 @@
     "mode": {
       "local": "per event",
       "remote": "per batch"
+    },
+    "items": {
+      "table_exact": {
+        "label": "Customer table (exact key)",
+        "description": "Your own versioned context table, matched when the key is equal. No network, no third party, no query limits."
+      },
+      "table_cidr": {
+        "label": "Customer table (network ranges, CIDR)",
+        "description": "Address plan, network inventory or block list in CIDR. The most specific range wins: with 10.0.0.0/16 and 10.0.5.0/24 in the table, IP 10.0.5.7 gets the /24."
+      },
+      "geoip": {
+        "label": "GeoIP and ASN (MaxMind)",
+        "description": "Country, city, coordinates and ASN from a MaxMind .mmdb database installed on the server. No network: it runs per event. The database does not ship with the product."
+      },
+      "taxii": {
+        "label": "TAXII 2.1",
+        "description": "Indicators from any platform that speaks TAXII 2.1 (MISP, OpenCTI, Anomali, ThreatConnect, EclecticIQ), synced as a local table and looked up per event."
+      },
+      "opencti": {
+        "label": "OpenCTI",
+        "description": "Reputation and context of indicators from your OpenCTI instance, synced as a local table and looked up per event."
+      },
+      "virustotal": {
+        "label": "VirusTotal",
+        "description": "How many engines flagged the file, domain, URL or IP as malicious. Sends the indicator to VirusTotal."
+      },
+      "abuseipdb": {
+        "label": "AbuseIPDB",
+        "description": "Abuse reports and confidence score for IP addresses. Sends the IP to AbuseIPDB."
+      },
+      "otx": {
+        "label": "AlienVault OTX",
+        "description": "Campaigns and malware families linked to the indicator in the OTX community. Sends the indicator to OTX."
+      },
+      "greynoise": {
+        "label": "GreyNoise",
+        "description": "Tells mass internet scanning apart from traffic aimed at you. Sends the IP to GreyNoise."
+      }
+    },
+    "categories": {
+      "tabela_do_cliente": "Customer table",
+      "geolocalizacao": "Geolocation",
+      "threat_intel": "Threat intelligence"
+    },
+    "fields": {
+      "file": {
+        "label": "Database file",
+        "hint": "Only the file name on the server, for example GeoLite2-City.mmdb."
+      },
+      "kind": {
+        "label": "Database type",
+        "hint": "It must match the file. City includes the country fields."
+      },
+      "url": {
+        "label": "Server address",
+        "hint": "With https, for example https://tip.example.com. Changing the address requires entering the credential again."
+      },
+      "api_root": {
+        "label": "TAXII API path",
+        "hint": "The server's api-root. The default usually works."
+      },
+      "collection": {
+        "label": "Collection",
+        "hint": "Id of the TAXII collection the indicators come from."
+      },
+      "auth_mode": {
+        "label": "Authentication",
+        "hint": "How the server receives the credential."
+      },
+      "username": {
+        "label": "User name",
+        "hint": "Only for user and password authentication."
+      },
+      "min_confidence": {
+        "label": "Minimum confidence",
+        "hint": "From 0 to 100. Indicators below this are ignored."
+      },
+      "min_score": {
+        "label": "Minimum score",
+        "hint": "From 0 to 100. Indicators below this are ignored."
+      },
+      "min_confidence_score": {
+        "label": "Minimum abuse confidence",
+        "hint": "From 0 to 100. Below this the IP counts as not found."
+      },
+      "page_size": {
+        "label": "Items per page",
+        "hint": "How many items each request brings. More items, fewer requests."
+      },
+      "max_pages": {
+        "label": "Maximum pages",
+        "hint": "Limits how many pages are read in each sync."
+      },
+      "timeout_s": {
+        "label": "Time limit (seconds)",
+        "hint": "Without an answer in this time, the lookup counts as a failure."
+      },
+      "verify_tls": {
+        "label": "Check the server certificate",
+        "hint": "Turn off only in a test environment with a self-signed certificate."
+      },
+      "preset": {
+        "label": "What to sync",
+        "hint": "Type of data brought from OpenCTI."
+      },
+      "query": {
+        "label": "Custom query (GraphQL)",
+        "hint": "Optional. Replaces the built-in query."
+      },
+      "key_kind": {
+        "label": "Indicator type",
+        "hint": "What this source looks up. Use one source per type."
+      },
+      "max_keys_per_batch": {
+        "label": "Indicators per batch",
+        "hint": "Maximum looked up per batch of events. The rest goes through without context."
+      },
+      "concurrency": {
+        "label": "Lookups at the same time",
+        "hint": "Higher answers sooner, but uses up the per-minute limit faster."
+      },
+      "requests_per_minute": {
+        "label": "Limit per minute",
+        "hint": "The one in your plan with the provider. Above it, lookups wait for the next window and the event goes through without context."
+      },
+      "requests_per_day": {
+        "label": "Limit per day",
+        "hint": "The one in your plan with the provider. Empty means no daily limit."
+      },
+      "max_age_days": {
+        "label": "Maximum report age (days)",
+        "hint": "Older reports do not count."
+      },
+      "max_pulses": {
+        "label": "Maximum campaigns per indicator",
+        "hint": "How many OTX pulses go into the event."
+      },
+      "tier": {
+        "label": "Subscribed plan",
+        "hint": "It must match the key: each plan uses a different address."
+      }
+    },
+    "choices": {
+      "kind": {
+        "city": "City",
+        "country": "Country",
+        "asn": "ASN"
+      },
+      "auth_mode": {
+        "basic": "User and password",
+        "bearer": "Token",
+        "none": "No authentication"
+      },
+      "preset": {
+        "ip": "IP addresses",
+        "domain": "Domains",
+        "url": "URLs",
+        "file_hash": "File hashes",
+        "mac": "MAC addresses",
+        "all_observables": "All observables",
+        "indicators": "Indicators"
+      },
+      "key_kind": {
+        "ip": "IP address",
+        "domain": "Domain",
+        "url": "URL",
+        "file_hash": "File hash",
+        "hostname": "Host name",
+        "cve": "CVE"
+      },
+      "tier": {
+        "community": "Community (free)",
+        "enterprise": "Enterprise"
+      }
+    },
+    "outputs": {
+      "country_iso": "Country code",
+      "country_name": "Country name",
+      "country_code": "Country code",
+      "continent_code": "Continent code",
+      "city": "City",
+      "subdivision": "State or province",
+      "subdivision_iso": "State code",
+      "latitude": "Approximate latitude",
+      "longitude": "Approximate longitude",
+      "accuracy_radius_km": "Accuracy radius in km",
+      "timezone": "Time zone",
+      "asn": "Autonomous system number",
+      "asn_org": "Autonomous system owner",
+      "organization": "Organization that owns the IP",
+      "source": "Where the information came from",
+      "score": "Score, from 0 to 100",
+      "entity_type": "Object type",
+      "kind": "Indicator type",
+      "opencti_id": "Id in OpenCTI",
+      "created_at": "When it was created",
+      "updated_at": "When it was updated",
+      "markings": "Sharing level (TLP)",
+      "labels": "Labels",
+      "created_by": "Who created it",
+      "indicator_name": "Indicator name",
+      "confidence": "Confidence, from 0 to 100",
+      "detection": "Flagged for detection",
+      "valid_from": "Valid from",
+      "valid_until": "Valid until",
+      "kill_chain_phases": "Attack phases",
+      "malicious": "Engines that flagged it as malicious",
+      "suspicious": "Engines that flagged it as suspicious",
+      "harmless": "Engines that flagged it as harmless",
+      "undetected": "Engines that detected nothing",
+      "total_engines": "Total engines",
+      "malicious_ratio": "Share of malicious flags",
+      "reputation": "Community reputation",
+      "last_analysis_date": "Date of the last analysis",
+      "tags": "Provider tags",
+      "abuse_confidence_score": "Abuse confidence, from 0 to 100",
+      "total_reports": "Total reports",
+      "num_distinct_users": "How many people reported it",
+      "last_reported_at": "Last report",
+      "usage_type": "Type of network use",
+      "isp": "Internet provider",
+      "domain": "Domain",
+      "hostnames": "Host names",
+      "is_tor": "Tor exit node",
+      "is_whitelisted": "On the trusted list",
+      "pulse_count": "How many campaigns mention it",
+      "pulses": "Campaigns that mention it",
+      "adversaries": "Related groups",
+      "malware_families": "Malware families",
+      "industries": "Targeted industries",
+      "first_seen": "First seen",
+      "last_seen": "Last seen",
+      "whitelisted": "On the trusted list",
+      "validation": "Validation lists",
+      "noise": "Mass scans the internet",
+      "riot": "Common known service",
+      "classification": "Classification",
+      "name": "Name",
+      "link": "Provider page",
+      "cve": "CVEs exploited",
+      "vpn": "VPN service",
+      "bot": "Bot behavior",
+      "spoofable": "Origin can be spoofed",
+      "tier": "Plan used in the lookup"
     }
   },
   "scope": {
     "title": "You are seeing one organization",
-    "body": "An organization-scoped token only sees its own. To follow several customers in a SOC, use a global-scoped token or the Enterprise edition, which enables the subtree view."
+    "body": "An organization-scoped token only sees its own. To follow several customers in a SOC, use a global-scoped token or the Enterprise edition, which enables the subtree view.",
+    "filtered": "Showing only {{org}}, from the filter at the top.",
+    "owner": "Organization: {{org}}"
   },
   "execution": {
     "organization": "Organization",
@@ -441,10 +825,6 @@
     "hitRate": "Match rate per rule",
     "hitRateHint": "A falling match rate with working queries points to a change in the source data format, not the credential.",
     "noRules": "No enabled policy with a published version in this organization.",
-    "silent": "Did not run in this window",
-    "hit": "matched",
-    "miss": "no match",
-    "error": "errors:",
     "queries": "Queries",
     "queriesHint": "One record per table load (one per cycle) and per remote query (one per batch). There is no per-event record.",
     "noQueries": "No queries in this window.",
@@ -453,16 +833,20 @@
       "table_load": "table load",
       "remote_batch": "remote query"
     },
-    "entries": "{{count}} entries",
-    "keys": "{{count}} keys",
-    "agoSeconds": "{{count}}s ago",
-    "agoMinutes": "{{count}}min ago",
-    "agoHours": "{{count}}h ago",
+    "entries_one": "{{count}} entry",
+    "entries_other": "{{count}} entries",
+    "keys_one": "{{count}} key",
+    "keys_other": "{{count}} keys",
     "retentionTitle": "The log keeps the last 200 queries per organization, for 24 hours",
     "retentionBody": "It is for immediate diagnosis. For long-term history, use the metrics exported through OpenTelemetry.",
     "activePolicy": "Active: {{name}}",
-    "unanswered": "unanswered",
-    "hitRateHintUnanswered": "Some queries went unanswered in this window: the match rate is diluted by a credential, network or budget failure, not by a change in the data. Check Queries before touching the rules."
+    "hitRateHintUnanswered": "Some queries went unanswered in this window: the match rate is diluted by a credential, network or budget failure, not by a change in the data. Check Queries before touching the rules.",
+    "organizationOf": "Organization:",
+    "onlyFailuresLabel": "Failures only",
+    "answered": "answered",
+    "failed": "failed",
+    "failedUnknown": "The lookup did not complete.",
+    "guide": "Enrichment guide"
   },
   "readiness": {
     "readyTitle": "Everything is ready in this organization",
@@ -470,23 +854,118 @@
     "blockedTitle_one": "{{count}} step is stopping enrichment from running here",
     "blockedTitle_other": "{{count}} steps are stopping enrichment from running here",
     "blockedBody": "Meanwhile, this organization's events reach the destination without the context.",
-    "stepsTitle": "What is missing",
+    "stepsTitle": "Step by step",
     "globalScope": "needs a global administrator",
-    "hitRate": "Match rate",
-    "avgHit": "{{value}} matched",
-    "unanswered": "{{value}} unanswered",
-    "recentFailures_one": "{{count}} recent failure",
-    "recentFailures_other": "{{count}} recent failures",
     "seeAll": "See all under Execution",
-    "kpi": {
-      "lookups": "Lookups in window",
-      "hitRate": "Match rate",
-      "rules_one": "{{count}} rule in effect",
-      "rules_other": "{{count}} rules in effect",
-      "unanswered": "Unanswered",
-      "unansweredHint": "credential, network or budget",
-      "silent": "Silent rules",
-      "silentHint": "did not fire in the window"
+    "status": {
+      "ok": "done",
+      "blocked": "prevents it from working",
+      "warning": "needs attention",
+      "no_data": "no data yet",
+      "unknown": "could not be checked",
+      "not_applicable": "does not apply"
+    },
+    "attentionTitle_one": "{{count}} item needs attention",
+    "attentionTitle_other": "{{count}} items need attention",
+    "attentionBody": "The policy is on, but some of the context may not be reaching the events.",
+    "waitingTitle": "Set up, but not proven to work yet",
+    "waitingBody": "No recent lookup has been answered yet. The status changes by itself once events arrive.",
+    "unreadTitle": "Could not confirm whether it is working",
+    "unreadBody": "The setup is complete, but the lookup records could not be read right now.",
+    "failuresTitle": "Recent failures",
+    "failuresUnread": "Could not load the recent lookups",
+    "value": {
+      "title": "Is it paying off?",
+      "unread": "Could not load the rule results",
+      "openRule": "Open rule {{rule}} in the editor",
+      "note": "The numbers are per rule and do not add up: one event can go through several rules.",
+      "summary": "Rules that found context in this window: {{hit}} of {{count}}"
     }
+  },
+  "errors": {
+    "network": "Could not reach the server. Check the connection and try again.",
+    "forbidden": "Your user is not allowed to do this.",
+    "server": "The server failed to respond (error {{status}}). Try again in a moment.",
+    "unknown": "Something went wrong. Try again."
+  },
+  "conflict": {
+    "byAt": "By {{author}}, on {{when}}.",
+    "at": "On {{when}}.",
+    "by": "By {{author}}.",
+    "message": "Message: {{message}}",
+    "kept": "What you wrote is still here and has not been saved yet.",
+    "someone": "someone else",
+    "overwrite": "Publish over it",
+    "tableTitle": "v{{version}} was published while this screen was open",
+    "tableChanges": "Keys compared with the version you opened: {{added}} added, {{changed}} changed, {{removed}} removed.",
+    "tableReload": "Compare with v{{version}}",
+    "tableOverwriteConfirm": "Your file replaces the whole table. Anything {{author}} published in v{{version}} that is not in your file stops applying. v{{version}} stays in the history.",
+    "policyTitle": "v{{version}} became current after you started editing",
+    "policyGone": "The version you were editing is no longer current",
+    "policyChanges": "What v{{version}} changed:",
+    "policyReload": "Reload v{{version}}",
+    "policyReloadConfirm": "The editor goes back to the current version's rules and your changes are lost.",
+    "policyOverwriteConfirm": "Your rules replace all of v{{version}}, published by {{author}}. v{{version}} stays in the history and you can go back to it.",
+    "rollback": "v{{version}} was published after this screen opened, so nothing was rolled back. Check the updated history and try again.",
+    "configTitle": "Someone saved the settings while this screen was open",
+    "configReload": "Reload settings",
+    "configReloadConfirm": "The fields go back to what is saved now and your changes are lost.",
+    "configOverwrite": "Save over it",
+    "configOverwriteConfirm": "The values on this screen replace the ones {{author}} saved. They apply to every organization."
+  },
+  "ruleState": {
+    "hit": "Matching",
+    "no_hit": "Never matches",
+    "mostly_no_answer": "Mostly no answer",
+    "no_answer": "No answer",
+    "idle": "Did not run in this window",
+    "not_applicable": "Outside what the source covers"
+  },
+  "outcomes": {
+    "hit_one": "{{value}} match ({{share}})",
+    "hit_other": "{{value}} matches ({{share}})",
+    "miss_one": "{{value}} not found ({{share}})",
+    "miss_other": "{{value}} not found ({{share}})",
+    "skipped_one": "{{value}} outside what the source covers ({{share}})",
+    "skipped_other": "{{value}} outside what the source covers ({{share}})",
+    "error_one": "{{value}} with an error ({{share}})",
+    "error_other": "{{value}} with an error ({{share}})",
+    "degraded_one": "{{value}} without an answer ({{share}})",
+    "degraded_other": "{{value}} without an answer ({{share}})"
+  },
+  "diagnosis": {
+    "title": "Likely cause:"
+  },
+  "loading": "Loading…",
+  "loadFailure": {
+    "body": "What is missing here is not zero: the information did not arrive.",
+    "retry": "Try again",
+    "stale": "Could not refresh. What you see is from the previous read."
+  },
+  "list": {
+    "clear": "Clear filters",
+    "pageOf": "Page {{page}} of {{pages}} ({{count}} in total)",
+    "previous": "Previous",
+    "next": "Next"
+  },
+  "usage": {
+    "more_one": "and {{count}} more policy",
+    "more_other": "and {{count}} more policies",
+    "elsewhere": "also used by an organization you cannot access"
+  },
+  "nextStep": {
+    "why": "On its own it does not change any event yet. It still needs a rule that uses it.",
+    "ruleIn": "Create a rule in {{policy}}",
+    "policy": "Create the policy"
+  },
+  "keyKinds": {
+    "ip": "IP address",
+    "domain": "Domain",
+    "url": "URL",
+    "file_hash": "File hash",
+    "cve": "CVE",
+    "mac": "MAC address",
+    "user": "User",
+    "container_id": "Container id"
   }
 }

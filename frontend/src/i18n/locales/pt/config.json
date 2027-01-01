@@ -64,7 +64,11 @@
         "on": "ativo",
         "off": "inativo",
         "enable": "Ligar",
-        "disable": "Desligar"
+        "disable": "Desligar",
+        "disableTitle": "Desligar o enriquecimento em todas as organizações?",
+        "disableBody": "Nenhuma política roda, de nenhuma organização, mesmo as habilitadas. Os eventos seguem para o destino sem contexto até alguém ligar de novo. Políticas, tabelas e fontes continuam salvas, e o que você está editando nesta tela não se perde.",
+        "enabledDone": "Enriquecimento ligado. O restante do formulário não foi salvo.",
+        "disabledDone": "Enriquecimento desligado em todas as organizações. O restante do formulário não foi salvo."
       },
       "cache": {
         "title": "Cache dedicado (Redis)",

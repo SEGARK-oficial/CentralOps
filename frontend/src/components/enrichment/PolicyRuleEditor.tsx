@@ -1,24 +1,27 @@
 import type React from "react"
-import { useId, useMemo } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { GitBranchIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/Button/Button"
 import { Input } from "@/components/ui/Input/Input"
 import { Select } from "@/components/ui/Select/Select"
 import { Badge } from "@/components/ui/Badge/Badge"
+import { Checkbox } from "@/components/ui/Checkbox/Checkbox"
+import { Notice } from "@/components/ui/Notice/Notice"
 import { JMESPathInput } from "@/components/mappings/JMESPathInput"
 import { EnrichWhenBuilder } from "./EnrichWhenBuilder"
 import { TagChipsInput } from "./TagChipsInput"
 import { RuleSummary } from "./ruleSummary"
+import { RuleOutputs } from "./RuleOutputs"
+import { useCatalogText } from "./catalogText"
+import { blankRule, needsSource, nextRuleId, tableFits, usesTable, withEnricher, withLower } from "./ruleShape"
+import type { RuleProblem } from "./enrichmentErrors"
 import type {
   EnricherCatalogItem,
   EnrichmentRule,
-  EnrichmentSource,
+  EnrichmentSourceOption,
   EnrichmentTable,
 } from "@/services/api"
-
-/** Prefixo obrigatório de todo output (ADR-LOCAL-0002 §3.1). */
-const TARGET_PREFIX = "_centralops.enrichment."
 
 /**
  * Tags que o runtime escreve sozinho. Entram nas sugestões porque uma regra
@@ -69,8 +72,12 @@ interface PolicyRuleEditorProps {
   rules: EnrichmentRule[]
   enrichers: EnricherCatalogItem[]
   tables: EnrichmentTable[]
-  /** Fontes configuradas da org — quem exige credencial escolhe uma daqui. */
-  sources?: EnrichmentSource[]
+  /** Fontes que a organização da política enxerga, inclusive as herdadas. */
+  sources?: EnrichmentSourceOption[]
+  /** Colunas reais de cada tabela citada, por nome. */
+  tableFields?: Record<string, string[]>
+  /** Recusas do servidor, já posicionadas por regra e campo. */
+  problems?: RuleProblem[]
   /**
    * Caminhos que a organização de fato produz, para sugerir em `key.source`.
    * Vem de `GET /collectors/enrichment/key-sources`.
@@ -81,41 +88,14 @@ interface PolicyRuleEditorProps {
   onChange: (rules: EnrichmentRule[]) => void
 }
 
-/**
- * Primeiro `regra-N` que ainda não está em uso.
- *
- * Um contador de módulo não serve: ele nasce em zero a cada carregamento de
- * página, e desde que o editor passou a abrir COM as regras da versão vigente,
- * a primeira "Adicionar regra" da sessão gerava `regra-1` em cima de uma
- * `regra-1` que já existia. O compilador recusa id duplicado (`dsl.py:317`),
- * então o operador só descobria no 422, sem saber qual clique causou.
- */
-function nextRuleId(existing: EnrichmentRule[]): string {
-  const taken = new Set(existing.map((r) => r.id))
-  let n = existing.length + 1
-  while (taken.has(`regra-${n}`)) n += 1
-  return `regra-${n}`
-}
-
 /** Id livre para a alternativa. Dois cliques no mesmo botão colidiriam. */
-function nextAlternativeId(existing: EnrichmentRule[], baseId: string): string {
+function nextAlternativeId(existing: EnrichmentRule[], baseId: string, suffix: string): string {
   const taken = new Set(existing.map((r) => r.id))
-  const first = `${baseId}-alternativa`
+  const first = `${baseId}-${suffix}`
   if (!taken.has(first)) return first
   let n = 2
   while (taken.has(`${first}-${n}`)) n += 1
   return `${first}-${n}`
-}
-
-function newRule(defaultEnricher: string, id: string): EnrichmentRule {
-  return {
-    id,
-    enricher: defaultEnricher,
-    key: { source: "normalized.src_endpoint.ip", kind: "ip" },
-    outputs: [{ from: "", target: "_centralops.enrichment." }],
-    tags: [],
-    on_miss: "skip",
-  }
 }
 
 /**
@@ -137,15 +117,28 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
   enrichers,
   tables,
   sources = [],
+  tableFields = {},
+  problems = [],
   keySources = [],
   keySourcesFromMappings = false,
   onChange,
 }) => {
   const { t } = useTranslation("enrichment")
   const headingId = useId()
+  const catalog = useCatalogText()
+  const [removed, setRemoved] = useState<{ rule: EnrichmentRule; index: number } | null>(null)
+  const undoRef = useRef<HTMLButtonElement>(null)
 
-  const enricherOptions = enrichers.map((e) => ({ value: e.name, label: `${e.label} (${e.name})` }))
-  const tableOptions = tables.map((tb) => ({ value: tb.name, label: tb.name }))
+  // O botão de remover some junto com a regra; sem isto o foco cai no <body>.
+  useEffect(() => {
+    if (removed) undoRef.current?.focus()
+  }, [removed])
+
+  const enricherOptions = enrichers.map((e) => ({ value: e.name, label: catalog.label(e) }))
+
+  function problemOf(index: number, field: string): string | undefined {
+    return problems.find((p) => p.ruleIndex === index && p.field === field)?.message
+  }
 
   function enricherOf(name: string): EnricherCatalogItem | undefined {
     return enrichers.find((e) => e.name === name)
@@ -158,11 +151,21 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
   }
 
   function removeRule(index: number) {
+    setRemoved({ rule: rules[index], index })
     onChange(rules.filter((_, i) => i !== index))
   }
 
+  function undoRemove() {
+    if (!removed) return
+    const next = [...rules]
+    next.splice(removed.index, 0, removed.rule)
+    setRemoved(null)
+    onChange(next)
+  }
+
   function addRule() {
-    onChange([...rules, newRule(enrichers[0]?.name ?? "", nextRuleId(rules))])
+    const id = nextRuleId(rules, t("policies.versions.newRuleId"))
+    onChange([...rules, blankRule(id, enrichers[0], { tables, sources })])
   }
 
   function updateOutput(ruleIndex: number, outputIndex: number, patch: Partial<EnrichmentRule["outputs"][number]>) {
@@ -241,7 +244,7 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
 
     const alternative: EnrichmentRule = {
       ...base,
-      id: nextAlternativeId(rules, base.id),
+      id: nextAlternativeId(rules, base.id, t("policies.versions.alternativeSuffix")),
       when: { lacks_tag: markers },
       tags: [],
     }
@@ -300,7 +303,7 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
 
   return (
     <section aria-labelledby={headingId} className="space-y-3" data-testid="policy-rule-editor">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={headingId} className="text-sm font-semibold">
           {t("policies.versions.rules")}
         </h3>
@@ -313,31 +316,59 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
         </p>
       )}
 
+      {removed && (
+        <Notice
+          variant="info"
+          title={t("policies.versions.removed", { rule: removed.rule.id })}
+          onDismiss={() => setRemoved(null)}
+          action={
+            <Button ref={undoRef} type="button" variant="outline" size="xs" onClick={undoRemove}>
+              {t("policies.versions.undoRemove")}
+            </Button>
+          }
+        />
+      )}
+
       <div className="space-y-4">
         {rules.map((rule, index) => {
           const enricher = enricherOf(rule.enricher)
-          const usesTable = tables.length > 0 // enricher de tabela é o caso mais comum; campo sempre disponível
-          // Enricher que declara required_secrets NÃO roda sem fonte — a DSL
-          // recusa no commit, então mostrar o campo aqui evita o 422.
-          const needsSource = (enricher?.required_secrets?.length ?? 0) > 0
+          const problem = (field: string) => problemOf(index, field)
+          const onTable = usesTable(rule.enricher)
+          const onSource = needsSource(enricher)
+          const fitting = tables.filter((tb) => tableFits(rule.enricher, tb))
+          const chosen = tables.find((tb) => tb.name === rule.table)
+          const own = sources.filter((s) => s.enricher === rule.enricher)
+          const source = own.find((s) => s.name === rule.source)
+          const kinds = enricher?.key_kinds ?? [
+            "ip", "domain", "url", "file_hash", "cve", "mac", "user", "container_id",
+          ]
           return (
             <div
               key={`rule-${index}`}
               id={`rule-${index}`}
-              className="space-y-3 rounded-lg border border-border p-4 scroll-mt-4"
+              // Alvo do índice e do atalho da visão geral: recebe o foco.
+              tabIndex={-1}
+              role="group"
+              aria-label={t("policies.versions.ruleNamed", { rule: rule.id })}
+              className="min-w-0 space-y-3 rounded-lg border border-border p-3 scroll-mt-4 focus-ring sm:p-4"
               data-testid={`rule-card-${index}`}
             >
               <div className="flex items-start justify-between gap-2">
-                <div className="grid flex-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 min-w-0 flex-1 gap-3 sm:grid-cols-2">
                   <Input
                     label={t("policies.versions.ruleId")}
                     value={rule.id}
+                    error={problem("id")}
                     onChange={(e) => updateRule(index, { id: e.target.value })}
                   />
                   <Select
                     label={t("policies.versions.enricher")}
                     value={rule.enricher}
-                    onValueChange={(v) => updateRule(index, { enricher: String(v), source: null })}
+                    error={problem("enricher")}
+                    onValueChange={(v) => {
+                      const next = enricherOf(String(v))
+                      if (next) updateRule(index, withEnricher(rule, next, { tables, sources }))
+                    }}
                     options={enricherOptions}
                     size="sm"
                   />
@@ -347,7 +378,7 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
                   variant="outline"
                   size="sm"
                   onClick={() => removeRule(index)}
-                  aria-label={t("policies.versions.removeRule")}
+                  aria-label={t("policies.versions.removeRuleNamed", { rule: rule.id })}
                   data-testid={`remove-rule-${index}`}
                 >
                   <Trash2Icon size={14} aria-hidden />
@@ -362,12 +393,12 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
                   montar a frase de cabeça. O resumo não substitui o formulário:
                   ele responde "é esta a regra?" antes de o olho descer para os
                   campos. */}
-              <p data-testid={`rule-summary-${index}`}>
+              <p className="break-words" data-testid={`rule-summary-${index}`}>
                 <RuleSummary rule={rule} enrichers={enrichers} />
               </p>
 
               {/* ── 1. de onde vem a chave ─────────────────────────────────── */}
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {/* Combobox, não texto livre: um caminho errado aqui NÃO dá
                     422. A regra publica com 201 e simplesmente nunca casa, e
                     nos painéis aparece com zero em tudo — indistinguível de
@@ -382,6 +413,7 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
                   onChange={(next) => updateRule(index, { key: { ...rule.key, source: next } })}
                   suggestions={keySourceOptions}
                   inputClassName="font-mono text-xs"
+                  error={problem("key.source")}
                   helperText={
                     keySourceHint
                       ? t("policies.versions.keySourceHintMapped")
@@ -393,164 +425,124 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
                   label={t("policies.versions.keyKind")}
                   value={rule.key.kind}
                   onValueChange={(v) => updateRule(index, { key: { ...rule.key, kind: String(v) } })}
-                  options={(enricher?.key_kinds ?? ["ip", "domain", "url", "file_hash", "cve", "mac", "user", "container_id"]).map(
-                    (k) => ({ value: k, label: k }),
-                  )}
+                  options={kinds.map((k) => ({ value: k, label: catalog.keyKind(k) }))}
+                  error={problem("key.kind")}
                   size="sm"
                 />
               </div>
 
+              {/* As chaves da tabela são gravadas em minúsculas. Sem normalizar a
+                  chave do evento, "ALICE" nunca acha "alice" e a regra aparece
+                  nos painéis só como "sem resposta". */}
+              {rule.enricher === "table_exact" && (
+                <Checkbox
+                  label={t("policies.versions.ignoreCase")}
+                  description={t("policies.versions.ignoreCaseHint")}
+                  checked={(rule.key.normalize ?? []).includes("lower")}
+                  onChange={(e) => {
+                    const normalize = withLower(rule.key.normalize, e.target.checked)
+                    const key = { ...rule.key }
+                    if (normalize) key.normalize = normalize
+                    else delete key.normalize
+                    updateRule(index, { key })
+                  }}
+                />
+              )}
+              {problem("key.normalize") ? (
+                <p role="alert" className="text-xs text-danger-500">{problem("key.normalize")}</p>
+              ) : null}
+
               {/* ── 2. onde consultar ─────────────────────────────────── */}
-              {usesTable && (
+              {onTable && (
                 <Select
                   label={t("policies.versions.table")}
                   value={rule.table ?? ""}
                   onValueChange={(v) => updateRule(index, { table: String(v) || null })}
-                  options={[{ value: "", label: t("policies.versions.tableNone") }, ...tableOptions]}
+                  options={[
+                    { value: "", label: t("policies.versions.tableNone") },
+                    ...fitting.map((tb) => ({
+                      value: tb.name,
+                      label: tb.current_version_id
+                        ? tb.name
+                        : t("policies.versions.tableUnpublished", { name: tb.name }),
+                    })),
+                    ...(rule.table && !fitting.some((tb) => tb.name === rule.table)
+                      ? [{
+                          value: rule.table,
+                          label: t(
+                            chosen
+                              ? "policies.versions.tableWrongFormat"
+                              : "policies.versions.tableGone",
+                            { name: rule.table },
+                          ),
+                        }]
+                      : []),
+                  ]}
                   size="sm"
-                  helperText={t("policies.versions.tableHint")}
+                  error={
+                    problem("table") ??
+                    (rule.table ? undefined : t("policies.versions.tableRequired"))
+                  }
+                  helperText={
+                    fitting.length === 0
+                      ? t("policies.versions.tableNoneAvailable")
+                      : chosen && !chosen.current_version_id
+                        ? t("policies.versions.tableUnpublishedHint")
+                        : t("policies.versions.tableHint")
+                  }
                 />
               )}
 
-              {/* Fonte configurada: obrigatória para enricher com credencial. A
-                  regra cita o NOME; a credencial vive na linha escopada à org e
-                  nunca trafega no JSON da política. */}
-              {needsSource && (
+              {/* A regra cita o NOME da fonte; a credencial vive na linha
+                  escopada à organização e nunca trafega no JSON da política. */}
+              {onSource && (
                 <Select
                   label={t("policies.versions.source")}
                   value={rule.source ?? ""}
                   onValueChange={(v) => updateRule(index, { source: String(v) || null })}
                   options={[
                     { value: "", label: t("policies.versions.sourceNone") },
-                    ...sources
-                      .filter((s) => s.enricher === rule.enricher)
-                      .map((s) => ({ value: s.name, label: s.name })),
+                    ...own.map((s) => ({
+                      value: s.name,
+                      label: !s.enabled
+                        ? t("policies.versions.sourceOff", { name: s.name })
+                        : s.inherited
+                          ? t("policies.versions.sourceInherited", { name: s.name })
+                          : s.name,
+                    })),
+                    ...(rule.source && !source
+                      ? [{
+                          value: rule.source,
+                          label: t("policies.versions.sourceGone", { name: rule.source }),
+                        }]
+                      : []),
                   ]}
                   size="sm"
-                  error={!rule.source ? t("policies.versions.sourceRequired") : undefined}
-                  helperText={t("policies.versions.sourceHint")}
+                  error={
+                    problem("source") ??
+                    (rule.source ? undefined : t("policies.versions.sourceRequired"))
+                  }
+                  helperText={
+                    own.length === 0
+                      ? t("policies.versions.sourceNoneAvailable")
+                      : source?.last_test_ok === false
+                        ? t("policies.versions.sourceFailedTest")
+                        : t("policies.versions.sourceHint")
+                  }
                 />
               )}
 
-              {/* Outputs */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-text-tertiary">{t("policies.versions.outputs")}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => addOutput(index)}
-                    data-testid={`add-output-${index}`}
-                    leftIcon={<PlusIcon size={12} />}
-                  >
-                    {t("policies.versions.addOutput")}
-                  </Button>
-                </div>
-                {rule.outputs.map((out, oi) => {
-                  const known = Object.keys(enricher?.output_fields ?? {})
-                  return (
-                    <div
-                      key={`out-${oi}`}
-                      // Grade, não linha de larguras fixas. Com o editor numa
-                      // coluna estreita (a página de política divide a tela com
-                      // o painel de teste), as frações `w-1/3` e `w-1/5`
-                      // espremiam "Grava em" e "Padrão" a ponto de mostrarem uma
-                      // letra. Aqui os campos quebram para a linha de baixo.
-                      className="grid items-end gap-2 [grid-template-columns:minmax(120px,1fr)_minmax(180px,2fr)_minmax(90px,0.8fr)_auto]"
-                    >
-                      {/* O enricher declara os campos que devolve. Quando a
-                          declaração existe, escolher da lista elimina o erro
-                          mais comum: nomear um campo que o provedor não
-                          retorna, que vira miss silencioso, não erro. */}
-                      {known.length > 0 ? (
-                        <div>
-                          <Select
-                            label={oi === 0 ? t("policies.versions.outputFrom") : undefined}
-                            value={out.from}
-                            onValueChange={(v) => updateOutput(index, oi, { from: String(v) })}
-                            options={[
-                              { value: "", label: t("policies.versions.outputFromNone") },
-                              ...known.map((f) => ({
-                                value: f,
-                                label: `${f} (${String(enricher?.output_fields?.[f] ?? "")})`,
-                              })),
-                            ]}
-                            size="sm"
-                          />
-                        </div>
-                      ) : (
-                        <Input
-                          label={oi === 0 ? t("policies.versions.outputFrom") : undefined}
-                          value={out.from}
-                          onChange={(e) => updateOutput(index, oi, { from: e.target.value })}
-                          placeholder="site"
-                          className="font-mono text-xs"
-                        />
-                      )}
-
-                      {/* O prefixo é fixo e não editável: escrever fora de
-                          `_centralops.enrichment.` é 422 no commit, e pior,
-                          fora dessa raiz o dado não é protegido pela redação
-                          de PII. Deixar o campo livre convidava ao erro. */}
-                      <div className="min-w-0">
-                        {oi === 0 && (
-                          <span className="mb-1.5 block text-sm font-medium text-text">
-                            {t("policies.versions.outputTarget")}
-                          </span>
-                        )}
-                        <div className="flex items-center gap-0">
-                          <span className="h-9 shrink-0 rounded-l-md border border-r-0 border-border-field bg-surface px-2 py-2 font-mono text-xs text-text-tertiary">
-                            {TARGET_PREFIX}
-                          </span>
-                          <Input
-                            aria-label={t("policies.versions.outputTargetSuffix")}
-                            value={out.target.startsWith(TARGET_PREFIX)
-                              ? out.target.slice(TARGET_PREFIX.length)
-                              : out.target}
-                            onChange={(e) =>
-                              updateOutput(index, oi, {
-                                target: `${TARGET_PREFIX}${e.target.value.replace(/^\.+/, "")}`,
-                              })
-                            }
-                            placeholder="src.site"
-                            className="rounded-l-none font-mono text-xs"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Valor a escrever quando a consulta não acha nada.
-                          Só tem efeito com `on_miss: default`, e é o que
-                          habilita aquela opção. */}
-                      <Input
-                        label={oi === 0 ? t("policies.versions.outputDefault") : undefined}
-                        value={out.default == null ? "" : String(out.default)}
-                        onChange={(e) =>
-                          updateOutput(index, oi, {
-                            default: coerceDefault(
-                              e.target.value,
-                              enricher?.output_fields?.[out.from],
-                            ),
-                          })
-                        }
-                        placeholder={t("policies.versions.outputDefaultPlaceholder")}
-                        className="font-mono text-xs"
-                      />
-
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => removeOutput(index, oi)}
-                        disabled={rule.outputs.length <= 1}
-                        aria-label={t("policies.versions.removeOutput")}
-                      >
-                        <Trash2Icon size={12} aria-hidden />
-                      </Button>
-                    </div>
-                  )
-                })}
-              </div>
+              <RuleOutputs
+                rule={rule}
+                index={index}
+                enricher={enricher}
+                tableFields={rule.table ? tableFields[rule.table] : undefined}
+                problem={problem}
+                onUpdate={(oi, patch) => updateOutput(index, oi, patch)}
+                onAdd={() => addOutput(index)}
+                onRemove={(oi) => removeOutput(index, oi)}
+                coerceDefault={coerceDefault}
+              />
 
               {/* Condição: decide se a regra roda. Fica logo abaixo dos
                   outputs porque é o que o operador ajusta depois de ver o
@@ -560,6 +552,9 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
                 tagSuggestions={tagSuggestions}
                 onChange={(next) => updateRule(index, { when: next })}
               />
+              {problem("when") ? (
+                <p role="alert" className="text-xs text-danger-500">{problem("when")}</p>
+              ) : null}
 
               <div className="flex justify-end">
                 <Button
@@ -576,7 +571,7 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
                 </Button>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <TagChipsInput
                   label={t("policies.versions.tags")}
                   value={rule.tags ?? []}
@@ -598,6 +593,7 @@ export const PolicyRuleEditor: React.FC<PolicyRuleEditorProps> = ({
                     disabled: v === "default" && !hasDefault(rule),
                   }))}
                   size="sm"
+                  error={problem("on_miss")}
                   helperText={
                     rule.on_miss === "default" && !hasDefault(rule)
                       ? t("policies.versions.onMissNeedsDefault")

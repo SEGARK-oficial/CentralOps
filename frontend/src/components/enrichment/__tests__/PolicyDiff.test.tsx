@@ -98,4 +98,18 @@ describe("PolicyDiff", () => {
     expect(diff).toHaveTextContent("muda")
     expect(diff).toHaveTextContent("sai")
   })
+
+  it("diz o que mudou dentro da regra, com antes e depois", () => {
+    const antes = rule("site")
+    render(
+      <PolicyDiff
+        published={[antes]}
+        draft={[{ ...antes, key: { ...antes.key, source: "normalized.dst_endpoint.ip" } }]}
+      />,
+    )
+    const detalhe = screen.getByTestId("policy-diff-details")
+    expect(detalhe).toHaveTextContent("site")
+    expect(detalhe).toHaveTextContent(antes.key.source)
+    expect(detalhe).toHaveTextContent("normalized.dst_endpoint.ip")
+  })
 })

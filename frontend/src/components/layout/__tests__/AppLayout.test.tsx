@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom"
+import { Link, MemoryRouter, Route, Routes, useNavigate, useParams } from "react-router-dom"
 import { AppLayout } from "@/components/layout/AppLayout"
 import { useAuth } from "@/contexts/AuthContext"
 import { usePlatform } from "@/contexts/PlatformContext"
@@ -122,6 +122,44 @@ describe("AppLayout — A11Y-08 (foco ao trocar de rota)", () => {
     await screen.findByText("Página B")
     await waitFor(() => expect(screen.getByRole("main")).toHaveFocus())
     expect(document.title).toBe("Página B — CentralOps")
+  })
+})
+
+describe("AppLayout: aba que é rota", () => {
+  function Abas() {
+    const navigate = useNavigate()
+    const { tab } = useParams()
+    return (
+      <>
+        <h1>Abas</h1>
+        <button
+          type="button"
+          onClick={() => navigate("/abas/fontes", { state: { preserveFocus: true } })}
+        >
+          Trocar de aba
+        </button>
+        <p data-testid="aba">{tab}</p>
+      </>
+    )
+  }
+
+  it("trocar de aba por rota mantém o foco no controle usado", async () => {
+    render(
+      <MemoryRouter initialEntries={["/abas/inicio"]}>
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route path="/abas/:tab" element={<Abas />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+    const aba = await screen.findByRole("button", { name: "Trocar de aba" })
+    aba.focus()
+    fireEvent.click(aba)
+    await waitFor(() => expect(screen.getByTestId("aba")).toHaveTextContent("fontes"))
+    // O foco da troca de página é agendado: espera o quadro antes de concluir.
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+    expect(aba).toHaveFocus()
   })
 })
 

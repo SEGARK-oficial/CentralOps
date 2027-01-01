@@ -177,7 +177,10 @@ export const Modal: React.FC<ModalProps> = ({
         FocusScope (trapped) contém o foco dentro do modal — Tab/Shift+Tab não
         escapam. `loop` faz o foco circular do último para o primeiro elemento.
       */}
-      <FocusScope trapped loop>
+      {/* `min-w-0`: o FocusScope é o item flex do overlay. Com a largura mínima
+          automática, um conteúdo que não quebra (tabela, abas) alargava o painel
+          e o cortava dos dois lados em 320/375 px. */}
+      <FocusScope trapped loop className="min-w-0 max-w-full">
         {/* Modal flutua de verdade, então é um dos dois lugares onde a sombra
             entra. A hairline vem junto: no ground escuro é ela que desenha a
             aresta que a sombra não consegue.
@@ -199,8 +202,8 @@ export const Modal: React.FC<ModalProps> = ({
           <PortalContainerContext.Provider value={panelEl}>
             {title && (
               <div className="flex items-center justify-between gap-4 px-5 py-3 border-b border-border">
-                <h2 id={titleId} className="text-base font-semibold text-text">{title}</h2>
-                <Button ref={closeButtonRef} variant="ghost" size="xs" onClick={onClose} aria-label={t("modal.closeAriaLabel")}>
+                <h2 id={titleId} className="min-w-0 break-words text-base font-semibold text-text">{title}</h2>
+                <Button ref={closeButtonRef} variant="ghost" size="xs" className="shrink-0" onClick={onClose} aria-label={t("modal.closeAriaLabel")}>
                   <XIcon size={16} />
                 </Button>
               </div>

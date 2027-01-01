@@ -9,9 +9,24 @@ export interface EnrichmentReadinessAction {
   scope: "org" | "global"
 }
 
+/**
+ * `no_data`: ainda não houve o que medir (não é falha nem aprovação).
+ * `unknown`: o servidor não conseguiu ler o sinal; nunca equivale a zero.
+ */
+export type EnrichmentReadinessStatus =
+  | "ok"
+  | "warning"
+  | "blocked"
+  | "not_applicable"
+  | "no_data"
+  | "unknown"
+
+/** Resposta única da organização: dá para confiar, olhar de perto, ou parado. */
+export type EnrichmentReadinessState = "ready" | "attention" | "blocked"
+
 export interface EnrichmentReadinessStep {
   key: string
-  status: "ok" | "warning" | "blocked" | "not_applicable"
+  status: EnrichmentReadinessStatus
   title: string
   detail: string
   blocking: boolean
@@ -20,9 +35,21 @@ export interface EnrichmentReadinessStep {
 
 export interface EnrichmentReadiness {
   organization_id: number
+  /** Sem impedimento de configuração. Não diz que as consultas respondem. */
   ready: boolean
+  state?: EnrichmentReadinessState
   steps: EnrichmentReadinessStep[]
   active_policy_name?: string | null
+  active_policy_id?: string | null
+}
+
+/** Política que cita uma tabela ou fonte, com as regras que a usam. */
+export interface EnrichmentUsage {
+  policy_id: string
+  policy_name: string
+  organization_id: number
+  enabled: boolean
+  rules: string[]
 }
 
 /** "Está funcionando aqui, e o que falta?" — a resposta em quatro passos. */
@@ -134,7 +161,11 @@ export type EnrichmentConfigUpdateRequest = Partial<
     | "max_table_bytes"
     | "lru_bytes"
   >
-> & { redis_password?: string }
+> & {
+  redis_password?: string
+  /** `config_version` lida ao abrir. Se outra pessoa salvou depois, 409. */
+  base_config_version?: string
+}
 
 export async function getEnrichmentConfig() {
   return apiRequest<EnrichmentConfig>("/collectors/enrichment/config")
@@ -182,6 +213,9 @@ export interface EnrichmentTable {
   current_version_id: string | null
   entry_count: number
   approx_bytes: number
+  /** Teto que o motor aplica à tabela carregada. */
+  max_bytes?: number | null
+  used_by?: EnrichmentUsage[]
 }
 
 export interface EnrichmentPolicy {

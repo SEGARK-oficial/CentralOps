@@ -8,10 +8,11 @@
  */
 
 import { render, screen, fireEvent, within } from "@testing-library/react"
-import { describe, it, expect, vi, beforeAll } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { TablesTable } from "@/components/enrichment/TablesTable"
 import type { EnrichmentTable } from "@/services/api"
 import i18n from "@/i18n"
+import { mockDesktopViewport } from "@/test/desktopViewport"
 
 beforeAll(async () => {
   await i18n.changeLanguage("pt")
@@ -31,6 +32,12 @@ function tbl(over: Partial<EnrichmentTable> = {}): EnrichmentTable {
     ...over,
   }
 }
+
+let restoreViewport = () => {}
+beforeEach(() => {
+  restoreViewport = mockDesktopViewport()
+})
+afterEach(() => restoreViewport())
 
 const noop = () => {}
 
@@ -58,9 +65,22 @@ describe("TablesTable", () => {
   })
 
   it("diz quantas regras citam a tabela, e quando nenhuma cita", async () => {
-    mount([tbl(), tbl({ id: "t2", name: "orfa" })], {
-      citedBy: { "plano-de-rede": ["regra-site", "regra-criticidade"] },
-    })
+    // Quem conta é o servidor: a tela só conhecia as políticas já abertas, e
+    // por isso dizia "nenhuma regra" para tabela em uso.
+    mount([
+      tbl({
+        used_by: [
+          {
+            policy_id: "p1",
+            policy_name: "contexto",
+            organization_id: 1,
+            enabled: true,
+            rules: ["regra-site", "regra-criticidade"],
+          },
+        ],
+      }),
+      tbl({ id: "t2", name: "orfa", used_by: [] }),
+    ])
 
     const usada = screen.getByText("plano-de-rede").closest("tr")!
     expect(within(usada).getByText(/2 regras/i)).toBeInTheDocument()
@@ -75,14 +95,13 @@ describe("TablesTable", () => {
     // servidor. O teto é editável no console, então não pode ser fixo aqui.
     const { container } = render(
       <TablesTable
-        tables={[tbl({ approx_bytes: 8 * 1024 * 1024 })]}
-        maxTableBytes={10 * 1024 * 1024}
+        tables={[tbl({ approx_bytes: 8 * 1024 * 1024, max_bytes: 10 * 1024 * 1024 })]}
         onCreate={noop}
         onOpen={noop}
         onDelete={noop}
       />,
     )
-    expect(screen.getByText("8.0 MiB")).toBeInTheDocument()
+    expect(screen.getByText("8 MiB")).toBeInTheDocument()
     // 80% do teto: a barra passa a avisar.
     const barra = container.querySelector('[style*="width"]') as HTMLElement
     expect(barra.className).toMatch(/warning/)
@@ -97,7 +116,7 @@ describe("TablesTable", () => {
     expect(onOpen).toHaveBeenCalled()
 
     const linha = screen.getByText("plano-de-rede").closest("tr")!
-    fireEvent.click(within(linha).getByRole("button", { name: "Apagar tabela" }))
+    fireEvent.click(within(linha).getByRole("button", { name: "Apagar a tabela plano-de-rede" }))
     expect(onDelete).toHaveBeenCalled()
   })
 
